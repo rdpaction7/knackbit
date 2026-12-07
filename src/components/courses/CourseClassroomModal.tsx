@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   BookOpen,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Circle,
   Copy,
+  Download,
   FileText,
   Flag,
   Gauge,
@@ -25,13 +28,23 @@ import {
 import { ProtectedVideoPlayer } from '@/src/components/ui/ProtectedVideoPlayer';
 import { ConfirmDialog } from '@/src/components/ui/ConfirmDialog';
 import { CourseFilesManager } from '@/src/components/courses/CourseFilesManager';
+import { CertificatePreviewModal } from '@/src/components/certificates/CertificatePreviewCard';
 import { useToast } from '@/src/components/ui/Toast';
 import { GENERATED_IMAGES } from '@/src/lib/constants';
 import { EMBEDDED_COURSE_LESSONS, isEmbeddedCourseId } from '@/src/lib/embeddedCourses';
 import { parseCourseMetaFromDescription } from '@/src/lib/courseMeta';
+import { downloadCertificatePdf } from '@/src/lib/certificatePdf';
 import { resolveInlineMediaUrl } from '@/src/services/apiService';
-import { deleteSingleCourseLesson, listCourseLessons } from '@/src/services/firestoreService';
-import type { Course, CourseLesson, LessonAsset, LessonContentType } from '@/src/types';
+import {
+  claimCompletedCourseCertificate,
+  deleteSingleCourseLesson,
+  getCertificateById,
+  getCourseCertificateSetting,
+  getCourseProgress,
+  listCourseLessons,
+  markLessonCompletedAndMaybeIssueCertificate,
+} from '@/src/services/firestoreService';
+import type { Certificate, Course, CourseLesson, CourseProgress, LessonAsset, LessonContentType } from '@/src/types';
 
 export function inferLessonTypeFromFilename(filename: string, url = ''): LessonContentType {
   const target = `${filename} ${url}`.toLowerCase();
@@ -433,6 +446,8 @@ export function CourseClassroomModal({
   isAdmin,
   isPlatformOwner = false,
   isDemo,
+  userId,
+  studentName,
   viewerLabel,
   walletBalance,
   lessonsSource = 'courses',
@@ -449,6 +464,8 @@ export function CourseClassroomModal({
   isAdmin: boolean;
   isPlatformOwner?: boolean;
   isDemo: boolean;
+  userId?: string | null;
+  studentName?: string;
   viewerLabel?: string;
   walletBalance: number;
   lessonsSource?: 'courses' | 'courseChangeRequests';
@@ -468,6 +485,14 @@ export function CourseClassroomModal({
   const [reporting, setReporting] = useState(false);
   const [reason, setReason] = useState('');
   const [details, setDetails] = useState('');
+
+  // Completion & Certificate Tracking
+  const [courseProgress, setCourseProgress] = useState<CourseProgress | null>(null);
+  const [certEnabled, setCertEnabled] = useState(true);
+  const [earnedCert, setEarnedCert] = useState<Certificate | null>(null);
+  const [certPreviewOpen, setCertPreviewOpen] = useState(false);
+  const [savingCompletion, setSavingCompletion] = useState(false);
+  const [downloadingCertPdf, setDownloadingCertPdf] = useState(false);
 
   useEffect(() => {
     setSelectedAsset(null);
@@ -547,6 +572,142 @@ export function CourseClassroomModal({
     Boolean(activeLesson) &&
     !activeLesson.lockedPlaceholder &&
     (canAccessAll || activeLesson.isFreePreview);
+
+  const canTrackCompletion = Boolean(
+    userId && !isDemo && canAccessAll && !previewBanner && course.status === 'approved'
+  );
+
+  useEffect(() => {
+    let active = true;
+    setCourseProgress(null);
+    setEarnedCert(null);
+    setCertEnabled(true);
+
+    getCourseCertificateSetting(course.id)
+      .then((setting) => {
+        if (!active) return;
+        setCertEnabled(setting ? setting.certificateEnabled !== false : true);
+      })
+      .catch(() => {});
+
+    if (!userId || isDemo || !canAccessAll || previewBanner || course.status !== 'approved') {
+      return () => {
+        active = false;
+      };
+    }
+
+    getCourseProgress(course.id, userId)
+      .then(async (prog) => {
+        if (!active) return;
+        setCourseProgress(prog);
+        if (prog?.certificateId) {
+          const cert = await getCertificateById(prog.certificateId).catch(() => null);
+          if (active && cert) setEarnedCert(cert);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [course.id, course.status, userId, isDemo, canAccessAll, previewBanner]);
+
+  const completedSet = useMemo(
+    () => new Set(courseProgress?.completedLessonIds || []),
+    [courseProgress?.completedLessonIds]
+  );
+  const completedCount = lessons.filter((l) => completedSet.has(l.id)).length;
+  const totalLessonsCount = Math.max(1, lessons.length);
+  const completionPct = Math.min(100, Math.round((completedCount / totalLessonsCount) * 100));
+  const isCourseCompleted = Boolean(courseProgress?.completed) || completedCount >= totalLessonsCount;
+  const isActiveLessonCompleted = Boolean(activeLesson && completedSet.has(activeLesson.id));
+
+  const handleToggleLessonComplete = async (lesson: CourseLesson, nextCompleted: boolean) => {
+    if (!userId || isDemo) {
+      onOpenAuth?.();
+      return;
+    }
+    if (!canTrackCompletion || savingCompletion) return;
+    if (!nextCompleted && earnedCert) {
+      showToast('Lessons stay marked completed after your certificate has been issued.', 'info');
+      return;
+    }
+    setSavingCompletion(true);
+    try {
+      const result = await markLessonCompletedAndMaybeIssueCertificate({
+        course,
+        userId,
+        studentName: studentName || viewerLabel || 'KnackBit Learner',
+        lessonId: lesson.id,
+        totalLessons: totalLessonsCount,
+        markCompleted: nextCompleted,
+      });
+      setCourseProgress(result.progress);
+      setCertEnabled(result.certificateEnabled);
+      if (result.certificate) {
+        setEarnedCert(result.certificate);
+      }
+      if (result.newlyIssued && result.certificate) {
+        showToast(
+          `Course completed! Certificate ${result.certificate.certificateCode} has been issued.`,
+          'success'
+        );
+      } else if (result.progress.completed && !result.certificateEnabled) {
+        showToast('Course completed! (Certificates are currently disabled for this course.)', 'success');
+      } else if (nextCompleted) {
+        showToast(`Lesson ${lesson.order} marked complete.`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to save lesson progress.', 'error');
+    } finally {
+      setSavingCompletion(false);
+    }
+  };
+
+  const handleClaimDelayedCertificate = async () => {
+    if (!userId || isDemo || savingCompletion) return;
+    setSavingCompletion(true);
+    try {
+      const cert = await claimCompletedCourseCertificate({
+        course,
+        userId,
+        studentName: studentName || viewerLabel || 'KnackBit Learner',
+      });
+      if (cert) {
+        setEarnedCert(cert);
+        setCourseProgress((prev) => (prev ? { ...prev, certificateId: cert.certificateCode } : prev));
+        showToast(`Certificate ${cert.certificateCode} generated!`, 'success');
+      } else {
+        showToast('Certificates are disabled for this course right now.', 'info');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not issue certificate.', 'error');
+    } finally {
+      setSavingCompletion(false);
+    }
+  };
+
+  const handleDownloadCertificate = async () => {
+    if (!earnedCert) return;
+    setDownloadingCertPdf(true);
+    try {
+      await downloadCertificatePdf(earnedCert);
+      showToast('Certificate PDF downloaded.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to generate PDF.', 'error');
+    } finally {
+      setDownloadingCertPdf(false);
+    }
+  };
+
+  const handleOpenVerifyFromModal = (code: string) => {
+    setCertPreviewOpen(false);
+    onClose();
+    if (typeof window !== 'undefined') {
+      window.history.pushState(null, '', `/verify/${encodeURIComponent(code)}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+  };
 
   return (
     <div
@@ -689,7 +850,28 @@ export function CourseClassroomModal({
                       )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {canTrackCompletion && activeLesson && isActiveLessonUnlocked && (
+                        <button
+                          type="button"
+                          disabled={savingCompletion || (isActiveLessonCompleted && Boolean(earnedCert))}
+                          onClick={() =>
+                            void handleToggleLessonComplete(activeLesson, !isActiveLessonCompleted)
+                          }
+                          className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-60 ${
+                            isActiveLessonCompleted
+                              ? 'border border-[#4E5D42]/40 bg-[#F2F5EE] text-[#324028]'
+                              : 'bg-[#4E5D42] text-white hover:bg-[#3F4D34]'
+                          }`}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {savingCompletion
+                            ? 'Saving...'
+                            : isActiveLessonCompleted
+                            ? 'Completed'
+                            : 'Mark Complete'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={safeIndex <= 0}
@@ -712,6 +894,58 @@ export function CourseClassroomModal({
                       </button>
                     </div>
                   </div>
+
+                  {/* Course Certificate Earned Banner */}
+                  {canTrackCompletion && earnedCert && (
+                    <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#8C6239]/40 bg-[#F3EDE2]/80 p-3.5 sm:flex-row sm:items-center sm:px-4">
+                      <div className="flex items-start gap-2.5">
+                        <Award className="mt-0.5 h-5 w-5 shrink-0 text-[#8C6239]" />
+                        <div>
+                          <p className="text-xs font-semibold text-[#231B15]">
+                            Course Completed · Certificate Ready ({earnedCert.certificateCode})
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#5E5044]">
+                            Issued to {earnedCert.studentName} on {earnedCert.completionDate}.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCertPreviewOpen(true)}
+                          className="rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#FAF7F2]"
+                        >
+                          Preview Certificate
+                        </button>
+                        <button
+                          type="button"
+                          disabled={downloadingCertPdf}
+                          onClick={() => void handleDownloadCertificate()}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#231B15] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#3A2E25] disabled:opacity-50"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          {downloadingCertPdf ? 'PDF...' : 'Download PDF'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {canTrackCompletion && isCourseCompleted && !earnedCert && certEnabled && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#4E5D42]/40 bg-[#F4F7F1] p-3.5">
+                      <div className="flex items-center gap-2 text-xs text-[#324028]">
+                        <Award className="h-4 w-4 shrink-0" />
+                        <span className="font-medium">All lessons completed! Claim your completion certificate.</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingCompletion}
+                        onClick={() => void handleClaimDelayedCertificate()}
+                        className="rounded-lg bg-[#4E5D42] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#3F4D34] disabled:opacity-50"
+                      >
+                        {savingCompletion ? 'Issuing...' : 'Generate Certificate'}
+                      </button>
+                    </div>
+                  )}
 
                   {/* Active Lesson Viewer */}
                   {!isActiveLessonUnlocked ? (
@@ -976,15 +1210,31 @@ export function CourseClassroomModal({
                     Course Curriculum
                   </h3>
                   <span className="font-mono-tabular text-xs text-[#847566]">
-                    {lessons.length} lessons
+                    {canTrackCompletion ? `${completedCount}/${lessons.length} done` : `${lessons.length} lessons`}
                   </span>
                 </div>
+
+                {canTrackCompletion && (
+                  <div className="mt-2.5">
+                    <div className="flex items-center justify-between text-[11px] text-[#5E5044]">
+                      <span>Course Progress</span>
+                      <span className="font-mono-tabular font-semibold text-[#4E5D42]">{completionPct}%</span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#E2D8C8]">
+                      <div
+                        className="h-full rounded-full bg-[#4E5D42] transition-all duration-300"
+                        style={{ width: `${completionPct}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div className="mt-2.5 max-h-[420px] space-y-2 overflow-y-auto pr-0.5">
                   {lessons.map((lesson, idx) => {
                     const isSelected = idx === safeIndex;
                     const unlocked =
                       !lesson.lockedPlaceholder && (canAccessAll || lesson.isFreePreview);
+                    const isDone = completedSet.has(lesson.id);
                     return (
                       <button
                         key={lesson.id}
@@ -1000,6 +1250,8 @@ export function CourseClassroomModal({
                           className={`font-mono-tabular mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold ${
                             isSelected
                               ? 'bg-[#231B15] text-[#FAF7F2]'
+                              : isDone
+                              ? 'bg-[#4E5D42] text-white'
                               : 'bg-[#F3EDE2] text-[#5E5044]'
                           }`}
                         >
@@ -1011,10 +1263,16 @@ export function CourseClassroomModal({
                             <p className="truncate text-xs font-semibold text-[#231B15]">
                               Lesson {lesson.order}: {lesson.title}
                             </p>
-                            {unlocked ? (
-                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#4E5D42]" />
-                            ) : (
+                            {!unlocked ? (
                               <Lock className="h-3.5 w-3.5 shrink-0 text-[#847566]" />
+                            ) : canTrackCompletion ? (
+                              isDone ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#4E5D42]" />
+                              ) : (
+                                <Circle className="h-3.5 w-3.5 shrink-0 text-[#C9B9A3]" />
+                              )
+                            ) : (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#4E5D42]" />
                             )}
                           </div>
                           <p className="mt-1 flex items-center gap-1.5 text-[11px] text-[#847566]">
@@ -1039,6 +1297,52 @@ export function CourseClassroomModal({
                   })}
                 </div>
               </div>
+
+              {/* Certificate Status Card */}
+              {course.status === 'approved' && !previewBanner && (
+                <div className="rounded-xl border border-[#E2D8C8] bg-[#FFFDF9] p-3.5 text-xs">
+                  <div className="flex items-center gap-2 font-semibold text-[#231B15]">
+                    <Award className="h-4 w-4 shrink-0 text-[#8C6239]" />
+                    <span>Completion Certificate</span>
+                  </div>
+                  {!certEnabled ? (
+                    <p className="mt-1 leading-relaxed text-[#847566]">
+                      Certificates are disabled by an administrator for this course.
+                    </p>
+                  ) : earnedCert ? (
+                    <div className="mt-2 space-y-2">
+                      <p className="text-[#4E5D42] font-medium">
+                        Earned · ID <span className="font-mono-tabular">{earnedCert.certificateCode}</span>
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCertPreviewOpen(true)}
+                          className="rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-2.5 py-1 text-[11px] font-medium text-[#231B15] hover:bg-[#F3EDE2]"
+                        >
+                          Preview
+                        </button>
+                        <button
+                          type="button"
+                          disabled={downloadingCertPdf}
+                          onClick={() => void handleDownloadCertificate()}
+                          className="rounded-lg bg-[#231B15] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#3A2E25] disabled:opacity-50"
+                        >
+                          {downloadingCertPdf ? 'PDF...' : 'Download PDF'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : !userId || isDemo ? (
+                    <p className="mt-1 leading-relaxed text-[#5E5044]">
+                      Sign in and complete all {lessons.length} lesson{lessons.length === 1 ? '' : 's'} to earn your verified KnackBit certificate.
+                    </p>
+                  ) : (
+                    <p className="mt-1 leading-relaxed text-[#5E5044]">
+                      Mark all {lessons.length} lesson{lessons.length === 1 ? '' : 's'} complete to automatically generate your PDF certificate.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Access / Protection Note */}
               <div className="rounded-xl border border-[#E2D8C8] bg-[#F3EDE2]/65 p-3.5 text-xs text-[#5E5044]">
@@ -1171,6 +1475,14 @@ export function CourseClassroomModal({
         onConfirm={() => void handleDeleteLesson()}
         onCancel={() => setDeletingLesson(null)}
       />
+
+      {certPreviewOpen && earnedCert && (
+        <CertificatePreviewModal
+          certificate={earnedCert}
+          onClose={() => setCertPreviewOpen(false)}
+          onOpenVerifyPage={handleOpenVerifyFromModal}
+        />
+      )}
     </div>
   );
 }

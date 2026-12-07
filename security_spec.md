@@ -8,6 +8,7 @@
 5. **Course Moderation & Purchase Integrity**: Public discovery only lists `courses` with `status == 'approved'` and `skills` with `status == 'approved'`. Free courses (`price == 0`) enroll with `pricePaid == 0`; paid courses (`1..50`) require an atomic wallet deduction matching `course.price` and prohibit creators from purchasing their own paid courses.
 6. **Idempotent Views & Streaks**: Unique course views use deterministic IDs `{courseId}_{viewerId}` and daily streak claims use `{userId}_streak_{YYYY-MM-DD}`.
 7. **Verified Admin Gate**: Admin privileges require either `/admins/{uid}` membership or a verified token email matching the authorized admin allowlist (`request.auth.token.email_verified == true`).
+8. **Course Completion Certificate Gate**: Certificates (`/certificates/{certificateId}`) contain zero user PII and can only be minted atomically alongside a completed `/courseProgress/{courseId}_{uid}` record (`completed == true`, `completedLessonIds.size() >= totalLessons`) when `/courseCertificateSettings/{courseId}` does not disable certificates (`certificateEnabled != false`) and no prior `certificateId` exists on that course progress record. Templates and course certificate settings are admin-managed.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
 1. **Shadow Field Injection on Profile**: Updating `/publicProfiles/{uid}` with an extra undocumented field `isAdmin: true`.
@@ -22,3 +23,8 @@
 10. **ID Poisoning / Resource Exhaustion**: Writing to `/skills/{1500_char_junk_id}` exceeding `isValidId` 128-char regex bounds.
 11. **Ledger Tampering**: Owner attempting to `updateDoc` or `deleteDoc` on `/coinTransactions/{txId}`.
 12. **Creator Self-Approval**: Course creator updating `/courses/{courseId}` to change `status` from `'pending'` to `'approved'`.
+13. **Forged Incomplete Certificate**: Creating `/certificates/{certId}` without an atomic completed `/courseProgress/{courseId}_{uid}` document.
+14. **Disabled-Course Certificate Minting**: Creating `/certificates/{certId}` when `/courseCertificateSettings/{courseId}.certificateEnabled == false`.
+15. **Non-Admin Template Mutation**: Non-admin user creating or updating `/certificateTemplates/{templateId}` or `/courseCertificateSettings/{courseId}`.
+16. **Progress Certificate Overwrite**: Updating `/courseProgress/{courseId}_{uid}` to swap an already-issued `certificateId` for a new one.
+

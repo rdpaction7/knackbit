@@ -29,7 +29,7 @@ function buildRouteNoscriptHtml(page: AppPage, title: string, description: strin
           <a href="${SITE_ORIGIN}/terms">Terms of Service</a>
         </nav>`;
 
-  let heading = 'KnackBit — Trade Skills, Courses &amp; Learn Together';
+  let heading = 'Knackbit – Learn, Create &amp; Share Skills';
   if (page === 'courses') {
     heading = 'KnackBit Course Marketplace — Free &amp; SkillCoin Classes';
   } else if (page === 'discover') {

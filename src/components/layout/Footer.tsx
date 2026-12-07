@@ -86,6 +86,18 @@ export function Footer({ onNavigate, onOpenDisplaySettings, onOpenApkPopup, isAd
             Courses
           </a>
           <a
+            href="/verify"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                onNavigate('verify');
+              }
+            }}
+            className="hover:text-[#231B15]"
+          >
+            Verify Certificate
+          </a>
+          <a
             href="/privacy"
             onClick={(e) => {
               if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {

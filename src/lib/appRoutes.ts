@@ -12,13 +12,33 @@ const PATH_TO_PAGE: Record<string, AppPage> = {
   '/profile': 'profile',
   '/approvals': 'approvals',
   '/admin': 'admin',
+  '/verify': 'verify',
   '/privacy': 'privacy',
   '/terms': 'terms',
 };
 
 export function getPageFromPathname(pathname: string): AppPage {
   const normalized = pathname === '/' ? '/' : pathname.replace(/\/+$/, '').toLowerCase() || '/';
+  if (normalized === '/verify' || normalized.startsWith('/verify/')) {
+    return 'verify';
+  }
   return PATH_TO_PAGE[normalized] ?? 'landing';
+}
+
+export function getVerifyCodeFromPath(pathname: string, search = ''): string {
+  const match = pathname.match(/^\/verify\/([^/?#]+)/i);
+  if (match?.[1]) {
+    try {
+      return decodeURIComponent(match[1]).trim();
+    } catch {
+      return match[1].trim();
+    }
+  }
+  if (search) {
+    const q = new URLSearchParams(search).get('id');
+    if (q) return q.trim();
+  }
+  return '';
 }
 
 export function getPathnameForPage(page: AppPage): string {

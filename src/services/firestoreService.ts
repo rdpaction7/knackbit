@@ -33,13 +33,18 @@ import type {
   BroadcastAudience,
   BroadcastFormat,
   BroadcastMode,
+  Certificate,
+  CertificateLayoutStyle,
+  CertificateTemplate,
   ChatMessage,
   CoinTransaction,
   Conversation,
   Course,
+  CourseCertificateSetting,
   CourseChangeRequest,
   CourseLesson,
   CourseLevel,
+  CourseProgress,
   CourseStatus,
   Enrollment,
   LessonAsset,
@@ -57,6 +62,13 @@ import type {
   UserAccount,
   Wallet,
 } from '@/src/types';
+import {
+  BUILTIN_CERTIFICATE_TEMPLATES,
+  generateCertificateCode,
+  isValidCertificateIdFormat,
+  resolveEffectiveTemplate,
+  validateHexColor,
+} from '@/src/lib/certificates';
 
 function requireDb() {
   if (!db) {
@@ -3343,3 +3355,574 @@ export async function adminExecuteCommandViaFirestore(
     handleFirestoreError(error, OperationType.WRITE, 'admin/command');
   }
 }
+
+// -----------------------------------------------------------------------------
+// Course Completion Certificates, Templates & Progress Tracking
+// -----------------------------------------------------------------------------
+
+export async function listCertificateTemplates(): Promise<CertificateTemplate[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(query(collection(firestore, 'certificateTemplates'), limit(50)));
+    return snap.docs.map((d) => d.data() as CertificateTemplate);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'certificateTemplates');
+  }
+}
+
+export async function listActiveCertificateTemplates(): Promise<CertificateTemplate[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, 'certificateTemplates'), where('active', '==', true), limit(50))
+    );
+    const list = snap.docs.map((d) => d.data() as CertificateTemplate);
+    return list.length > 0 ? list : BUILTIN_CERTIFICATE_TEMPLATES;
+  } catch {
+    return BUILTIN_CERTIFICATE_TEMPLATES;
+  }
+}
+
+export async function adminSaveCertificateTemplate(
+  adminUid: string,
+  input: {
+    id?: string;
+    name: string;
+    layoutStyle: CertificateLayoutStyle;
+    title: string;
+    subtitle: string;
+    bodyText: string;
+    issuerName: string;
+    issuerTitle: string;
+    accentColor: string;
+    secondaryColor: string;
+    showSeal: boolean;
+    showBorder: boolean;
+    isDefault: boolean;
+    active: boolean;
+  }
+): Promise<CertificateTemplate> {
+  const firestore = requireDb();
+  const id = clampStr(input.id || makeId('tpl'), 128).replace(/[^a-zA-Z0-9_-]/g, '') || makeId('tpl');
+  const ref = doc(firestore, 'certificateTemplates', id);
+  try {
+    const existingSnap = await getDoc(ref);
+    const allTemplatesSnap = input.isDefault
+      ? await getDocs(query(collection(firestore, 'certificateTemplates'), limit(50)))
+      : null;
+
+    const batch = writeBatch(firestore);
+
+    if (input.isDefault && allTemplatesSnap) {
+      allTemplatesSnap.docs.forEach((d) => {
+        if (d.id !== id && (d.data() as CertificateTemplate).isDefault) {
+          batch.update(d.ref, {
+            isDefault: false,
+            updatedBy: adminUid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+    }
+
+    const baseFields = {
+      name: clampStr(input.name || 'Custom Template', 80) || 'Custom Template',
+      layoutStyle: input.layoutStyle,
+      title: clampStr(input.title || 'Certificate of Completion', 100) || 'Certificate of Completion',
+      subtitle: clampStr(input.subtitle || '', 140),
+      bodyText:
+        clampStr(
+          input.bodyText ||
+            'This certifies that the learner named below has successfully completed all required lessons in',
+          320
+        ) || 'This certifies that the learner named below has successfully completed all required lessons in',
+      issuerName: clampStr(input.issuerName || 'KnackBit Academy', 80) || 'KnackBit Academy',
+      issuerTitle:
+        clampStr(input.issuerTitle || 'Verified Skill & Course Studio', 80) ||
+        'Verified Skill & Course Studio',
+      accentColor: validateHexColor(input.accentColor, '#8C6239'),
+      secondaryColor: validateHexColor(input.secondaryColor, '#231B15'),
+      showSeal: Boolean(input.showSeal),
+      showBorder: Boolean(input.showBorder),
+      isDefault: Boolean(input.isDefault),
+      active: Boolean(input.active),
+      updatedBy: adminUid,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (existingSnap.exists()) {
+      batch.update(ref, baseFields);
+    } else {
+      batch.set(ref, {
+        id,
+        ...baseFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+    const saved = await getDoc(ref);
+    return saved.data() as CertificateTemplate;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `certificateTemplates/${id}`);
+  }
+}
+
+export async function adminSetDefaultCertificateTemplate(
+  adminUid: string,
+  templateId: string
+): Promise<void> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(query(collection(firestore, 'certificateTemplates'), limit(50)));
+    const batch = writeBatch(firestore);
+    let found = false;
+    snap.docs.forEach((d) => {
+      if (d.id === templateId) {
+        found = true;
+        batch.update(d.ref, {
+          isDefault: true,
+          active: true,
+          updatedBy: adminUid,
+          updatedAt: serverTimestamp(),
+        });
+      } else if ((d.data() as CertificateTemplate).isDefault) {
+        batch.update(d.ref, {
+          isDefault: false,
+          updatedBy: adminUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+    if (!found) {
+      const builtIn = BUILTIN_CERTIFICATE_TEMPLATES.find((t) => t.id === templateId);
+      if (builtIn) {
+        batch.set(doc(firestore, 'certificateTemplates', builtIn.id), {
+          ...builtIn,
+          isDefault: true,
+          active: true,
+          updatedBy: adminUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `certificateTemplates/${templateId}`);
+  }
+}
+
+export async function adminDeleteCertificateTemplate(templateId: string): Promise<void> {
+  const firestore = requireDb();
+  try {
+    await deleteDoc(doc(firestore, 'certificateTemplates', templateId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `certificateTemplates/${templateId}`);
+  }
+}
+
+export async function getCourseCertificateSetting(
+  courseId: string
+): Promise<CourseCertificateSetting | null> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDoc(doc(firestore, 'courseCertificateSettings', courseId));
+    return snap.exists() ? (snap.data() as CourseCertificateSetting) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function listCourseCertificateSettings(): Promise<CourseCertificateSetting[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(query(collection(firestore, 'courseCertificateSettings'), limit(200)));
+    return snap.docs.map((d) => d.data() as CourseCertificateSetting);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'courseCertificateSettings');
+  }
+}
+
+export async function adminSetCourseCertificateSetting(
+  adminUid: string,
+  params: {
+    courseId: string;
+    courseTitle: string;
+    certificateEnabled: boolean;
+    templateId?: string;
+  }
+): Promise<CourseCertificateSetting> {
+  const firestore = requireDb();
+  const ref = doc(firestore, 'courseCertificateSettings', params.courseId);
+  try {
+    const existing = await getDoc(ref);
+    const payload = {
+      id: params.courseId,
+      courseId: params.courseId,
+      courseTitle: clampStr(params.courseTitle || params.courseId, 140),
+      certificateEnabled: Boolean(params.certificateEnabled),
+      templateId: clampStr(params.templateId || '', 128).replace(/[^a-zA-Z0-9_-]/g, ''),
+      updatedBy: adminUid,
+      updatedAt: serverTimestamp(),
+    };
+    if (existing.exists()) {
+      await updateDoc(ref, {
+        courseTitle: payload.courseTitle,
+        certificateEnabled: payload.certificateEnabled,
+        templateId: payload.templateId,
+        updatedBy: payload.updatedBy,
+        updatedAt: payload.updatedAt,
+      });
+    } else {
+      await setDoc(ref, payload);
+    }
+    const saved = await getDoc(ref);
+    return saved.data() as CourseCertificateSetting;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `courseCertificateSettings/${params.courseId}`
+    );
+  }
+}
+
+export async function getCourseProgress(
+  courseId: string,
+  userId: string
+): Promise<CourseProgress | null> {
+  const firestore = requireDb();
+  const progressId = `${courseId}_${userId}`;
+  try {
+    const snap = await getDoc(doc(firestore, 'courseProgress', progressId));
+    return snap.exists() ? (snap.data() as CourseProgress) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function listUserCourseProgress(userId: string): Promise<CourseProgress[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, 'courseProgress'), where('userId', '==', userId), limit(100))
+    );
+    return snap.docs.map((d) => d.data() as CourseProgress);
+  } catch {
+    return [];
+  }
+}
+
+export async function getCertificateById(certificateId: string): Promise<Certificate | null> {
+  const firestore = requireDb();
+  const cleanId = certificateId.trim();
+  if (!isValidCertificateIdFormat(cleanId)) return null;
+  try {
+    const snap = await getDoc(doc(firestore, 'certificates', cleanId));
+    return snap.exists() ? (snap.data() as Certificate) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `certificates/${cleanId}`);
+  }
+}
+
+export async function listUserCertificates(userId: string): Promise<Certificate[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, 'certificates'), where('userId', '==', userId), limit(100))
+    );
+    return snap.docs
+      .map((d) => d.data() as Certificate)
+      .sort((a, b) => timestampToMillis(b.issuedAt) - timestampToMillis(a.issuedAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'certificates');
+  }
+}
+
+export async function adminListCertificates(): Promise<Certificate[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(query(collection(firestore, 'certificates'), limit(200)));
+    return snap.docs
+      .map((d) => d.data() as Certificate)
+      .sort((a, b) => timestampToMillis(b.issuedAt) - timestampToMillis(a.issuedAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'certificates');
+  }
+}
+
+export async function adminSetCertificateRevoked(
+  certificateId: string,
+  revoked: boolean
+): Promise<void> {
+  const firestore = requireDb();
+  try {
+    await updateDoc(doc(firestore, 'certificates', certificateId), {
+      revoked: Boolean(revoked),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `certificates/${certificateId}`);
+  }
+}
+
+export async function markLessonCompletedAndMaybeIssueCertificate(params: {
+  course: Course;
+  userId: string;
+  studentName: string;
+  lessonId: string;
+  totalLessons: number;
+  markCompleted?: boolean;
+}): Promise<{
+  progress: CourseProgress;
+  certificate: Certificate | null;
+  certificateEnabled: boolean;
+  newlyIssued: boolean;
+}> {
+  const firestore = requireDb();
+  const { course, userId, studentName, lessonId, totalLessons, markCompleted = true } = params;
+  const progressId = `${course.id}_${userId}`;
+  const safeTotal = Math.max(1, Math.min(500, Math.round(totalLessons)));
+  const cleanLessonId = clampStr(lessonId, 160);
+  const activeTemplates = await listActiveCertificateTemplates();
+
+  let issuedCertId = '';
+  let newlyIssued = false;
+  let certificateEnabled = true;
+
+  try {
+    await runTransaction(firestore, async (tx) => {
+      const progressRef = doc(firestore, 'courseProgress', progressId);
+      const settingRef = doc(firestore, 'courseCertificateSettings', course.id);
+      const [progressSnap, settingSnap] = await Promise.all([
+        tx.get(progressRef),
+        tx.get(settingRef),
+      ]);
+
+      const setting = settingSnap.exists()
+        ? (settingSnap.data() as CourseCertificateSetting)
+        : null;
+      certificateEnabled = setting ? setting.certificateEnabled !== false : true;
+
+      let customTemplate: CertificateTemplate | null = null;
+      if (setting?.templateId) {
+        const tplSnap = await tx.get(
+          doc(firestore, 'certificateTemplates', setting.templateId)
+        );
+        if (tplSnap.exists()) {
+          customTemplate = tplSnap.data() as CertificateTemplate;
+        }
+      }
+
+      const existingData = progressSnap.exists()
+        ? (progressSnap.data() as CourseProgress)
+        : null;
+      const existingIds = Array.isArray(existingData?.completedLessonIds)
+        ? existingData.completedLessonIds.filter((v): v is string => typeof v === 'string' && v.length > 0)
+        : [];
+      const idSet = new Set(existingIds);
+
+      if (markCompleted) {
+        idSet.add(cleanLessonId);
+      } else if (!existingData?.certificateId) {
+        idSet.delete(cleanLessonId);
+      }
+
+      const nextIds = Array.from(idSet).slice(0, 500);
+      const isComplete = nextIds.length >= safeTotal;
+      const existingCertId = existingData?.certificateId || '';
+
+      if (isComplete && certificateEnabled && !existingCertId) {
+        issuedCertId = generateCertificateCode();
+        newlyIssued = true;
+      } else {
+        issuedCertId = existingCertId;
+        newlyIssued = false;
+      }
+
+      if (!existingData) {
+        tx.set(progressRef, {
+          id: progressId,
+          courseId: course.id,
+          userId,
+          completedLessonIds: nextIds,
+          totalLessons: safeTotal,
+          completed: isComplete,
+          certificateId: issuedCertId,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(progressRef, {
+          completedLessonIds: nextIds,
+          totalLessons: safeTotal,
+          completed: isComplete,
+          certificateId: issuedCertId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (newlyIssued && issuedCertId) {
+        const tpl =
+          customTemplate || resolveEffectiveTemplate(activeTemplates, setting?.templateId);
+        const certRef = doc(firestore, 'certificates', issuedCertId);
+        tx.set(certRef, {
+          id: issuedCertId,
+          certificateCode: issuedCertId,
+          userId,
+          studentName: clampStr(studentName || 'KnackBit Learner', 80) || 'KnackBit Learner',
+          courseId: course.id,
+          courseTitle: clampStr(course.title || 'KnackBit Course', 140) || 'KnackBit Course',
+          courseCategory: clampStr(course.category || 'Skill Course', 80) || 'Skill Course',
+          creatorName: clampStr(course.creatorName || 'KnackBit Instructor', 80) || 'KnackBit Instructor',
+          templateId: tpl.id,
+          templateName: clampStr(tpl.name || 'KnackBit Classic', 80) || 'KnackBit Classic',
+          layoutStyle: tpl.layoutStyle,
+          title: clampStr(tpl.title || 'Certificate of Completion', 100) || 'Certificate of Completion',
+          subtitle: clampStr(tpl.subtitle || '', 140),
+          bodyText:
+            clampStr(
+              tpl.bodyText ||
+                'This certifies that the learner named below has successfully completed all required lessons in',
+              320
+            ) ||
+            'This certifies that the learner named below has successfully completed all required lessons in',
+          issuerName: clampStr(tpl.issuerName || 'KnackBit Academy', 80) || 'KnackBit Academy',
+          issuerTitle:
+            clampStr(tpl.issuerTitle || 'Verified Skill & Course Studio', 80) ||
+            'Verified Skill & Course Studio',
+          accentColor: validateHexColor(tpl.accentColor, '#8C6239'),
+          secondaryColor: validateHexColor(tpl.secondaryColor, '#231B15'),
+          showSeal: Boolean(tpl.showSeal),
+          showBorder: Boolean(tpl.showBorder),
+          completionDate: getUtcDateKey(),
+          revoked: false,
+          issuedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        const notifId = makeId('notif');
+        tx.set(doc(firestore, 'notifications', notifId), {
+          id: notifId,
+          userId,
+          type: 'course',
+          title: 'Course Certificate Earned!',
+          body: `You completed "${clampStr(course.title, 80)}" and earned certificate ${issuedCertId}.`,
+          read: false,
+          relatedId: issuedCertId,
+          createdAt: serverTimestamp(),
+        });
+      }
+    });
+
+    const [freshProgressSnap, freshCert] = await Promise.all([
+      getDoc(doc(firestore, 'courseProgress', progressId)),
+      issuedCertId ? getCertificateById(issuedCertId) : Promise.resolve(null),
+    ]);
+
+    return {
+      progress: freshProgressSnap.data() as CourseProgress,
+      certificate: freshCert,
+      certificateEnabled,
+      newlyIssued,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `courseProgress/${progressId}`);
+  }
+}
+
+export async function claimCompletedCourseCertificate(params: {
+  course: Course;
+  userId: string;
+  studentName: string;
+}): Promise<Certificate | null> {
+  const firestore = requireDb();
+  const { course, userId, studentName } = params;
+  const progressId = `${course.id}_${userId}`;
+  const activeTemplates = await listActiveCertificateTemplates();
+  let certId = '';
+
+  try {
+    await runTransaction(firestore, async (tx) => {
+      const progressRef = doc(firestore, 'courseProgress', progressId);
+      const settingRef = doc(firestore, 'courseCertificateSettings', course.id);
+      const [progressSnap, settingSnap] = await Promise.all([
+        tx.get(progressRef),
+        tx.get(settingRef),
+      ]);
+
+      if (!progressSnap.exists()) return;
+      const progressData = progressSnap.data() as CourseProgress;
+      if (!progressData.completed) return;
+      if (progressData.certificateId) {
+        certId = progressData.certificateId;
+        return;
+      }
+
+      const setting = settingSnap.exists()
+        ? (settingSnap.data() as CourseCertificateSetting)
+        : null;
+      const enabled = setting ? setting.certificateEnabled !== false : true;
+      if (!enabled) return;
+
+      let customTemplate: CertificateTemplate | null = null;
+      if (setting?.templateId) {
+        const tplSnap = await tx.get(
+          doc(firestore, 'certificateTemplates', setting.templateId)
+        );
+        if (tplSnap.exists()) {
+          customTemplate = tplSnap.data() as CertificateTemplate;
+        }
+      }
+
+      certId = generateCertificateCode();
+      const tpl = customTemplate || resolveEffectiveTemplate(activeTemplates, setting?.templateId);
+
+      tx.update(progressRef, {
+        certificateId: certId,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(doc(firestore, 'certificates', certId), {
+        id: certId,
+        certificateCode: certId,
+        userId,
+        studentName: clampStr(studentName || 'KnackBit Learner', 80) || 'KnackBit Learner',
+        courseId: course.id,
+        courseTitle: clampStr(course.title || 'KnackBit Course', 140) || 'KnackBit Course',
+        courseCategory: clampStr(course.category || 'Skill Course', 80) || 'Skill Course',
+        creatorName: clampStr(course.creatorName || 'KnackBit Instructor', 80) || 'KnackBit Instructor',
+        templateId: tpl.id,
+        templateName: clampStr(tpl.name || 'KnackBit Classic', 80) || 'KnackBit Classic',
+        layoutStyle: tpl.layoutStyle,
+        title: clampStr(tpl.title || 'Certificate of Completion', 100) || 'Certificate of Completion',
+        subtitle: clampStr(tpl.subtitle || '', 140),
+        bodyText:
+          clampStr(
+            tpl.bodyText ||
+              'This certifies that the learner named below has successfully completed all required lessons in',
+            320
+          ) ||
+          'This certifies that the learner named below has successfully completed all required lessons in',
+        issuerName: clampStr(tpl.issuerName || 'KnackBit Academy', 80) || 'KnackBit Academy',
+        issuerTitle:
+          clampStr(tpl.issuerTitle || 'Verified Skill & Course Studio', 80) ||
+          'Verified Skill & Course Studio',
+        accentColor: validateHexColor(tpl.accentColor, '#8C6239'),
+        secondaryColor: validateHexColor(tpl.secondaryColor, '#231B15'),
+        showSeal: Boolean(tpl.showSeal),
+        showBorder: Boolean(tpl.showBorder),
+        completionDate: getUtcDateKey(),
+        revoked: false,
+        issuedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    return certId ? await getCertificateById(certId) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `certificates/${certId || progressId}`);
+  }
+}
+

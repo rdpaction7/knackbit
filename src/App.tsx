@@ -69,6 +69,9 @@ const AdminConsolePage = lazy(() =>
 const LegalPage = lazy(() =>
   import('@/src/pages/LegalPage').then((m) => ({ default: m.LegalPage }))
 );
+const CertificateVerifyPage = lazy(() =>
+  import('@/src/pages/CertificateVerifyPage').then((m) => ({ default: m.CertificateVerifyPage }))
+);
 
 function PageFallback() {
   return (
@@ -430,6 +433,7 @@ function SkillSwapShell() {
 
                 {activePage === 'approvals' && <CourseApprovalsPage />}
                 {activePage === 'admin' && <AdminConsolePage />}
+                {activePage === 'verify' && <CertificateVerifyPage onNavigate={navigateTo} />}
 
                 {(activePage === 'privacy' || activePage === 'terms') && (
                   <LegalPage

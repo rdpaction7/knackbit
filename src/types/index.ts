@@ -290,3 +290,75 @@ export interface AnnouncementDraft {
   createdAt: unknown;
   updatedAt: unknown;
 }
+
+export type CertificateLayoutStyle = 'classic-editorial' | 'modern-glass' | 'royal-crest';
+
+export interface CertificateTemplate {
+  id: string;
+  name: string;
+  layoutStyle: CertificateLayoutStyle;
+  title: string;
+  subtitle: string;
+  bodyText: string;
+  issuerName: string;
+  issuerTitle: string;
+  accentColor: string;
+  secondaryColor: string;
+  showSeal: boolean;
+  showBorder: boolean;
+  isDefault: boolean;
+  active: boolean;
+  updatedBy: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface CourseCertificateSetting {
+  id: string;
+  courseId: string;
+  courseTitle: string;
+  certificateEnabled: boolean;
+  templateId: string;
+  updatedBy: string;
+  updatedAt: unknown;
+}
+
+export interface CourseProgress {
+  id: string;
+  courseId: string;
+  userId: string;
+  completedLessonIds: string[];
+  totalLessons: number;
+  completed: boolean;
+  certificateId: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface Certificate {
+  id: string;
+  certificateCode: string;
+  userId: string;
+  studentName: string;
+  courseId: string;
+  courseTitle: string;
+  courseCategory: string;
+  creatorName: string;
+  templateId: string;
+  templateName: string;
+  layoutStyle: CertificateLayoutStyle;
+  title: string;
+  subtitle: string;
+  bodyText: string;
+  issuerName: string;
+  issuerTitle: string;
+  accentColor: string;
+  secondaryColor: string;
+  showSeal: boolean;
+  showBorder: boolean;
+  completionDate: string;
+  revoked: boolean;
+  issuedAt: unknown;
+  updatedAt: unknown;
+}
+

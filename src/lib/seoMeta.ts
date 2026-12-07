@@ -2,8 +2,8 @@ import type { AppPage } from '../components/layout/TopNav.tsx';
 import { getPageFromPathname, getPathnameForPage } from './appRoutes.ts';
 
 export const SITE_ORIGIN = 'https://knackbit.is-a.dev';
-export const SITE_NAME = 'KnackBit';
-export const SITE_ALTERNATE_NAMES = ['Knackbit', 'knackbit.is-a.dev'] as const;
+export const SITE_NAME = 'Knackbit';
+export const SITE_ALTERNATE_NAME = 'Knackbit';
 export const OG_IMAGE_URL = `${SITE_ORIGIN}/assets/og-skillswap.jpg`;
 export const LOGO_URL = `${SITE_ORIGIN}/favicon.png`;
 
@@ -86,14 +86,14 @@ export const PAGE_SEO_CONFIG: Record<AppPage, PageSeoMeta> = {
     page: 'landing',
     path: '/',
     canonicalUrl: `${SITE_ORIGIN}/`,
-    title: 'KnackBit — Trade Skills, Courses & Learn Together',
+    title: 'Knackbit – Learn, Create & Share Skills',
     description:
-      'Swap skills for free with peers, publish structured courses, earn SkillCoins, and collaborate in a calm community on KnackBit.',
+      'Knackbit is a platform to discover skills, explore courses and learn from others.',
     robots: INDEX_ROBOTS,
     indexable: true,
     ogType: 'website',
     ogImage: OG_IMAGE_URL,
-    ogImageAlt: 'Creators and learners collaborating around a sunlit table in the KnackBit studio',
+    ogImageAlt: 'Creators and learners collaborating around a sunlit table in the Knackbit studio',
     breadcrumbName: 'Home',
   },
   discover: {
@@ -236,6 +236,19 @@ export const PAGE_SEO_CONFIG: Record<AppPage, PageSeoMeta> = {
     ogImageAlt: 'KnackBit Admin Console',
     breadcrumbName: 'Admin',
   },
+  verify: {
+    page: 'verify',
+    path: '/verify',
+    canonicalUrl: `${SITE_ORIGIN}/verify`,
+    title: 'Verify Certificate | KnackBit',
+    description: 'Verify the authenticity of a KnackBit course completion certificate by its unique ID.',
+    robots: NOINDEX_ROBOTS,
+    indexable: false,
+    ogType: 'website',
+    ogImage: OG_IMAGE_URL,
+    ogImageAlt: 'KnackBit Certificate Verification',
+    breadcrumbName: 'Verify Certificate',
+  },
 };
 
 export function getSeoForPage(page: AppPage): PageSeoMeta {
@@ -263,6 +276,8 @@ export function isPrivateNoindexPath(pathname: string, search = ''): boolean {
   return (
     normalized.startsWith('/api/') ||
     normalized === '/api' ||
+    normalized === '/verify' ||
+    normalized.startsWith('/verify/') ||
     PRIVATE_NOINDEX_PATHS.includes(normalized)
   );
 }
@@ -273,7 +288,6 @@ export function buildStructuredDataObject(page: AppPage): Record<string, unknown
     '@type': 'Organization',
     '@id': `${SITE_ORIGIN}/#organization`,
     name: SITE_NAME,
-    alternateName: [...SITE_ALTERNATE_NAMES],
     url: `${SITE_ORIGIN}/`,
     logo: {
       '@type': 'ImageObject',
@@ -282,18 +296,17 @@ export function buildStructuredDataObject(page: AppPage): Record<string, unknown
       contentUrl: LOGO_URL,
       width: 512,
       height: 512,
-      caption: 'KnackBit',
+      caption: SITE_NAME,
     },
     image: OG_IMAGE_URL,
-    description:
-      'KnackBit is a peer-to-peer skill exchange community and course marketplace where members swap expertise for free or publish courses for SkillCoins.',
+    description: PAGE_SEO_CONFIG.landing.description,
   };
 
   const websiteNode = {
     '@type': 'WebSite',
     '@id': `${SITE_ORIGIN}/#website`,
     name: SITE_NAME,
-    alternateName: [...SITE_ALTERNATE_NAMES],
+    alternateName: SITE_ALTERNATE_NAME,
     url: `${SITE_ORIGIN}/`,
     description: PAGE_SEO_CONFIG.landing.description,
     inLanguage: 'en',

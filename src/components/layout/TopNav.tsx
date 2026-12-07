@@ -13,6 +13,7 @@ export type AppPage =
   | 'profile'
   | 'approvals'
   | 'admin'
+  | 'verify'
   | 'privacy'
   | 'terms';
 

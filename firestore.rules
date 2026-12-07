@@ -464,6 +464,163 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCertificateTemplate(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'layoutStyle', 'title', 'subtitle', 'bodyText',
+          'issuerName', 'issuerTitle', 'accentColor', 'secondaryColor',
+          'showSeal', 'showBorder', 'isDefault', 'active', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'layoutStyle', 'title', 'subtitle', 'bodyText',
+          'issuerName', 'issuerTitle', 'accentColor', 'secondaryColor',
+          'showSeal', 'showBorder', 'isDefault', 'active', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.layoutStyle in ['classic-editorial', 'modern-glass', 'royal-crest'] &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 100 &&
+        data.subtitle is string && data.subtitle.size() <= 140 &&
+        data.bodyText is string && data.bodyText.size() >= 5 && data.bodyText.size() <= 320 &&
+        data.issuerName is string && data.issuerName.size() >= 2 && data.issuerName.size() <= 80 &&
+        data.issuerTitle is string && data.issuerTitle.size() >= 2 && data.issuerTitle.size() <= 80 &&
+        data.accentColor is string && data.accentColor.size() == 7 && data.accentColor.matches('^#[0-9a-fA-F]{6}$') &&
+        data.secondaryColor is string && data.secondaryColor.size() == 7 && data.secondaryColor.matches('^#[0-9a-fA-F]{6}$') &&
+        data.showSeal is bool &&
+        data.showBorder is bool &&
+        data.isDefault is bool &&
+        data.active is bool &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCourseCertificateSetting(data) {
+      return data.keys().hasAll([
+          'id', 'courseId', 'courseTitle', 'certificateEnabled',
+          'templateId', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'courseId', 'courseTitle', 'certificateEnabled',
+          'templateId', 'updatedBy', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.courseId) &&
+        data.id == data.courseId &&
+        data.courseTitle is string && data.courseTitle.size() >= 1 && data.courseTitle.size() <= 140 &&
+        data.certificateEnabled is bool &&
+        data.templateId is string && data.templateId.size() <= 128 &&
+        (data.templateId == '' || isValidId(data.templateId)) &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCourseProgress(data) {
+      return data.keys().hasAll([
+          'id', 'courseId', 'userId', 'completedLessonIds',
+          'totalLessons', 'completed', 'certificateId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'courseId', 'userId', 'completedLessonIds',
+          'totalLessons', 'completed', 'certificateId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidCompositeId(data.id) &&
+        isValidId(data.courseId) &&
+        isValidId(data.userId) &&
+        data.completedLessonIds is list &&
+        data.completedLessonIds.size() <= 500 &&
+        (data.completedLessonIds.size() == 0 || (
+          data.completedLessonIds[0] is string &&
+          data.completedLessonIds[0].size() >= 1 &&
+          data.completedLessonIds[0].size() <= 160
+        )) &&
+        data.totalLessons is int &&
+        data.totalLessons >= 1 &&
+        data.totalLessons <= 500 &&
+        data.completed is bool &&
+        data.completed == (data.completedLessonIds.size() >= data.totalLessons) &&
+        data.certificateId is string &&
+        data.certificateId.size() <= 128 &&
+        (data.certificateId == '' || (data.certificateId.size() >= 6 && isValidId(data.certificateId))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCertificate(data) {
+      return data.keys().hasAll([
+          'id', 'certificateCode', 'userId', 'studentName', 'courseId',
+          'courseTitle', 'courseCategory', 'creatorName', 'templateId',
+          'templateName', 'layoutStyle', 'title', 'subtitle', 'bodyText',
+          'issuerName', 'issuerTitle', 'accentColor', 'secondaryColor',
+          'showSeal', 'showBorder', 'completionDate', 'revoked',
+          'issuedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'certificateCode', 'userId', 'studentName', 'courseId',
+          'courseTitle', 'courseCategory', 'creatorName', 'templateId',
+          'templateName', 'layoutStyle', 'title', 'subtitle', 'bodyText',
+          'issuerName', 'issuerTitle', 'accentColor', 'secondaryColor',
+          'showSeal', 'showBorder', 'completionDate', 'revoked',
+          'issuedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id.size() >= 6 &&
+        data.id.size() <= 64 &&
+        isValidId(data.certificateCode) &&
+        data.certificateCode == data.id &&
+        isValidId(data.userId) &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80 &&
+        isValidId(data.courseId) &&
+        data.courseTitle is string && data.courseTitle.size() >= 1 && data.courseTitle.size() <= 140 &&
+        data.courseCategory is string && data.courseCategory.size() >= 1 && data.courseCategory.size() <= 80 &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
+        isValidId(data.templateId) &&
+        data.templateName is string && data.templateName.size() >= 1 && data.templateName.size() <= 80 &&
+        data.layoutStyle in ['classic-editorial', 'modern-glass', 'royal-crest'] &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 100 &&
+        data.subtitle is string && data.subtitle.size() <= 140 &&
+        data.bodyText is string && data.bodyText.size() >= 5 && data.bodyText.size() <= 320 &&
+        data.issuerName is string && data.issuerName.size() >= 2 && data.issuerName.size() <= 80 &&
+        data.issuerTitle is string && data.issuerTitle.size() >= 2 && data.issuerTitle.size() <= 80 &&
+        data.accentColor is string && data.accentColor.size() == 7 && data.accentColor.matches('^#[0-9a-fA-F]{6}$') &&
+        data.secondaryColor is string && data.secondaryColor.size() == 7 && data.secondaryColor.matches('^#[0-9a-fA-F]{6}$') &&
+        data.showSeal is bool &&
+        data.showBorder is bool &&
+        data.completionDate is string && data.completionDate.size() == 10 && data.completionDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.revoked is bool &&
+        data.issuedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function canLearnCourse(courseId, uid) {
+      let cPath = /databases/$(database)/documents/courses/$(courseId);
+      let ePath = /databases/$(database)/documents/enrollments/$(courseId + '_' + uid);
+      return !exists(cPath) ||
+        get(cPath).data.creatorId == uid ||
+        (
+          get(cPath).data.status == 'approved' && (
+            get(cPath).data.price == 0 ||
+            exists(ePath)
+          )
+        );
+    }
+
+    function isCourseCertificatesEnabled(courseId) {
+      let sPath = /databases/$(database)/documents/courseCertificateSettings/$(courseId);
+      return !exists(sPath) || get(sPath).data.certificateEnabled == true;
+    }
+
+    function isCompletedProgressLinked(courseId, uid, certId) {
+      let pPath = /databases/$(database)/documents/courseProgress/$(courseId + '_' + uid);
+      return (!exists(pPath) || get(pPath).data.certificateId == '') &&
+        existsAfter(pPath) &&
+        getAfter(pPath).data.userId == uid &&
+        getAfter(pPath).data.courseId == courseId &&
+        getAfter(pPath).data.completed == true &&
+        getAfter(pPath).data.certificateId == certId;
+    }
+
     // -------------------------------------------------------------------------
     // Wallet Atomic Mutation Helpers (No Self-Minting)
     // -------------------------------------------------------------------------
@@ -1321,6 +1478,162 @@ service cloud.firestore {
           'audience', 'pinned', 'expiresAt', 'status', 'updatedAt'
         ]);
       allow delete: if isValidId(draftId) && isAdmin();
+    }
+
+    match /certificateTemplates/{templateId} {
+      allow get: if isValidId(templateId) && (
+        resource == null ||
+        existing().active == true ||
+        isAdmin()
+      );
+      allow list: if isAdmin() || resource.data.active == true;
+      allow create: if isValidId(templateId) &&
+        isAdmin() &&
+        isValidCertificateTemplate(incoming()) &&
+        incoming().id == templateId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(templateId) &&
+        isAdmin() &&
+        isValidCertificateTemplate(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'layoutStyle', 'title', 'subtitle', 'bodyText',
+          'issuerName', 'issuerTitle', 'accentColor', 'secondaryColor',
+          'showSeal', 'showBorder', 'isDefault', 'active', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(templateId) && isAdmin();
+    }
+
+    match /courseCertificateSettings/{courseId} {
+      allow get: if isValidId(courseId);
+      allow list: if isAdmin() || request.query.limit <= 200;
+      allow create: if isValidId(courseId) &&
+        isAdmin() &&
+        isValidCourseCertificateSetting(incoming()) &&
+        incoming().id == courseId &&
+        incoming().courseId == courseId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(courseId) &&
+        isAdmin() &&
+        isValidCourseCertificateSetting(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().courseId == existing().courseId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'courseTitle', 'certificateEnabled', 'templateId', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(courseId) && isAdmin();
+    }
+
+    match /courseProgress/{progressId} {
+      allow get: if isValidCompositeId(progressId) && isSignedIn() && (
+        resource == null ||
+        existing().userId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && resource.data.userId == request.auth.uid
+      );
+      allow create: if isValidCompositeId(progressId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidCourseProgress(incoming()) &&
+        incoming().id == progressId &&
+        progressId == incoming().courseId + '_' + request.auth.uid &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || canLearnCourse(incoming().courseId, request.auth.uid)) &&
+        (
+          incoming().certificateId == '' ||
+          (
+            incoming().completed == true &&
+            existsAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)) &&
+            getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.userId == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.courseId == incoming().courseId
+          )
+        );
+      allow update: if isValidCompositeId(progressId) &&
+        isSignedIn() &&
+        isValidCourseProgress(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().courseId == existing().courseId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(existing().userId) &&
+            isNotSuspended() &&
+            canLearnCourse(existing().courseId, request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'completedLessonIds', 'totalLessons', 'completed', 'certificateId', 'updatedAt'
+            ]) &&
+            (
+              existing().certificateId == '' ||
+              (
+                incoming().certificateId == existing().certificateId &&
+                incoming().completed == true
+              )
+            ) &&
+            (
+              incoming().certificateId == '' ||
+              existing().certificateId != '' ||
+              (
+                incoming().completed == true &&
+                existsAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)) &&
+                getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.userId == request.auth.uid &&
+                getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.courseId == existing().courseId
+              )
+            )
+          )
+        );
+      allow delete: if isValidCompositeId(progressId) && isAdmin();
+    }
+
+    match /certificates/{certificateId} {
+      allow get: if isValidId(certificateId) &&
+        certificateId.size() >= 6 &&
+        certificateId.size() <= 64;
+      allow list: if isAdmin() || (
+        isSignedIn() && resource.data.userId == request.auth.uid
+      );
+      allow create: if isValidId(certificateId) &&
+        certificateId.size() >= 6 &&
+        certificateId.size() <= 64 &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidCertificate(incoming()) &&
+        incoming().id == certificateId &&
+        incoming().certificateCode == certificateId &&
+        incoming().issuedAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            incoming().userId == request.auth.uid &&
+            incoming().revoked == false &&
+            isCourseCertificatesEnabled(incoming().courseId) &&
+            isCompletedProgressLinked(incoming().courseId, request.auth.uid, certificateId)
+          )
+        );
+      allow update: if isValidId(certificateId) &&
+        isAdmin() &&
+        isValidCertificate(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().certificateCode == existing().certificateCode &&
+        incoming().userId == existing().userId &&
+        incoming().courseId == existing().courseId &&
+        incoming().issuedAt == existing().issuedAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'studentName', 'updatedAt']);
+      allow delete: if isValidId(certificateId) && isAdmin();
     }
   }
 }

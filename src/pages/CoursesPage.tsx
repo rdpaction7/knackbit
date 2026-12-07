@@ -867,6 +867,8 @@ export function CoursesPage({
           isAdmin={isAdmin}
           isPlatformOwner={isOwner}
           isDemo={isDemo}
+          userId={user?.uid || null}
+          studentName={profile?.displayName || user?.displayName || user?.email?.split('@')[0] || 'KnackBit Learner'}
           viewerLabel={profile?.username || profile?.displayName || user?.email?.split('@')[0] || 'member'}
           walletBalance={wallet?.balance ?? 0}
           onClose={() => {

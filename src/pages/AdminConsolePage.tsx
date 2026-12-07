@@ -7,6 +7,7 @@ import { useToast } from '@/src/components/ui/Toast';
 import { ConfirmDialog } from '@/src/components/ui/ConfirmDialog';
 import { CourseClassroomModal } from '@/src/components/courses/CourseClassroomModal';
 import { AnnouncementStudio } from '@/src/components/admin/AnnouncementStudio';
+import { CertificateManager } from '@/src/components/admin/CertificateManager';
 import { executeAdminCommand, getAdminStatus } from '@/src/services/apiService';
 import { ADMIN_COMMAND_REFERENCE, type AdminCommandCategory } from '@/src/lib/adminCommands';
 import {
@@ -73,7 +74,7 @@ export function AdminConsolePage() {
   const [serverVerified, setServerVerified] = useState<boolean | null>(null);
   const [serverIsOwner, setServerIsOwner] = useState(false);
   const [adminModeLabel, setAdminModeLabel] = useState('');
-  const [tab, setTab] = useState<'console' | 'users' | 'courses' | 'skills' | 'reports' | 'audit'>('console');
+  const [tab, setTab] = useState<'console' | 'users' | 'courses' | 'certificates' | 'skills' | 'reports' | 'audit'>('console');
 
   // Terminal State
   const [commandInput, setCommandInput] = useState('');
@@ -426,6 +427,7 @@ export function AdminConsolePage() {
                       : ''
                   })`,
                 },
+                { id: 'certificates', label: 'Certificates' },
                 { id: 'skills', label: `Skills & Categories` },
                 { id: 'reports', label: `Reports (${reports.filter((r) => r.status === 'open').length})` },
                 { id: 'audit', label: 'Audit Logs' },
@@ -1372,6 +1374,9 @@ export function AdminConsolePage() {
           </div>
         </div>
       )}
+
+      {/* Certificates Tab */}
+      {tab === 'certificates' && <CertificateManager adminUid={user.uid} liveCourses={courses} />}
 
       {/* Skills & Categories Tab */}
       {tab === 'skills' && (

@@ -46,21 +46,27 @@ test('index.html contains a single valid consolidated JSON-LD @graph with Organi
   assert.equal(new Set(ids).size, ids.length, 'No duplicate @id entries');
 
   const org = parsed['@graph'][0];
-  assert.equal(org.name, 'KnackBit');
+  assert.equal(org.name, 'Knackbit');
   assert.equal(org.url, `${SITE_ORIGIN}/`);
   assert.equal('address' in org, false);
   assert.equal('sameAs' in org, false);
   assert.equal('aggregateRating' in org, false);
 
   const website = parsed['@graph'][1];
-  assert.equal(website.name, 'KnackBit');
+  assert.equal(website.name, 'Knackbit');
+  assert.equal(website.alternateName, 'Knackbit');
   assert.equal(website.url, `${SITE_ORIGIN}/`);
 
   const webpage = parsed['@graph'][2];
   assert.equal(webpage.url, `${SITE_ORIGIN}/`);
-  assert.equal(webpage.name, 'KnackBit — Trade Skills, Courses & Learn Together');
+  assert.equal(webpage.name, 'Knackbit – Learn, Create & Share Skills');
 
-  assert.ok(html.includes('<title>KnackBit — Trade Skills, Courses &amp; Learn Together</title>'));
+  assert.ok(html.includes('<title>Knackbit – Learn, Create &amp; Share Skills</title>'));
+  assert.ok(
+    html.includes(
+      '<meta name="description" content="Knackbit is a platform to discover skills, explore courses and learn from others." />'
+    )
+  );
   assert.ok(html.includes('<link rel="canonical" href="https://knackbit.is-a.dev/" />'));
   assert.ok(html.includes('<link rel="icon" type="image/png" href="/favicon.png" />'));
 });

@@ -1,13 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, LogOut, Shield, Upload } from 'lucide-react';
+import { Award, Bell, Download, ExternalLink, Eye, LogOut, Shield, ShieldAlert, ShieldCheck, Upload } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
 import { DisplaySettingsPanel } from '@/src/components/ui/DisplaySettingsPanel';
+import { CertificatePreviewModal } from '@/src/components/certificates/CertificatePreviewCard';
 import { GENERATED_IMAGES } from '@/src/lib/constants';
+import { formatCertificateDate } from '@/src/lib/certificates';
+import { downloadCertificatePdf } from '@/src/lib/certificatePdf';
 import { formatFirestoreErrorMessage } from '@/src/lib/firebase';
 import { uploadMediaWithProgress } from '@/src/services/apiService';
-import { markNotificationRead, updateOwnProfile } from '@/src/services/firestoreService';
+import {
+  listUserCertificates,
+  listUserCourseProgress,
+  markNotificationRead,
+  updateOwnProfile,
+} from '@/src/services/firestoreService';
 import type { AppPage } from '@/src/components/layout/TopNav';
+import type { Certificate, CourseProgress } from '@/src/types';
 
 interface ProfilePageProps {
   onNavigate: (page: AppPage) => void;
@@ -31,6 +40,12 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
   const [avatarPct, setAvatarPct] = useState(0);
   const [saving, setSaving] = useState(false);
 
+  const [certificates, setCertificates] = useState<Certificate[]>([]);
+  const [courseProgressList, setCourseProgressList] = useState<CourseProgress[]>([]);
+  const [loadingCerts, setLoadingCerts] = useState(false);
+  const [previewCert, setPreviewCert] = useState<Certificate | null>(null);
+  const [downloadingCertId, setDownloadingCertId] = useState<string | null>(null);
+
   useEffect(() => {
     if (profile) {
       setDisplayName(profile.displayName || '');
@@ -44,6 +59,54 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
       setSkillsWantedText((profile.skillsWanted || []).join(', '));
     }
   }, [profile]);
+
+  useEffect(() => {
+    if (!user || isDemo) {
+      setCertificates([]);
+      setCourseProgressList([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingCerts(true);
+    Promise.all([
+      listUserCertificates(user.uid).catch(() => []),
+      listUserCourseProgress(user.uid).catch(() => []),
+    ])
+      .then(([certs, progressRows]) => {
+        if (cancelled) return;
+        setCertificates(certs);
+        setCourseProgressList(progressRows);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCerts(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, isDemo]);
+
+  const openVerifyRoute = (certCode?: string) => {
+    const targetPath = certCode ? `/verify/${encodeURIComponent(certCode)}` : '/verify';
+    try {
+      window.history.pushState(null, '', targetPath);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      onNavigate('verify');
+    }
+  };
+
+  const handleDownloadCertificate = async (cert: Certificate) => {
+    setDownloadingCertId(cert.id);
+    try {
+      await downloadCertificatePdf(cert);
+      showToast('Certificate PDF downloaded.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to generate certificate PDF.', 'error');
+    } finally {
+      setDownloadingCertId(null);
+    }
+  };
 
   if (!user || isDemo) {
     return (
@@ -357,6 +420,139 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
           </section>
         </div>
       </div>
+
+      {/* My Certificates Section */}
+      <section className="mt-8 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-6">
+        <div className="flex flex-col justify-between gap-3 border-b border-[#E2D8C8] pb-4 sm:flex-row sm:items-center">
+          <div>
+            <div className="flex items-center gap-2">
+              <Award className="h-5 w-5 text-[#8C6239]" />
+              <h2 className="font-serif-display text-2xl font-semibold text-[#231B15]">
+                My Certificates
+              </h2>
+              <span className="font-mono-tabular rounded-full bg-[#F3EDE2] px-2.5 py-0.5 text-xs font-semibold text-[#8C6239]">
+                {certificates.length}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-[#5E5044]">
+              Automatically issued upon 100% completion of certificate-enabled courses. Preview, download PDF, or share verification links.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openVerifyRoute()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3.5 py-2 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2]"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-[#4E5D42]" />
+              Verify a Certificate ID
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('courses')}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#231B15] px-3.5 py-2 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25]"
+            >
+              Browse Courses
+            </button>
+          </div>
+        </div>
+
+        {loadingCerts ? (
+          <p className="py-10 text-center text-sm text-[#5E5044]">Loading your certificates...</p>
+        ) : certificates.length === 0 ? (
+          <div className="py-10 text-center">
+            <Award className="mx-auto h-9 w-9 text-[#8C6239]/70" />
+            <p className="mt-2 font-serif-display text-lg font-semibold text-[#231B15]">
+              No certificates earned yet
+            </p>
+            <p className="mx-auto mt-1 max-w-md text-xs text-[#5E5044]">
+              Open any course classroom, complete every lesson in the curriculum, and your verified KnackBit certificate will appear here automatically.
+            </p>
+            {courseProgressList.filter((p) => p.completed && !p.certificateId).length > 0 && (
+              <p className="mt-3 text-xs font-medium text-[#8C6239]">
+                You have completed {courseProgressList.filter((p) => p.completed && !p.certificateId).length} course(s) where certificates are currently disabled by an administrator.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+            {certificates.map((cert) => (
+              <article
+                key={cert.id}
+                className="flex flex-col justify-between gap-4 rounded-xl border border-[#E2D8C8] bg-[#FAF7F2]/65 p-5"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#8C6239]">
+                      {cert.courseCategory || 'Course Certificate'}
+                    </span>
+                    {cert.revoked ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF3EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#A1452C]">
+                        <ShieldAlert className="h-3 w-3" /> Revoked
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF3EA] px-2.5 py-0.5 text-[11px] font-semibold text-[#4E5D42]">
+                        <ShieldCheck className="h-3 w-3" /> Verified
+                      </span>
+                    )}
+                  </div>
+
+                  <h3 className="mt-2 font-serif-display text-xl font-semibold text-[#231B15]">
+                    {cert.courseTitle}
+                  </h3>
+                  <p className="mt-1 text-xs text-[#5E5044]">
+                    Awarded to <span className="font-medium text-[#231B15]">{cert.studentName}</span> · Instructor: {cert.creatorName}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5E5044]">
+                    <span>Completed: {formatCertificateDate(cert.completionDate)}</span>
+                    <span className="font-mono-tabular font-semibold text-[#231B15]">
+                      ID: {cert.certificateCode}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 border-t border-[#E2D8C8]/70 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewCert(cert)}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2]"
+                  >
+                    <Eye className="h-3.5 w-3.5 text-[#8C6239]" />
+                    Preview
+                  </button>
+                  <button
+                    type="button"
+                    disabled={downloadingCertId === cert.id}
+                    onClick={() => void handleDownloadCertificate(cert)}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#231B15] px-3 py-1.5 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25] disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {downloadingCertId === cert.id ? 'Generating...' : 'Download PDF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openVerifyRoute(cert.certificateCode)}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#5E5044] hover:text-[#231B15]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Verify
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <CertificatePreviewModal
+        certificate={previewCert}
+        onClose={() => setPreviewCert(null)}
+        onOpenVerifyPage={(code) => {
+          setPreviewCert(null);
+          openVerifyRoute(code);
+        }}
+      />
     </div>
   );
 }
