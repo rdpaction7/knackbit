@@ -25,6 +25,10 @@ import {
 } from '@/src/lib/constants';
 import { ADMIN_COMMAND_REFERENCE, tokenizeAdminCommand } from '@/src/lib/adminCommands';
 import { validateSmlSource } from '@/src/sml/validator';
+import {
+  syncSuspendedUsersToGithub,
+  type SuspendedUsersSyncResult,
+} from '@/src/services/suspendedUsersService';
 import type {
   AdminAuditLog,
   AnnouncementDraft,
@@ -66,9 +70,14 @@ import {
   BUILTIN_CERTIFICATE_TEMPLATES,
   generateCertificateCode,
   isValidCertificateIdFormat,
+  normalizeCertificatePrefix,
   resolveEffectiveTemplate,
   validateHexColor,
 } from '@/src/lib/certificates';
+import {
+  syncCertificateToGithubRelease,
+  type CertificateReleaseSyncResult,
+} from '@/src/services/certificateReleaseService';
 
 function requireDb() {
   if (!db) {
@@ -131,6 +140,37 @@ const initInFlightByUid = new Map<
     streak: StreakRecord;
   }>
 >();
+
+// -----------------------------------------------------------------------------
+// User Account Status Check (Read-Only, Executed BEFORE Initialization)
+// -----------------------------------------------------------------------------
+export async function getUserAccountStatusDoc(uid: string): Promise<UserAccount | null> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDoc(doc(firestore, 'users', uid));
+    if (!snap.exists()) return null;
+    return snap.data() as UserAccount;
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeToUserAccount(
+  uid: string,
+  onData: (account: UserAccount | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const firestore = requireDb();
+  return onSnapshot(
+    doc(firestore, 'users', uid),
+    (snap) => {
+      onData(snap.exists() ? (snap.data() as UserAccount) : null);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
 
 // -----------------------------------------------------------------------------
 // User Initialization (Single-flight & transactional across devices/logins)
@@ -1925,7 +1965,57 @@ export async function adminSetSkillStatus(skillId: string, status: ModerationSta
   }
 }
 
-export async function adminSetUserAccountStatus(uid: string, status: 'active' | 'suspended'): Promise<void> {
+function toIsoDateString(raw: unknown): string {
+  if (typeof raw === 'string') return raw;
+  if (raw && typeof raw === 'object' && 'toDate' in raw && typeof (raw as { toDate: () => Date }).toDate === 'function') {
+    try {
+      return (raw as { toDate: () => Date }).toDate().toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
+export async function listSuspendedUsersForArchive(): Promise<
+  Array<{
+    uid: string;
+    email: string;
+    displayName: string;
+    role: 'member' | 'admin' | 'owner';
+    status: 'suspended';
+    updatedAt: string;
+  }>
+> {
+  const firestore = requireDb();
+  const snap = await getDocs(
+    query(collection(firestore, 'users'), where('status', '==', 'suspended'), limit(500))
+  );
+  return snap.docs.map((d) => {
+    const data = d.data() as Partial<UserAccount> & { updatedAt?: unknown };
+    const roleRaw = String(data.role || 'member').toLowerCase();
+    const role: 'member' | 'admin' | 'owner' =
+      roleRaw === 'owner' ? 'owner' : roleRaw === 'admin' ? 'admin' : 'member';
+    return {
+      uid: String(data.uid || d.id),
+      email: String(data.email || ''),
+      displayName: String(data.displayName || 'Member'),
+      role,
+      status: 'suspended' as const,
+      updatedAt: toIsoDateString(data.updatedAt),
+    };
+  });
+}
+
+export async function adminSyncSuspendedUsersToGithub(): Promise<SuspendedUsersSyncResult> {
+  const suspended = await listSuspendedUsersForArchive();
+  return syncSuspendedUsersToGithub(suspended);
+}
+
+export async function adminSetUserAccountStatus(
+  uid: string,
+  status: 'active' | 'suspended'
+): Promise<{ status: 'active' | 'suspended'; githubSync?: SuspendedUsersSyncResult }> {
   const firestore = requireDb();
   try {
     await updateDoc(doc(firestore, 'users', uid), {
@@ -1935,6 +2025,19 @@ export async function adminSetUserAccountStatus(uid: string, status: 'active' | 
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
+
+  let githubSync: SuspendedUsersSyncResult | undefined;
+  try {
+    githubSync = await adminSyncSuspendedUsersToGithub();
+  } catch (syncErr) {
+    githubSync = {
+      ok: false,
+      synced: false,
+      count: 0,
+      error: syncErr instanceof Error ? syncErr.message : 'GitHub sync failed.',
+    };
+  }
+  return { status, githubSync };
 }
 
 export async function adminUpsertCategory(params: {
@@ -2328,12 +2431,23 @@ export async function adminExecuteCommandViaFirestore(
         targetLabel: target.label,
         reason: `Account status changed to ${nextStatus} via Admin Console`,
       });
+      let githubSyncNote = '';
+      try {
+        const syncRes = await adminSyncSuspendedUsersToGithub();
+        if (syncRes.synced && syncRes.repo) {
+          githubSyncNote = ` · GitHub suspended list updated (${syncRes.count} in ${syncRes.repo})`;
+        } else if (syncRes.error) {
+          githubSyncNote = ` · GitHub sync warning: ${syncRes.error}`;
+        }
+      } catch (syncErr) {
+        githubSyncNote = ` · GitHub sync warning: ${syncErr instanceof Error ? syncErr.message : 'failed'}`;
+      }
       return {
         ok: true,
         action: cmd,
         auditId,
         refreshScopes: ['users', 'audit'],
-        message: `User ${target.label} is now ${nextStatus}.`,
+        message: `User ${target.label} is now ${nextStatus}.${githubSyncNote}`,
       };
     }
 
@@ -3549,6 +3663,8 @@ export async function adminSetCourseCertificateSetting(
   params: {
     courseId: string;
     courseTitle: string;
+    courseCategory?: string;
+    certificateIdPrefix?: string;
     certificateEnabled: boolean;
     templateId?: string;
   }
@@ -3557,7 +3673,19 @@ export async function adminSetCourseCertificateSetting(
   const ref = doc(firestore, 'courseCertificateSettings', params.courseId);
   try {
     const existing = await getDoc(ref);
-    const payload = {
+    const existingData = existing.exists()
+      ? (existing.data() as CourseCertificateSetting)
+      : null;
+    const cleanCategory =
+      params.courseCategory !== undefined
+        ? clampStr(params.courseCategory, 80)
+        : existingData?.courseCategory || '';
+    const cleanPrefix =
+      params.certificateIdPrefix !== undefined
+        ? normalizeCertificatePrefix(params.certificateIdPrefix)
+        : existingData?.certificateIdPrefix || '';
+
+    const payload: Record<string, unknown> = {
       id: params.courseId,
       courseId: params.courseId,
       courseTitle: clampStr(params.courseTitle || params.courseId, 140),
@@ -3565,6 +3693,8 @@ export async function adminSetCourseCertificateSetting(
       templateId: clampStr(params.templateId || '', 128).replace(/[^a-zA-Z0-9_-]/g, ''),
       updatedBy: adminUid,
       updatedAt: serverTimestamp(),
+      ...(cleanCategory ? { courseCategory: cleanCategory } : {}),
+      ...(cleanPrefix ? { certificateIdPrefix: cleanPrefix } : {}),
     };
     if (existing.exists()) {
       await updateDoc(ref, {
@@ -3573,6 +3703,8 @@ export async function adminSetCourseCertificateSetting(
         templateId: payload.templateId,
         updatedBy: payload.updatedBy,
         updatedAt: payload.updatedAt,
+        ...(cleanCategory ? { courseCategory: cleanCategory } : {}),
+        ...(cleanPrefix ? { certificateIdPrefix: cleanPrefix } : {}),
       });
     } else {
       await setDoc(ref, payload);
@@ -3658,12 +3790,215 @@ export async function adminSetCertificateRevoked(
 ): Promise<void> {
   const firestore = requireDb();
   try {
-    await updateDoc(doc(firestore, 'certificates', certificateId), {
+    const certRef = doc(firestore, 'certificates', certificateId);
+    await updateDoc(certRef, {
       revoked: Boolean(revoked),
       updatedAt: serverTimestamp(),
     });
+    const freshSnap = await getDoc(certRef);
+    if (freshSnap.exists()) {
+      void syncCertificateToGithubRelease(freshSnap.data() as Certificate).catch(() => {});
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `certificates/${certificateId}`);
+  }
+}
+
+export async function listCourseCertificatesForCreator(
+  courseId: string,
+  creatorUid: string
+): Promise<Certificate[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, 'certificates'), where('creatorId', '==', creatorUid), limit(200))
+    );
+    return snap.docs
+      .map((d) => d.data() as Certificate)
+      .filter((c) => c.courseId === courseId)
+      .sort((a, b) => timestampToMillis(b.issuedAt) - timestampToMillis(a.issuedAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'certificates');
+  }
+}
+
+export async function creatorSaveCourseCertificateDefaults(
+  creatorUid: string,
+  course: Course,
+  input: {
+    courseTitle: string;
+    courseCategory: string;
+    certificateIdPrefix?: string;
+  }
+): Promise<CourseCertificateSetting> {
+  const firestore = requireDb();
+  if (course.creatorId !== creatorUid) {
+    throw new Error('Only the course creator can customize this course’s certificate metadata.');
+  }
+  const cleanTitle = clampStr(input.courseTitle || course.title, 140) || 'KnackBit Course';
+  const cleanCategory = clampStr(input.courseCategory || course.category, 80) || 'General';
+  const cleanPrefix = normalizeCertificatePrefix(input.certificateIdPrefix);
+  const ref = doc(firestore, 'courseCertificateSettings', course.id);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        courseTitle: cleanTitle,
+        courseCategory: cleanCategory,
+        certificateIdPrefix: cleanPrefix,
+        updatedBy: creatorUid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: course.id,
+        courseId: course.id,
+        courseTitle: cleanTitle,
+        courseCategory: cleanCategory,
+        certificateIdPrefix: cleanPrefix,
+        certificateEnabled: true,
+        templateId: '',
+        updatedBy: creatorUid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const saved = await getDoc(ref);
+    return saved.data() as CourseCertificateSetting;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `courseCertificateSettings/${course.id}`);
+  }
+}
+
+export async function creatorUpdateIssuedCertificate(params: {
+  creatorUid: string;
+  courseId: string;
+  existingCertificateId: string;
+  courseTitle: string;
+  courseCategory: string;
+  newCertificateCode: string;
+}): Promise<{
+  certificate: Certificate;
+  rekeyed: boolean;
+  releaseSync: CertificateReleaseSyncResult;
+}> {
+  const firestore = requireDb();
+  const cleanTitle = clampStr(params.courseTitle, 140);
+  const cleanCategory = clampStr(params.courseCategory, 80);
+  const cleanNewCode = params.newCertificateCode.trim();
+  const cleanOldCode = params.existingCertificateId.trim();
+
+  if (!cleanTitle) {
+    throw new Error('Course name on certificate cannot be empty.');
+  }
+  if (!cleanCategory) {
+    throw new Error('Course category on certificate cannot be empty.');
+  }
+  if (!isValidCertificateIdFormat(cleanNewCode)) {
+    throw new Error(
+      'Certificate ID must be 6–64 characters and use only letters, numbers, hyphens (-), or underscores (_).'
+    );
+  }
+
+  try {
+    if (cleanNewCode === cleanOldCode) {
+      const certRef = doc(firestore, 'certificates', cleanOldCode);
+      const existingSnap = await getDoc(certRef);
+      if (!existingSnap.exists()) {
+        throw new Error('Certificate record could not be found.');
+      }
+      const existingCert = existingSnap.data() as Certificate;
+      if (existingCert.courseId !== params.courseId) {
+        throw new Error('This certificate belongs to a different course.');
+      }
+      await updateDoc(certRef, {
+        courseTitle: cleanTitle,
+        courseCategory: cleanCategory,
+        updatedAt: serverTimestamp(),
+      });
+      const freshSnap = await getDoc(certRef);
+      const updated = freshSnap.data() as Certificate;
+      const releaseSync = await syncCertificateToGithubRelease(updated).catch((err) => ({
+        ok: false,
+        synced: false,
+        error: err instanceof Error ? err.message : 'GitHub Release sync failed.',
+      }));
+      return { certificate: updated, rekeyed: false, releaseSync };
+    }
+
+    await runTransaction(firestore, async (tx) => {
+      const oldCertRef = doc(firestore, 'certificates', cleanOldCode);
+      const newCertRef = doc(firestore, 'certificates', cleanNewCode);
+      const courseRef = doc(firestore, 'courses', params.courseId);
+
+      const [oldCertSnap, newCertSnap, courseSnap] = await Promise.all([
+        tx.get(oldCertRef),
+        tx.get(newCertRef),
+        tx.get(courseRef),
+      ]);
+
+      if (!oldCertSnap.exists()) {
+        throw new Error('Original certificate was not found.');
+      }
+      if (newCertSnap.exists()) {
+        throw new Error(`Certificate ID "${cleanNewCode}" is already in use. Choose another unique ID.`);
+      }
+      if (!courseSnap.exists() || (courseSnap.data() as Course).creatorId !== params.creatorUid) {
+        throw new Error('Only the course creator can edit certificates for this course.');
+      }
+
+      const oldCert = oldCertSnap.data() as Certificate;
+      if (oldCert.courseId !== params.courseId) {
+        throw new Error('This certificate belongs to a different course.');
+      }
+
+      const progressRef = doc(firestore, 'courseProgress', `${params.courseId}_${oldCert.userId}`);
+      const progressSnap = await tx.get(progressRef);
+      if (!progressSnap.exists() || (progressSnap.data() as CourseProgress).certificateId !== cleanOldCode) {
+        throw new Error('Certificate ID re-keying requires the linked learner course progress record.');
+      }
+
+      const cleanCreatorId = clampStr(params.creatorUid, 128).replace(/[^a-zA-Z0-9_-]/g, '');
+
+      tx.set(newCertRef, {
+        ...oldCert,
+        id: cleanNewCode,
+        certificateCode: cleanNewCode,
+        courseTitle: cleanTitle,
+        courseCategory: cleanCategory,
+        ...(cleanCreatorId ? { creatorId: cleanCreatorId } : {}),
+        issuedAt: oldCert.issuedAt,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(progressRef, {
+        certificateId: cleanNewCode,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.delete(oldCertRef);
+    });
+
+    const newSnap = await getDoc(doc(firestore, 'certificates', cleanNewCode));
+    if (!newSnap.exists()) {
+      throw new Error('Updated certificate could not be read back after saving.');
+    }
+    const updated = newSnap.data() as Certificate;
+    const releaseSync = await syncCertificateToGithubRelease(updated, cleanOldCode).catch((err) => ({
+      ok: false,
+      synced: false,
+      error: err instanceof Error ? err.message : 'GitHub Release sync failed.',
+    }));
+    return { certificate: updated, rekeyed: true, releaseSync };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      !error.message.toLowerCase().includes('permission') &&
+      !error.message.toLowerCase().includes('insufficient')
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `certificates/${cleanNewCode}`);
   }
 }
 
@@ -3734,7 +4069,7 @@ export async function markLessonCompletedAndMaybeIssueCertificate(params: {
       const existingCertId = existingData?.certificateId || '';
 
       if (isComplete && certificateEnabled && !existingCertId) {
-        issuedCertId = generateCertificateCode();
+        issuedCertId = generateCertificateCode(setting?.certificateIdPrefix);
         newlyIssued = true;
       } else {
         issuedCertId = existingCertId;
@@ -3767,14 +4102,20 @@ export async function markLessonCompletedAndMaybeIssueCertificate(params: {
         const tpl =
           customTemplate || resolveEffectiveTemplate(activeTemplates, setting?.templateId);
         const certRef = doc(firestore, 'certificates', issuedCertId);
+        const cleanCreatorId = clampStr(course.creatorId || '', 128).replace(/[^a-zA-Z0-9_-]/g, '');
+        const effectiveTitle =
+          clampStr(setting?.courseTitle || course.title || 'KnackBit Course', 140) || 'KnackBit Course';
+        const effectiveCategory =
+          clampStr(setting?.courseCategory || course.category || 'Skill Course', 80) || 'Skill Course';
         tx.set(certRef, {
           id: issuedCertId,
           certificateCode: issuedCertId,
           userId,
           studentName: clampStr(studentName || 'KnackBit Learner', 80) || 'KnackBit Learner',
           courseId: course.id,
-          courseTitle: clampStr(course.title || 'KnackBit Course', 140) || 'KnackBit Course',
-          courseCategory: clampStr(course.category || 'Skill Course', 80) || 'Skill Course',
+          courseTitle: effectiveTitle,
+          courseCategory: effectiveCategory,
+          ...(cleanCreatorId ? { creatorId: cleanCreatorId } : {}),
           creatorName: clampStr(course.creatorName || 'KnackBit Instructor', 80) || 'KnackBit Instructor',
           templateId: tpl.id,
           templateName: clampStr(tpl.name || 'KnackBit Classic', 80) || 'KnackBit Classic',
@@ -3808,7 +4149,7 @@ export async function markLessonCompletedAndMaybeIssueCertificate(params: {
           userId,
           type: 'course',
           title: 'Course Certificate Earned!',
-          body: `You completed "${clampStr(course.title, 80)}" and earned certificate ${issuedCertId}.`,
+          body: `You completed "${clampStr(effectiveTitle, 80)}" and earned certificate ${issuedCertId}.`,
           read: false,
           relatedId: issuedCertId,
           createdAt: serverTimestamp(),
@@ -3820,6 +4161,10 @@ export async function markLessonCompletedAndMaybeIssueCertificate(params: {
       getDoc(doc(firestore, 'courseProgress', progressId)),
       issuedCertId ? getCertificateById(issuedCertId) : Promise.resolve(null),
     ]);
+
+    if (newlyIssued && freshCert) {
+      void syncCertificateToGithubRelease(freshCert).catch(() => {});
+    }
 
     return {
       progress: freshProgressSnap.data() as CourseProgress,
@@ -3842,6 +4187,7 @@ export async function claimCompletedCourseCertificate(params: {
   const progressId = `${course.id}_${userId}`;
   const activeTemplates = await listActiveCertificateTemplates();
   let certId = '';
+  let mintedNow = false;
 
   try {
     await runTransaction(firestore, async (tx) => {
@@ -3876,8 +4222,14 @@ export async function claimCompletedCourseCertificate(params: {
         }
       }
 
-      certId = generateCertificateCode();
+      certId = generateCertificateCode(setting?.certificateIdPrefix);
+      mintedNow = true;
       const tpl = customTemplate || resolveEffectiveTemplate(activeTemplates, setting?.templateId);
+      const cleanCreatorId = clampStr(course.creatorId || '', 128).replace(/[^a-zA-Z0-9_-]/g, '');
+      const effectiveTitle =
+        clampStr(setting?.courseTitle || course.title || 'KnackBit Course', 140) || 'KnackBit Course';
+      const effectiveCategory =
+        clampStr(setting?.courseCategory || course.category || 'Skill Course', 80) || 'Skill Course';
 
       tx.update(progressRef, {
         certificateId: certId,
@@ -3890,8 +4242,9 @@ export async function claimCompletedCourseCertificate(params: {
         userId,
         studentName: clampStr(studentName || 'KnackBit Learner', 80) || 'KnackBit Learner',
         courseId: course.id,
-        courseTitle: clampStr(course.title || 'KnackBit Course', 140) || 'KnackBit Course',
-        courseCategory: clampStr(course.category || 'Skill Course', 80) || 'Skill Course',
+        courseTitle: effectiveTitle,
+        courseCategory: effectiveCategory,
+        ...(cleanCreatorId ? { creatorId: cleanCreatorId } : {}),
         creatorName: clampStr(course.creatorName || 'KnackBit Instructor', 80) || 'KnackBit Instructor',
         templateId: tpl.id,
         templateName: clampStr(tpl.name || 'KnackBit Classic', 80) || 'KnackBit Classic',
@@ -3920,7 +4273,11 @@ export async function claimCompletedCourseCertificate(params: {
       });
     });
 
-    return certId ? await getCertificateById(certId) : null;
+    const cert = certId ? await getCertificateById(certId) : null;
+    if (mintedNow && cert) {
+      void syncCertificateToGithubRelease(cert).catch(() => {});
+    }
+    return cert;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `certificates/${certId || progressId}`);
   }

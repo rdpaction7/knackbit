@@ -24,6 +24,7 @@ import {
   adminSetUserAccountStatus,
   adminSubscribePendingCourseChanges,
   adminSubscribePendingCourses,
+  adminSyncSuspendedUsersToGithub,
   adminUpsertCategory,
   deleteCourse,
   listCategories,
@@ -101,6 +102,7 @@ export function AdminConsolePage() {
     Array<{ uid: string; email: string; displayName: string; username: string; role: string; status: string; balance: number }>
   >([]);
   const [userSearch, setUserSearch] = useState('');
+  const [syncingSuspended, setSyncingSuspended] = useState(false);
   const [courses, setCourses] = useState<Course[]>([]);
   const [pendingCourses, setPendingCourses] = useState<Course[]>([]);
   const [pendingChanges, setPendingChanges] = useState<CourseChangeRequest[]>([]);
@@ -907,14 +909,50 @@ export function AdminConsolePage() {
       {tab === 'users' && (
         <div className="mt-6 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-5 sm:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="font-serif-display text-xl font-semibold text-[#231B15]">Registered Users</h2>
-            <input
-              type="search"
-              value={userSearch}
-              onChange={(e) => setUserSearch(e.target.value)}
-              placeholder="Search email, name, or UID..."
-              className="min-h-[38px] w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs sm:max-w-xs"
-            />
+            <div>
+              <h2 className="font-serif-display text-xl font-semibold text-[#231B15]">Registered Users</h2>
+              <p className="mt-0.5 text-xs text-[#847566]">
+                {users.filter((u) => u.status === 'suspended').length} suspended ·{' '}
+                {users.length} total
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <button
+                type="button"
+                disabled={syncingSuspended}
+                onClick={() => {
+                  setSyncingSuspended(true);
+                  void adminSyncSuspendedUsersToGithub()
+                    .then((res) => {
+                      if (res.synced) {
+                        showToast(
+                          `Saved ${res.count} suspended user(s) to GitHub (${res.repo || 'Release'}).`,
+                          'success'
+                        );
+                      } else {
+                        showToast(res.error || res.reason || 'GitHub sync skipped.', 'error');
+                      }
+                    })
+                    .catch((err) => {
+                      showToast(
+                        err instanceof Error ? err.message : 'Unable to sync suspended users list.',
+                        'error'
+                      );
+                    })
+                    .finally(() => setSyncingSuspended(false));
+                }}
+                className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2] disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {syncingSuspended ? 'Syncing GitHub...' : 'Sync Suspended List'}
+              </button>
+              <input
+                type="search"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Search email, name, or UID..."
+                className="min-h-[38px] w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs sm:w-64"
+              />
+            </div>
           </div>
 
           {/* Mobile Stacked Cards */}
@@ -977,8 +1015,11 @@ export function AdminConsolePage() {
                           description: `Set ${u.email} status to "${next}"?`,
                           confirmLabel: next === 'suspended' ? 'Suspend Account' : 'Restore Account',
                           run: async () => {
-                            await adminSetUserAccountStatus(u.uid, next);
-                            showToast(`User ${u.email} is now ${next}.`, 'success');
+                            const res = await adminSetUserAccountStatus(u.uid, next);
+                            const syncNote = res.githubSync?.synced
+                              ? ` · GitHub list updated (${res.githubSync.count})`
+                              : '';
+                            showToast(`User ${u.email} is now ${next}${syncNote}.`, 'success');
                             await loadModerationData();
                           },
                         });
@@ -1061,8 +1102,11 @@ export function AdminConsolePage() {
                                 description: `Set ${u.email} status to "${next}"?`,
                                 confirmLabel: next === 'suspended' ? 'Suspend Account' : 'Restore Account',
                                 run: async () => {
-                                  await adminSetUserAccountStatus(u.uid, next);
-                                  showToast(`User ${u.email} is now ${next}.`, 'success');
+                                  const res = await adminSetUserAccountStatus(u.uid, next);
+                                  const syncNote = res.githubSync?.synced
+                                    ? ` · GitHub list updated (${res.githubSync.count})`
+                                    : '';
+                                  showToast(`User ${u.email} is now ${next}${syncNote}.`, 'success');
                                   await loadModerationData();
                                 },
                               });

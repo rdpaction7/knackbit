@@ -24,14 +24,20 @@ import { getAdminStatus } from '@/src/services/apiService';
 import {
   ensureUserInitialized,
   getStreakRecord,
+  getUserAccountStatusDoc,
   subscribeToNotifications,
+  subscribeToUserAccount,
   subscribeToWallet,
 } from '@/src/services/firestoreService';
+import { checkAccountSuspendedViaGithub } from '@/src/services/suspendedUsersService';
 import type { AppNotification, PublicProfile, StreakRecord, UserAccount, Wallet } from '@/src/types';
 
 export interface AuthContextValue {
   user: User | null;
   authReady: boolean;
+  checkingSuspension: boolean;
+  isSuspended: boolean;
+  suspensionSource: 'firestore' | 'github' | null;
   isDemo: boolean;
   isAdmin: boolean;
   isOwner: boolean;
@@ -58,6 +64,9 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [checkingSuspension, setCheckingSuspension] = useState(false);
+  const [isSuspended, setIsSuspended] = useState(false);
+  const [suspensionSource, setSuspensionSource] = useState<'firestore' | 'github' | null>(null);
   const [isDemo, setIsDemo] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isOwner, setIsOwner] = useState(false);
@@ -69,64 +78,140 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firestoreError, setFirestoreError] = useState<string | null>(null);
   const loadInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
   const nativeGoogleInitRef = useRef(false);
+  const isSuspendedRef = useRef(false);
 
-  const loadUserFirestoreState = useCallback(async (firebaseUser: User) => {
-    const existing = loadInFlightRef.current.get(firebaseUser.uid);
-    if (existing) {
-      return existing;
-    }
-
-    const promise = (async () => {
-      try {
-        if (firebaseUser.emailVerified) {
-          const tokenRes = await firebaseUser.getIdTokenResult();
-          if (!tokenRes.claims.email_verified) {
-            await firebaseUser.getIdToken(true);
-          }
-        }
-      } catch {
-        // Proceed cleanly even if token claim inspection fails
-      }
-
-      try {
-        const initialized = await ensureUserInitialized({
-          uid: firebaseUser.uid,
-          email: firebaseUser.email || '',
-          displayName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Member',
-        });
-        setAccount(initialized.account);
-        setProfile(initialized.profile);
-        setWallet(initialized.wallet);
-        setStreak(initialized.streak);
-        setFirestoreError(null);
-      } catch (err) {
-        setFirestoreError(formatFirestoreErrorMessage(err, 'Unable to sync profile data with Firestore.'));
-      }
-
-      // Verify Owner or Promoted Admin claim via backend + Firestore admins/{uid}
+  const lockSuspendedSession = useCallback(
+    (
+      firebaseUser: User,
+      source: 'firestore' | 'github',
+      existingDoc: UserAccount | null
+    ) => {
       const email = (firebaseUser.email || '').toLowerCase();
-      const isOwnerAccount = email === OWNER_EMAIL;
-      try {
-        const status = await getAdminStatus();
-        setIsOwner(status.isOwner || isOwnerAccount);
-        setIsAdmin(status.isAdmin || status.isOwner || isOwnerAccount);
-      } catch {
-        setIsOwner(isOwnerAccount);
-        setIsAdmin(isOwnerAccount);
-      }
-    })();
+      isSuspendedRef.current = true;
+      setIsSuspended(true);
+      setSuspensionSource(source);
+      setIsDemo(false);
+      setIsAdmin(false);
+      setIsOwner(false);
+      setProfile(null);
+      setWallet(null);
+      setStreak(null);
+      setNotifications([]);
+      setFirestoreError(null);
+      setAccount(
+        existingDoc ?? {
+          uid: firebaseUser.uid,
+          email,
+          displayName: firebaseUser.displayName || email.split('@')[0] || 'Member',
+          role: 'member',
+          status: 'suspended',
+          createdAt: null,
+          updatedAt: null,
+        }
+      );
+      setCheckingSuspension(false);
+    },
+    []
+  );
 
-    loadInFlightRef.current.set(firebaseUser.uid, promise);
-    try {
-      await promise;
-    } finally {
-      loadInFlightRef.current.delete(firebaseUser.uid);
-    }
-  }, []);
+  const loadUserFirestoreState = useCallback(
+    async (firebaseUser: User) => {
+      const existing = loadInFlightRef.current.get(firebaseUser.uid);
+      if (existing) {
+        return existing;
+      }
+
+      const promise = (async () => {
+        setCheckingSuspension(true);
+        try {
+          if (firebaseUser.emailVerified) {
+            const tokenRes = await firebaseUser.getIdTokenResult();
+            if (!tokenRes.claims.email_verified) {
+              await firebaseUser.getIdToken(true);
+            }
+          }
+        } catch {
+          // Proceed cleanly even if token claim inspection fails
+        }
+
+        const email = (firebaseUser.email || '').toLowerCase();
+        const isOwnerAccount = email === OWNER_EMAIL;
+
+        // 1. CHECK FOR SUSPENDED ACCOUNT FIRST (Firestore + GitHub Releases)
+        // Strictly runs BEFORE ensureUserInitialized so suspended accounts cannot create wallets/records.
+        try {
+          const [existingAccountDoc, suspendedInGithub] = await Promise.all([
+            getUserAccountStatusDoc(firebaseUser.uid),
+            isOwnerAccount
+              ? Promise.resolve(false)
+              : checkAccountSuspendedViaGithub({ uid: firebaseUser.uid, email }).catch(() => false),
+          ]);
+
+          const suspendedInFirestore =
+            !isOwnerAccount && existingAccountDoc?.status === 'suspended';
+
+          if (suspendedInFirestore || suspendedInGithub) {
+            lockSuspendedSession(
+              firebaseUser,
+              suspendedInFirestore ? 'firestore' : 'github',
+              existingAccountDoc
+            );
+            return;
+          }
+        } catch {
+          // Proceed to initialization only if status checks did not flag suspension
+        }
+
+        isSuspendedRef.current = false;
+        setIsSuspended(false);
+        setSuspensionSource(null);
+        setCheckingSuspension(false);
+
+        try {
+          const initialized = await ensureUserInitialized({
+            uid: firebaseUser.uid,
+            email: firebaseUser.email || '',
+            displayName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Member',
+          });
+          if (initialized.account?.status === 'suspended' && !isOwnerAccount) {
+            lockSuspendedSession(firebaseUser, 'firestore', initialized.account);
+            return;
+          }
+          setAccount(initialized.account);
+          setProfile(initialized.profile);
+          setWallet(initialized.wallet);
+          setStreak(initialized.streak);
+          setFirestoreError(null);
+        } catch (err) {
+          setFirestoreError(formatFirestoreErrorMessage(err, 'Unable to sync profile data with Firestore.'));
+        }
+
+        // Verify Owner or Promoted Admin claim via backend + Firestore admins/{uid}
+        try {
+          const status = await getAdminStatus();
+          setIsOwner(status.isOwner || isOwnerAccount);
+          setIsAdmin(status.isAdmin || status.isOwner || isOwnerAccount);
+        } catch {
+          setIsOwner(isOwnerAccount);
+          setIsAdmin(isOwnerAccount);
+        }
+      })();
+
+      loadInFlightRef.current.set(firebaseUser.uid, promise);
+      try {
+        await promise;
+      } finally {
+        loadInFlightRef.current.delete(firebaseUser.uid);
+        setCheckingSuspension(false);
+      }
+    },
+    [lockSuspendedSession]
+  );
 
   const refreshUserData = useCallback(async () => {
     if (!user) return;
     await loadUserFirestoreState(user);
+    if (isSuspendedRef.current) return;
     try {
       const s = await getStreakRecord(user.uid);
       if (s) setStreak(s);
@@ -148,12 +233,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
       if (firebaseUser) {
+        setCheckingSuspension(true);
+        isSuspendedRef.current = false;
+        setIsSuspended(false);
+        setSuspensionSource(null);
         setIsDemo(false);
+        setUser(firebaseUser);
+        setAuthReady(true);
         void loadUserFirestoreState(firebaseUser);
       } else {
+        setUser(null);
+        setAuthReady(true);
+        isSuspendedRef.current = false;
+        setIsSuspended(false);
+        setSuspensionSource(null);
+        setCheckingSuspension(false);
         setAccount(null);
         setProfile(null);
         setWallet(null);
@@ -167,8 +262,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => unsubAuth();
   }, [loadUserFirestoreState]);
 
+  // Real-time listener on users/{uid} so mid-session suspensions take effect immediately
   useEffect(() => {
     if (!user) return;
+    const email = (user.email || '').toLowerCase();
+    if (email === OWNER_EMAIL) return;
+
+    let unsubAccount: (() => void) | undefined;
+    try {
+      unsubAccount = subscribeToUserAccount(
+        user.uid,
+        (acc) => {
+          if (acc?.status === 'suspended') {
+            lockSuspendedSession(user, 'firestore', acc);
+            return;
+          }
+          if (acc) {
+            setAccount(acc);
+            if (isSuspendedRef.current && acc.status === 'active') {
+              void loadUserFirestoreState(user);
+            }
+          }
+        },
+        () => {
+          // Ignore listener transient warning
+        }
+      );
+    } catch {
+      // Fallback to initial load
+    }
+
+    return () => {
+      if (unsubAccount) unsubAccount();
+    };
+  }, [user, lockSuspendedSession, loadUserFirestoreState]);
+
+  useEffect(() => {
+    if (!user || checkingSuspension || isSuspended) return;
     let unsubWallet: (() => void) | undefined;
     let unsubNotifs: (() => void) | undefined;
 
@@ -193,7 +323,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (unsubWallet) unsubWallet();
       if (unsubNotifs) unsubNotifs();
     };
-  }, [user]);
+  }, [user, checkingSuspension, isSuspended]);
 
   const validateGmailOnly = (emailVal: string) => {
     const clean = emailVal.trim().toLowerCase();
@@ -454,6 +584,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     () => ({
       user,
       authReady,
+      checkingSuspension,
+      isSuspended,
+      suspensionSource,
       isDemo,
       isAdmin,
       isOwner,
@@ -477,6 +610,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [
       user,
       authReady,
+      checkingSuspension,
+      isSuspended,
+      suspensionSource,
       isDemo,
       isAdmin,
       isOwner,

@@ -42,6 +42,26 @@ let activePrivateCourseConfig: PrivateCourseStorageConfig = {
   firestoreDatabaseId: 'YOUR_FIRESTORE_DATABASE_ID',
 };
 
+export interface CertificateStorageConfig {
+  githubOwner: string;
+  certificateRepo: string;
+  releaseTag: string;
+  releaseName: string;
+  vercelApiBaseUrl?: string;
+  vercelTokenEnvName: string;
+  githubPatPlaceholder: string;
+}
+
+let activeCertificateConfig: CertificateStorageConfig = {
+  githubOwner: 'YOUR_GITHUB_OWNER',
+  certificateRepo: 'YOUR_CERTIFICATE_REPO',
+  releaseTag: 'knackbit-certificates',
+  releaseName: 'KnackBit Verified Certificates',
+  vercelApiBaseUrl: '',
+  vercelTokenEnvName: 'GITHUB_TOKEN',
+  githubPatPlaceholder: 'YOUR_GITHUB_TOKEN',
+};
+
 export function registerSkillSwapConfig(config: SkillSwapConfig): void {
   activeConfig = config;
 }
@@ -51,15 +71,25 @@ export function getSkillSwapConfig(): SkillSwapConfig {
 }
 
 export function registerPrivateCourseConfig(config: PrivateCourseStorageConfig): void {
-  // Never keep any live PAT value in frontend memory even if edited in placeholders
   activePrivateCourseConfig = {
     ...config,
-    githubPatPlaceholder: 'YOUR_GITHUB_TOKEN',
+    githubPatPlaceholder: config.githubPatPlaceholder || 'YOUR_GITHUB_TOKEN',
   };
 }
 
 export function getPrivateCourseConfig(): PrivateCourseStorageConfig {
   return activePrivateCourseConfig;
+}
+
+export function registerCertificateStorageConfig(config: CertificateStorageConfig): void {
+  activeCertificateConfig = {
+    ...config,
+    githubPatPlaceholder: 'YOUR_GITHUB_TOKEN',
+  };
+}
+
+export function getCertificateStorageConfig(): CertificateStorageConfig {
+  return activeCertificateConfig;
 }
 
 export function isConfiguredValue(val: string | undefined): val is string {

@@ -317,6 +317,8 @@ export interface CourseCertificateSetting {
   id: string;
   courseId: string;
   courseTitle: string;
+  courseCategory?: string;
+  certificateIdPrefix?: string;
   certificateEnabled: boolean;
   templateId: string;
   updatedBy: string;
@@ -343,6 +345,7 @@ export interface Certificate {
   courseId: string;
   courseTitle: string;
   courseCategory: string;
+  creatorId?: string;
   creatorName: string;
   templateId: string;
   templateName: string;

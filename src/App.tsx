@@ -15,6 +15,7 @@ import { ApkDownloadPopup } from '@/src/components/ui/ApkDownloadPopup';
 import { PrivacyTermsNotice } from '@/src/components/ui/PrivacyTermsNotice';
 import { BroadcastHeaderBox, BroadcastPopupModal } from '@/src/components/ui/BroadcastOverlays';
 import { EmailVerificationModal } from '@/src/components/ui/EmailVerificationModal';
+import { SuspendedAccountScreen } from '@/src/components/ui/SuspendedAccountScreen';
 import { isInsideAndroidAppWrapper } from '@/src/lib/apkDownload';
 import {
   LEGAL_NOTICE_STORAGE_KEY,
@@ -34,7 +35,11 @@ import {
   listApprovedCourses,
   subscribeToBroadcasts,
 } from '@/src/services/firestoreService';
-import { registerPrivateCourseConfig, registerSkillSwapConfig } from '@/src/lib/appConfig';
+import {
+  registerCertificateStorageConfig,
+  registerPrivateCourseConfig,
+  registerSkillSwapConfig,
+} from '@/src/lib/appConfig';
 import type { Course, PlatformBroadcast } from '@/src/types';
 
 const AuthModal = lazy(() => import('@/src/pages/AuthModal').then((m) => ({ default: m.AuthModal })));
@@ -114,9 +119,27 @@ export const KNACKBIT_PRIVATE_COURSE_PLACEHOLDERS = {
 
 registerPrivateCourseConfig(KNACKBIT_PRIVATE_COURSE_PLACEHOLDERS);
 
+// Replace these placeholders in App.tsx for KnackBit Certificate GitHub Release persistence:
+// - Saves PII-free verified certificate JSON files as GitHub Release assets under `releaseTag`
+// - Uses `GITHUB_TOKEN` (or `GITHUB_PAT_TOKEN`) in Vercel/Express server runtime (fallback to configured SkillSwap PAT on static hosting)
+export const KNACKBIT_CERTIFICATE_PLACEHOLDERS = {
+  githubOwner: 'rdpaction7',
+  certificateRepo: 'Skillswpa',
+  releaseTag: 'knackbit-certificates',
+  releaseName: 'KnackBit Verified Certificates',
+  vercelApiBaseUrl: '',
+  vercelTokenEnvName: 'GITHUB_TOKEN',
+  githubPatPlaceholder: 'YOUR_GITHUB_TOKEN',
+} as const;
+
+registerCertificateStorageConfig(KNACKBIT_CERTIFICATE_PLACEHOLDERS);
+
 function SkillSwapShell() {
   const {
     user,
+    checkingSuspension,
+    isSuspended,
+    account,
     profile,
     wallet,
     isDemo,
@@ -127,6 +150,7 @@ function SkillSwapShell() {
     enterDemoMode,
     exitDemoMode,
     refreshUserData,
+    logout,
   } = useAuth();
 
   const initialPage = useMemo(
@@ -206,13 +230,17 @@ function SkillSwapShell() {
   }, [activePage]);
 
   useEffect(() => {
+    if (user && (checkingSuspension || isSuspended)) {
+      setFeaturedCourses([]);
+      return;
+    }
     listApprovedCourses(user?.uid)
       .then((list) => setFeaturedCourses(list.filter((c) => c.status === 'approved')))
       .catch(() => setFeaturedCourses([]));
-  }, [user?.uid]);
+  }, [user, user?.uid, checkingSuspension, isSuspended]);
 
   useEffect(() => {
-    if (!isAdmin) {
+    if (!isAdmin || isSuspended || checkingSuspension) {
       setPendingNewCoursesCount(0);
       setPendingChangesCount(0);
       return;
@@ -223,14 +251,18 @@ function SkillSwapShell() {
       unsubCourses();
       unsubChanges();
     };
-  }, [isAdmin]);
+  }, [isAdmin, isSuspended, checkingSuspension]);
 
   useEffect(() => {
+    if (user && (checkingSuspension || isSuspended)) {
+      setBroadcasts({ header: null, popup: null });
+      return;
+    }
     const unsub = subscribeToBroadcasts((slots) => {
       setBroadcasts(slots);
     });
     return () => unsub();
-  }, []);
+  }, [user, checkingSuspension, isSuspended]);
 
   const showApkPopup =
     manualApkPopupOpen || (!creditOpen && !apkPopupDismissed && !insideAndroidApp);
@@ -299,6 +331,25 @@ function SkillSwapShell() {
     setInitialConversationId(convId);
     navigateTo('messages');
   };
+
+  if (user && checkingSuspension) {
+    return (
+      <div className="flex min-h-screen w-full items-center justify-center bg-[#FAF7F2] px-4 text-sm text-[#5E5044]">
+        Verifying account status...
+      </div>
+    );
+  }
+
+  if (user && isSuspended) {
+    return (
+      <SuspendedAccountScreen
+        account={account}
+        email={user.email}
+        onRefresh={refreshUserData}
+        onLogout={logout}
+      />
+    );
+  }
 
   return (
     <div className="flex min-h-screen w-full max-w-full flex-col overflow-x-hidden bg-[#FAF7F2] text-[#231B15]">

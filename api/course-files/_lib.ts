@@ -5,6 +5,15 @@ import { fileURLToPath } from 'url';
 import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
+import {
+  SUSPENDED_USERS_ASSET_NAME,
+  SUSPENDED_USERS_RELEASE_NAME,
+  SUSPENDED_USERS_RELEASE_TAG,
+  buildSuspendedUsersArchive,
+  isUserInSuspendedArchive,
+  parseSuspendedUsersArchive,
+  type SuspendedUsersArchive,
+} from '../../src/lib/suspendedUsers.ts';
 
 const OWNER_EMAIL = 'tanishqlalwani202@gmail.com';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -140,9 +149,12 @@ function readAppTsxPrivatePlaceholders(): {
   thumbnailsFolder?: string;
   privateCourseRepo?: string;
   releaseTagPrefix?: string;
+  githubPatPlaceholder?: string;
   firebaseProjectId?: string;
   firestoreDatabaseId?: string;
   legacyUsername?: string;
+  legacyRepoId?: string;
+  legacyPatToken?: string;
 } {
   const modDir = getModuleDir();
   const candidates = [
@@ -164,9 +176,12 @@ function readAppTsxPrivatePlaceholders(): {
       const thumbsFolder = block.match(/thumbnailsFolder:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       const priv = block.match(/privateCourseRepo:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       const prefix = block.match(/releaseTagPrefix:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
+      const privPat = block.match(/githubPatPlaceholder:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       const fbProj = block.match(/firebaseProjectId:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       const fsDb = block.match(/firestoreDatabaseId:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       const legacyUsername = legacyBlock.match(/githubUsername:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
+      const legacyRepoId = legacyBlock.match(/githubRepoId:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
+      const legacyPatToken = legacyBlock.match(/githubPatToken:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       return {
         githubOwner: owner,
         thumbnailsRepo: thumbs,
@@ -174,9 +189,12 @@ function readAppTsxPrivatePlaceholders(): {
         thumbnailsFolder: thumbsFolder,
         privateCourseRepo: priv,
         releaseTagPrefix: prefix,
+        githubPatPlaceholder: privPat,
         firebaseProjectId: fbProj,
         firestoreDatabaseId: fsDb,
         legacyUsername,
+        legacyRepoId,
+        legacyPatToken,
       };
     } catch {
       // Ignore read errors
@@ -233,6 +251,134 @@ export function resolveGithubRepoSettings(): ServerGithubRepoConfig {
   };
 }
 
+interface ServerCertificateReleaseConfig {
+  token: string;
+  owner: string;
+  certificateRepo: string;
+  releaseTag: string;
+  releaseName: string;
+}
+
+function readAppTsxCertificatePlaceholders(): {
+  githubOwner?: string;
+  certificateRepo?: string;
+  releaseTag?: string;
+  releaseName?: string;
+  githubPatPlaceholder?: string;
+} {
+  const modDir = getModuleDir();
+  const candidates = [
+    path.resolve(process.cwd(), 'src/App.tsx'),
+    ...(modDir ? [path.resolve(modDir, '../../src/App.tsx')] : []),
+  ];
+  for (const p of candidates) {
+    try {
+      if (!fs.existsSync(p)) continue;
+      const src = fs.readFileSync(p, 'utf-8');
+      const certMatch = src.match(/KNACKBIT_CERTIFICATE_PLACEHOLDERS\s*=\s*\{([\s\S]*?)\}/);
+      const block = certMatch ? certMatch[1] : '';
+      if (!block) continue;
+      return {
+        githubOwner: block.match(/githubOwner:\s*['"]([^'"]+)['"]/)?.[1]?.trim(),
+        certificateRepo: block.match(/certificateRepo:\s*['"]([^'"]+)['"]/)?.[1]?.trim(),
+        releaseTag: block.match(/releaseTag:\s*['"]([^'"]+)['"]/)?.[1]?.trim(),
+        releaseName: block.match(/releaseName:\s*['"]([^'"]+)['"]/)?.[1]?.trim(),
+        githubPatPlaceholder: block.match(/githubPatPlaceholder:\s*['"]([^'"]+)['"]/)?.[1]?.trim(),
+      };
+    } catch {
+      // Ignore read errors
+    }
+  }
+  return {};
+}
+
+function resolveCertificateReleaseSettings(req?: Request): ServerCertificateReleaseConfig {
+  const fromAppPriv = readAppTsxPrivatePlaceholders();
+  const fromAppCert = readAppTsxCertificatePlaceholders();
+  const headerPat = req ? cleanConfigVal(req.headers.get('x-github-pat') || '') : '';
+  const token =
+    cleanConfigVal(process.env.GITHUB_TOKEN) ||
+    cleanConfigVal(process.env.GITHUB_PAT_TOKEN) ||
+    cleanConfigVal(fromAppCert.githubPatPlaceholder) ||
+    headerPat;
+  const owner =
+    cleanConfigVal(process.env.GITHUB_CERTIFICATE_OWNER) ||
+    cleanConfigVal(process.env.GITHUB_OWNER) ||
+    cleanConfigVal(fromAppCert.githubOwner) ||
+    cleanConfigVal(fromAppPriv.githubOwner) ||
+    cleanConfigVal(fromAppPriv.legacyUsername) ||
+    'rdpaction7';
+  const certificateRepo =
+    cleanConfigVal(process.env.GITHUB_CERTIFICATE_REPO) ||
+    cleanConfigVal(fromAppCert.certificateRepo) ||
+    cleanConfigVal(fromAppPriv.thumbnailsRepo) ||
+    cleanConfigVal(fromAppPriv.privateCourseRepo) ||
+    'Skillswpa';
+  const rawTag =
+    cleanConfigVal(process.env.GITHUB_CERTIFICATE_RELEASE_TAG) ||
+    cleanConfigVal(fromAppCert.releaseTag) ||
+    'knackbit-certificates';
+  const releaseTag = rawTag.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 80) || 'knackbit-certificates';
+  const releaseName =
+    cleanConfigVal(fromAppCert.releaseName) || 'KnackBit Verified Certificates';
+
+  return {
+    token,
+    owner,
+    certificateRepo,
+    releaseTag,
+    releaseName,
+  };
+}
+
+interface ServerSuspendedUsersConfig {
+  token: string;
+  owner: string;
+  candidateRepos: string[];
+  releaseTag: string;
+  releaseName: string;
+}
+
+function resolveSuspendedUsersSettings(req?: Request): ServerSuspendedUsersConfig {
+  const fromAppPriv = readAppTsxPrivatePlaceholders();
+  const fromAppCert = readAppTsxCertificatePlaceholders();
+  const headerPat = req ? cleanConfigVal(req.headers.get('x-github-pat') || '') : '';
+  const token =
+    cleanConfigVal(process.env.GITHUB_TOKEN) ||
+    cleanConfigVal(process.env.GITHUB_PAT_TOKEN) ||
+    cleanConfigVal(fromAppPriv.githubPatPlaceholder) ||
+    cleanConfigVal(fromAppPriv.legacyPatToken) ||
+    cleanConfigVal(fromAppCert.githubPatPlaceholder) ||
+    headerPat;
+  const owner =
+    cleanConfigVal(process.env.GITHUB_OWNER) ||
+    cleanConfigVal(process.env.GITHUB_USERNAME) ||
+    cleanConfigVal(fromAppPriv.githubOwner) ||
+    cleanConfigVal(fromAppPriv.legacyUsername) ||
+    'rdpaction7';
+
+  const rawCandidates = [
+    cleanConfigVal(process.env.GITHUB_PRIVATE_COURSE_REPO),
+    cleanConfigVal(process.env.GITHUB_PRIVATE_REPO),
+    cleanConfigVal(fromAppPriv.privateCourseRepo),
+    cleanConfigVal(process.env.GITHUB_THUMBNAILS_REPO),
+    cleanConfigVal(process.env.GITHUB_REPO_ID),
+    cleanConfigVal(fromAppPriv.thumbnailsRepo),
+    cleanConfigVal(fromAppPriv.legacyRepoId),
+    'Skillswpa',
+  ].filter((repo) => repo && SAFE_REPO_PART_RE.test(repo));
+
+  const candidateRepos = Array.from(new Set(rawCandidates));
+
+  return {
+    token,
+    owner,
+    candidateRepos,
+    releaseTag: SUSPENDED_USERS_RELEASE_TAG,
+    releaseName: SUSPENDED_USERS_RELEASE_NAME,
+  };
+}
+
 function buildCorsHeaders(req: Request): Headers {
   const headers = new Headers();
   const origin = (req.headers.get('origin') || '').trim();
@@ -266,7 +412,10 @@ function buildCorsHeaders(req: Request): Headers {
     headers.set('Vary', 'Origin');
   }
   headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-file-name, x-course-id, x-asset-id, x-course-title');
+  headers.set(
+    'Access-Control-Allow-Headers',
+    'Authorization, Content-Type, x-file-name, x-course-id, x-asset-id, x-course-title, x-github-pat'
+  );
   headers.set('X-Content-Type-Options', 'nosniff');
   return headers;
 }
@@ -289,7 +438,10 @@ interface VerifiedCaller {
   idToken: string;
 }
 
-async function verifyCaller(req: Request): Promise<VerifiedCaller> {
+async function verifyCaller(
+  req: Request,
+  options?: { allowSuspended?: boolean }
+): Promise<VerifiedCaller> {
   const authHeader = req.headers.get('authorization') || '';
   if (!authHeader.startsWith('Bearer ')) {
     throw new HttpError(401, 'Missing Firebase Bearer authentication token.');
@@ -300,9 +452,10 @@ async function verifyCaller(req: Request): Promise<VerifiedCaller> {
   }
 
   const { auth } = getAdminServices();
+  let caller: VerifiedCaller;
   try {
     const decoded = await auth.verifyIdToken(idToken);
-    return {
+    caller = {
       uid: decoded.uid,
       email: (decoded.email || '').toLowerCase(),
       emailVerified: Boolean(decoded.email_verified),
@@ -311,6 +464,15 @@ async function verifyCaller(req: Request): Promise<VerifiedCaller> {
   } catch {
     throw new HttpError(401, 'Invalid or expired Firebase ID token.');
   }
+
+  if (!options?.allowSuspended) {
+    const suspended = await isCallerSuspendedOnServer(caller);
+    if (suspended) {
+      throw new HttpError(403, 'Your account has been suspended. All platform actions are disabled.');
+    }
+  }
+
+  return caller;
 }
 
 class HttpError extends Error {
@@ -380,6 +542,169 @@ async function readFirestoreDoc(docPath: string, idToken: string): Promise<Recor
     out[k] = decodeFirestoreValue(v);
   }
   return out;
+}
+
+async function listFirestoreCollection(
+  collectionName: string,
+  idToken: string,
+  maxDocs = 500
+): Promise<Record<string, unknown>[]> {
+  const { db } = getAdminServices();
+  if (db) {
+    try {
+      const snap = await db.collection(collectionName).limit(maxDocs).get();
+      return snap.docs.map((d) => ({ _id: d.id, ...(d.data() || {}) }));
+    } catch {
+      // Fallback to caller-token REST list if ADC unavailable
+    }
+  }
+
+  const docs: Record<string, unknown>[] = [];
+  let pageToken = '';
+  while (docs.length < maxDocs) {
+    const pageSize = Math.min(100, maxDocs - docs.length);
+    const params = new URLSearchParams({ pageSize: String(pageSize) });
+    if (pageToken) params.set('pageToken', pageToken);
+
+    const res = await fetch(`${FIRESTORE_REST_BASE}/${collectionName}?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!res.ok) break;
+    const json = (await res.json()) as {
+      documents?: Array<{ name?: string; fields?: Record<string, FirestoreValue> }>;
+      nextPageToken?: string;
+    };
+    for (const docItem of json.documents || []) {
+      const row: Record<string, unknown> = {
+        _id: (docItem.name || '').split('/').pop() || '',
+      };
+      for (const [k, v] of Object.entries(docItem.fields || {})) {
+        row[k] = decodeFirestoreValue(v);
+      }
+      docs.push(row);
+    }
+    if (!json.nextPageToken) break;
+    pageToken = json.nextPageToken;
+  }
+
+  return docs;
+}
+
+const SUSPENDED_ARCHIVE_CACHE_TTL_MS = 30_000;
+let cachedSuspendedArchive: {
+  archive: SuspendedUsersArchive | null;
+  repo: string | null;
+  fetchedAt: number;
+} = {
+  archive: null,
+  repo: null,
+  fetchedAt: 0,
+};
+
+function invalidateSuspendedArchiveCache(nextArchive?: SuspendedUsersArchive | null, repo?: string | null): void {
+  if (nextArchive !== undefined) {
+    cachedSuspendedArchive = {
+      archive: nextArchive,
+      repo: repo || null,
+      fetchedAt: Date.now(),
+    };
+  } else {
+    cachedSuspendedArchive = {
+      archive: null,
+      repo: null,
+      fetchedAt: 0,
+    };
+  }
+}
+
+async function readSuspendedArchiveFromGithub(
+  cfg: ServerSuspendedUsersConfig,
+  skipCache = false
+): Promise<{ archive: SuspendedUsersArchive | null; repo: string | null }> {
+  if (!skipCache && Date.now() - cachedSuspendedArchive.fetchedAt < SUSPENDED_ARCHIVE_CACHE_TTL_MS) {
+    return {
+      archive: cachedSuspendedArchive.archive,
+      repo: cachedSuspendedArchive.repo,
+    };
+  }
+
+  if (!cfg.token || !SAFE_REPO_PART_RE.test(cfg.owner) || cfg.candidateRepos.length === 0) {
+    cachedSuspendedArchive = { archive: null, repo: null, fetchedAt: Date.now() };
+    return { archive: null, repo: null };
+  }
+
+  for (const repo of cfg.candidateRepos) {
+    try {
+      const releaseRes = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
+          repo
+        )}/releases/tags/${encodeURIComponent(cfg.releaseTag)}`,
+        { headers: ghHeaders(cfg.token) }
+      );
+      if (!releaseRes.ok) {
+        continue;
+      }
+      const release = (await releaseRes.json()) as GithubRelease;
+      const asset = (release.assets || []).find((a) => a.name === SUSPENDED_USERS_ASSET_NAME);
+      if (!asset) {
+        cachedSuspendedArchive = { archive: null, repo, fetchedAt: Date.now() };
+        return { archive: null, repo };
+      }
+
+      const assetRes = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
+          repo
+        )}/releases/assets/${encodeURIComponent(String(asset.id))}`,
+        {
+          headers: {
+            Authorization: `Bearer ${cfg.token}`,
+            Accept: 'application/octet-stream',
+            'User-Agent': 'KnackBit-Suspended-Users',
+          },
+        }
+      );
+      if (!assetRes.ok) continue;
+      const txt = await assetRes.text();
+      const parsed = parseSuspendedUsersArchive(txt);
+      cachedSuspendedArchive = { archive: parsed, repo, fetchedAt: Date.now() };
+      return { archive: parsed, repo };
+    } catch {
+      // Try next candidate repo
+    }
+  }
+
+  cachedSuspendedArchive = { archive: null, repo: null, fetchedAt: Date.now() };
+  return { archive: null, repo: null };
+}
+
+export async function isCallerSuspendedOnServer(
+  caller: { uid: string; email: string; emailVerified: boolean; idToken: string },
+  options?: { skipCache?: boolean; req?: Request }
+): Promise<boolean> {
+  if (caller.emailVerified && caller.email.toLowerCase() === OWNER_EMAIL) {
+    return false;
+  }
+
+  try {
+    const userDoc = await readFirestoreDoc(`users/${caller.uid}`, caller.idToken);
+    if (userDoc && String(userDoc.status || '').toLowerCase() === 'suspended') {
+      return true;
+    }
+  } catch {
+    // Continue to GitHub Release list check
+  }
+
+  try {
+    const cfg = resolveSuspendedUsersSettings(options?.req);
+    const { archive } = await readSuspendedArchiveFromGithub(cfg, Boolean(options?.skipCache));
+    if (isUserInSuspendedArchive(archive, { uid: caller.uid, email: caller.email })) {
+      return true;
+    }
+  } catch {
+    // Fail open on external network lookup only after Firestore check passed
+  }
+
+  return false;
 }
 
 interface CourseAuthContext {
@@ -473,6 +798,7 @@ interface GithubRelease {
   tag_name: string;
   name: string;
   body?: string;
+  html_url?: string;
   draft: boolean;
   upload_url: string;
   assets?: GithubReleaseAsset[];
@@ -1259,5 +1585,520 @@ export async function handleCourseThumbnailUpload(req: Request): Promise<Respons
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
     return jsonResponse(req, { error: err instanceof Error ? err.message : 'Thumbnail upload failed.' }, status);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Certificate Details GitHub Release Sync (Uses KNACKBIT_CERTIFICATE_PLACEHOLDERS)
+// -----------------------------------------------------------------------------
+const SAFE_CERT_CODE_RE = /^[a-zA-Z0-9_-]{6,64}$/;
+
+async function fetchReleaseByTag(
+  token: string,
+  owner: string,
+  repo: string,
+  tag: string
+): Promise<GithubRelease | null> {
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
+    repo
+  )}/releases/tags/${encodeURIComponent(tag)}`;
+  const res = await fetch(url, { headers: ghHeaders(token) });
+  if (res.status === 404) return null;
+  if (res.status === 401) throw new HttpError(401, 'GitHub PAT rejected or expired (HTTP 401).');
+  if (res.status === 403) throw new HttpError(403, 'GitHub PAT lacks repository permission (HTTP 403).');
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new HttpError(502, `GitHub Releases lookup failed (${res.status}): ${txt.slice(0, 200)}`);
+  }
+  return (await res.json()) as GithubRelease;
+}
+
+async function ensureCertificateRelease(
+  cfg: ServerCertificateReleaseConfig
+): Promise<GithubRelease> {
+  const existing = await fetchReleaseByTag(cfg.token, cfg.owner, cfg.certificateRepo, cfg.releaseTag);
+  if (existing) return existing;
+
+  const releasesUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
+    cfg.certificateRepo
+  )}/releases`;
+  const payload = {
+    tag_name: cfg.releaseTag,
+    name: cfg.releaseName,
+    body: JSON.stringify({
+      managedBy: 'knackbit',
+      type: 'certificates',
+      description: 'Automated archive of verified KnackBit course completion certificate details (no PII).',
+    }),
+    draft: false,
+    prerelease: false,
+  };
+
+  let res = await fetch(releasesUrl, {
+    method: 'POST',
+    headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+
+  if (res.status === 422) {
+    const initRes = await fetch(
+      `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
+        cfg.certificateRepo
+      )}/contents/README.md`,
+      {
+        method: 'PUT',
+        headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          message: 'Initialize KnackBit Certificates Repository',
+          content: Buffer.from('# KnackBit Storage & Verified Certificates\n').toString('base64'),
+        }),
+      }
+    );
+    if (initRes.ok) {
+      res = await fetch(releasesUrl, {
+        method: 'POST',
+        headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      });
+    }
+  }
+
+  if (!res.ok) {
+    if (res.status === 422) {
+      const retry = await fetchReleaseByTag(cfg.token, cfg.owner, cfg.certificateRepo, cfg.releaseTag);
+      if (retry) return retry;
+    }
+    const errTxt = await res.text();
+    throw new HttpError(502, `Could not create certificate release (${res.status}): ${errTxt.slice(0, 200)}`);
+  }
+
+  return (await res.json()) as GithubRelease;
+}
+
+async function deleteNamedReleaseAssetIfExists(
+  token: string,
+  owner: string,
+  repo: string,
+  release: GithubRelease,
+  assetName: string
+): Promise<void> {
+  const existing = (release.assets || []).find((a) => a.name === assetName);
+  if (!existing) return;
+  const delRes = await fetch(
+    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
+      repo
+    )}/releases/assets/${encodeURIComponent(String(existing.id))}`,
+    {
+      method: 'DELETE',
+      headers: ghHeaders(token),
+    }
+  );
+  if (delRes.status !== 404 && !delRes.ok) {
+    const txt = await delRes.text();
+    throw new HttpError(502, `Failed to replace existing certificate asset (${delRes.status}): ${txt.slice(0, 180)}`);
+  }
+}
+
+export async function handleCertificateReleaseSync(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return handleOptions(req);
+  try {
+    const caller = await verifyCaller(req);
+    const cfg = resolveCertificateReleaseSettings(req);
+
+    if (req.method === 'GET') {
+      return jsonResponse(req, {
+        ok: true,
+        configured: Boolean(cfg.token && cfg.certificateRepo),
+        owner: cfg.owner,
+        repo: cfg.certificateRepo || null,
+        releaseTag: cfg.releaseTag,
+      });
+    }
+
+    if (req.method !== 'POST') {
+      throw new HttpError(405, 'Method not allowed.');
+    }
+
+    const body = (await req.json()) as {
+      certificate?: Record<string, unknown>;
+      oldCertificateCode?: string;
+    };
+    const inputCert = body?.certificate || {};
+    const certificateCode = String(inputCert.certificateCode || inputCert.id || '').trim();
+    const oldCertificateCode = String(body?.oldCertificateCode || '').trim();
+
+    if (!SAFE_CERT_CODE_RE.test(certificateCode)) {
+      throw new HttpError(400, 'Invalid certificateCode format.');
+    }
+    if (oldCertificateCode && !SAFE_CERT_CODE_RE.test(oldCertificateCode)) {
+      throw new HttpError(400, 'Invalid oldCertificateCode format.');
+    }
+
+    const certDoc = await readFirestoreDoc(`certificates/${certificateCode}`, caller.idToken);
+    if (!certDoc) {
+      throw new HttpError(404, 'Certificate record not found in Firestore.');
+    }
+
+    const courseId = String(certDoc.courseId || '');
+    const certOwnerUid = String(certDoc.userId || '');
+    if (!SAFE_ID_RE.test(courseId) || !SAFE_ID_RE.test(certOwnerUid)) {
+      throw new HttpError(400, 'Stored certificate has invalid courseId or userId.');
+    }
+
+    const access = await checkCourseAccess(courseId, caller);
+    if (!access.isAdmin && !access.isCourseCreator && caller.uid !== certOwnerUid) {
+      throw new HttpError(403, 'You do not have permission to sync this certificate to GitHub Releases.');
+    }
+
+    if (!cfg.token || !cfg.certificateRepo) {
+      return jsonResponse(req, {
+        ok: true,
+        synced: false,
+        skipped: true,
+        reason: 'GitHub token or certificate repository placeholder is not configured.',
+      });
+    }
+    if (!SAFE_REPO_PART_RE.test(cfg.owner) || !SAFE_REPO_PART_RE.test(cfg.certificateRepo)) {
+      throw new HttpError(500, 'Invalid GitHub owner or certificate repository placeholder in App.tsx.');
+    }
+
+    const safePayload = {
+      id: certificateCode,
+      certificateCode,
+      userId: certOwnerUid,
+      studentName: String(certDoc.studentName || ''),
+      courseId,
+      courseTitle: String(certDoc.courseTitle || ''),
+      courseCategory: String(certDoc.courseCategory || ''),
+      ...(typeof certDoc.creatorId === 'string' && certDoc.creatorId ? { creatorId: certDoc.creatorId } : {}),
+      creatorName: String(certDoc.creatorName || ''),
+      templateId: String(certDoc.templateId || ''),
+      templateName: String(certDoc.templateName || ''),
+      layoutStyle: String(certDoc.layoutStyle || 'classic-editorial'),
+      title: String(certDoc.title || ''),
+      subtitle: String(certDoc.subtitle || ''),
+      bodyText: String(certDoc.bodyText || ''),
+      issuerName: String(certDoc.issuerName || ''),
+      issuerTitle: String(certDoc.issuerTitle || ''),
+      accentColor: String(certDoc.accentColor || '#8C6239'),
+      secondaryColor: String(certDoc.secondaryColor || '#231B15'),
+      showSeal: Boolean(certDoc.showSeal),
+      showBorder: Boolean(certDoc.showBorder),
+      completionDate: String(certDoc.completionDate || ''),
+      revoked: Boolean(certDoc.revoked),
+      verifyUrl: `https://knackbit.is-a.dev/verify/${encodeURIComponent(certificateCode)}`,
+      syncedAt: new Date().toISOString(),
+    };
+
+    const release = await ensureCertificateRelease(cfg);
+    const assetFilename = `${certificateCode}.json`;
+
+    await deleteNamedReleaseAssetIfExists(cfg.token, cfg.owner, cfg.certificateRepo, release, assetFilename);
+    if (oldCertificateCode && oldCertificateCode !== certificateCode) {
+      await deleteNamedReleaseAssetIfExists(
+        cfg.token,
+        cfg.owner,
+        cfg.certificateRepo,
+        release,
+        `${oldCertificateCode}.json`
+      );
+    }
+
+    const uploadBase = release.upload_url.replace(/\{[^}]*\}/g, '');
+    const uploadRes = await fetch(`${uploadBase}?name=${encodeURIComponent(assetFilename)}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json; charset=utf-8',
+        'User-Agent': 'KnackBit-Certificates-Storage',
+      },
+      body: JSON.stringify(safePayload, null, 2),
+    });
+
+    const uploadTxt = await uploadRes.text();
+    let uploadedAsset: { id?: number; name?: string; browser_download_url?: string; message?: string } = {};
+    try {
+      uploadedAsset = JSON.parse(uploadTxt) as typeof uploadedAsset;
+    } catch {
+      uploadedAsset = {};
+    }
+
+    if (!uploadRes.ok || !uploadedAsset.id) {
+      throw new HttpError(
+        502,
+        uploadedAsset.message || `Failed to upload certificate JSON to GitHub Release (${uploadRes.status}).`
+      );
+    }
+
+    return jsonResponse(req, {
+      ok: true,
+      synced: true,
+      repo: `${cfg.owner}/${cfg.certificateRepo}`,
+      releaseTag: cfg.releaseTag,
+      releaseUrl:
+        release.html_url ||
+        `https://github.com/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
+          cfg.certificateRepo
+        )}/releases/tag/${encodeURIComponent(cfg.releaseTag)}`,
+      assetName: uploadedAsset.name || assetFilename,
+      assetUrl: uploadedAsset.browser_download_url || '',
+    });
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    return jsonResponse(
+      req,
+      { error: err instanceof Error ? err.message : 'Failed to sync certificate to GitHub Release.' },
+      status
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Suspended Users GitHub Release Sync & Enforcement
+// -----------------------------------------------------------------------------
+async function ensureSuspendedUsersReleaseForRepo(
+  cfg: ServerSuspendedUsersConfig,
+  repo: string
+): Promise<GithubRelease> {
+  const existing = await fetchReleaseByTag(cfg.token, cfg.owner, repo, cfg.releaseTag);
+  if (existing) return existing;
+
+  const releasesUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
+    repo
+  )}/releases`;
+  const payload = {
+    tag_name: cfg.releaseTag,
+    name: cfg.releaseName,
+    body: JSON.stringify({
+      managedBy: 'knackbit',
+      type: 'suspended-users',
+      description: 'Automated archive of suspended KnackBit user accounts.',
+    }),
+    draft: false,
+    prerelease: false,
+  };
+
+  let res = await fetch(releasesUrl, {
+    method: 'POST',
+    headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+
+  if (res.status === 422) {
+    const initRes = await fetch(
+      `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(repo)}/contents/README.md`,
+      {
+        method: 'PUT',
+        headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          message: 'Initialize KnackBit Storage Repository',
+          content: Buffer.from('# KnackBit Storage\n').toString('base64'),
+        }),
+      }
+    );
+    if (initRes.ok) {
+      res = await fetch(releasesUrl, {
+        method: 'POST',
+        headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      });
+    }
+  }
+
+  if (!res.ok) {
+    if (res.status === 422) {
+      const retry = await fetchReleaseByTag(cfg.token, cfg.owner, repo, cfg.releaseTag);
+      if (retry) return retry;
+    }
+    const errTxt = await res.text();
+    throw new HttpError(
+      res.status === 401 || res.status === 403 || res.status === 404 ? res.status : 502,
+      `Could not create suspended-users release in ${cfg.owner}/${repo} (${res.status}): ${errTxt.slice(0, 180)}`
+    );
+  }
+
+  return (await res.json()) as GithubRelease;
+}
+
+export async function syncSuspendedUsersArchiveOnServer(params: {
+  actorUid: string;
+  actorLabel: string;
+  idToken: string;
+  req?: Request;
+  overrideRecords?: Array<Record<string, unknown>>;
+}): Promise<{
+  ok: boolean;
+  synced: boolean;
+  skipped?: boolean;
+  reason?: string;
+  count: number;
+  repo?: string;
+  releaseTag?: string;
+  releaseUrl?: string;
+  assetName?: string;
+  assetUrl?: string;
+}> {
+  const cfg = resolveSuspendedUsersSettings(params.req);
+  let records = params.overrideRecords;
+  if (!records) {
+    const usersDocs = await listFirestoreCollection('users', params.idToken, 500);
+    records = usersDocs
+      .filter((u) => String(u.status || '').toLowerCase() === 'suspended')
+      .map((u) => ({
+        uid: String(u.uid || u._id || ''),
+        email: String(u.email || ''),
+        displayName: String(u.displayName || 'Member'),
+        role: String(u.role || 'member'),
+        status: 'suspended',
+        updatedAt: typeof u.updatedAt === 'string' ? u.updatedAt : new Date().toISOString(),
+      }));
+  }
+
+  const archive = buildSuspendedUsersArchive(records, params.actorLabel || params.actorUid);
+
+  if (!cfg.token || !SAFE_REPO_PART_RE.test(cfg.owner) || cfg.candidateRepos.length === 0) {
+    invalidateSuspendedArchiveCache(archive, null);
+    return {
+      ok: true,
+      synced: false,
+      skipped: true,
+      reason: 'GitHub PAT or repository placeholders are not configured.',
+      count: archive.count,
+    };
+  }
+
+  let lastError: Error | null = null;
+  for (const repo of cfg.candidateRepos) {
+    try {
+      const release = await ensureSuspendedUsersReleaseForRepo(cfg, repo);
+      await deleteNamedReleaseAssetIfExists(cfg.token, cfg.owner, repo, release, SUSPENDED_USERS_ASSET_NAME);
+
+      const uploadBase = release.upload_url.replace(/\{[^}]*\}/g, '');
+      const uploadRes = await fetch(`${uploadBase}?name=${encodeURIComponent(SUSPENDED_USERS_ASSET_NAME)}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json; charset=utf-8',
+          'User-Agent': 'KnackBit-Suspended-Users',
+        },
+        body: JSON.stringify(archive, null, 2),
+      });
+
+      const uploadTxt = await uploadRes.text();
+      let uploadedAsset: { id?: number; name?: string; browser_download_url?: string; message?: string } = {};
+      try {
+        uploadedAsset = JSON.parse(uploadTxt) as typeof uploadedAsset;
+      } catch {
+        uploadedAsset = {};
+      }
+
+      if (!uploadRes.ok || !uploadedAsset.id) {
+        throw new HttpError(
+          uploadRes.status === 401 || uploadRes.status === 403 || uploadRes.status === 404 ? uploadRes.status : 502,
+          uploadedAsset.message || `Failed to upload ${SUSPENDED_USERS_ASSET_NAME} (${uploadRes.status}).`
+        );
+      }
+
+      invalidateSuspendedArchiveCache(archive, repo);
+      return {
+        ok: true,
+        synced: true,
+        count: archive.count,
+        repo: `${cfg.owner}/${repo}`,
+        releaseTag: cfg.releaseTag,
+        releaseUrl:
+          release.html_url ||
+          `https://github.com/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(repo)}/releases/tag/${encodeURIComponent(
+            cfg.releaseTag
+          )}`,
+        assetName: uploadedAsset.name || SUSPENDED_USERS_ASSET_NAME,
+        assetUrl: uploadedAsset.browser_download_url || '',
+      };
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+    }
+  }
+
+  throw lastError || new HttpError(502, 'Unable to save suspended users archive to any configured GitHub repository.');
+}
+
+export async function handleSuspendedUsers(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return handleOptions(req);
+  try {
+    if (req.method === 'GET') {
+      const caller = await verifyCaller(req, { allowSuspended: true });
+      const isSuspended = await isCallerSuspendedOnServer(caller, { skipCache: true, req });
+
+      if (isSuspended) {
+        return jsonResponse(req, {
+          ok: true,
+          isSuspended: true,
+        });
+      }
+
+      const isOwnerRank = caller.emailVerified && caller.email === OWNER_EMAIL;
+      const adminDoc = isOwnerRank ? null : await readFirestoreDoc(`admins/${caller.uid}`, caller.idToken);
+      const isAdmin = isOwnerRank || Boolean(adminDoc);
+
+      if (!isAdmin) {
+        return jsonResponse(req, {
+          ok: true,
+          isSuspended: false,
+        });
+      }
+
+      const cfg = resolveSuspendedUsersSettings(req);
+      const { archive, repo } = await readSuspendedArchiveFromGithub(cfg, true);
+      return jsonResponse(req, {
+        ok: true,
+        isSuspended: false,
+        configured: Boolean(cfg.token && cfg.candidateRepos.length > 0),
+        owner: cfg.owner,
+        repo: repo ? `${cfg.owner}/${repo}` : cfg.candidateRepos[0] ? `${cfg.owner}/${cfg.candidateRepos[0]}` : null,
+        releaseTag: cfg.releaseTag,
+        updatedAt: archive?.updatedAt || null,
+        count: archive?.count ?? 0,
+        suspendedUsers: archive?.suspendedUsers || [],
+      });
+    }
+
+    if (req.method === 'POST') {
+      const caller = await verifyCaller(req);
+      const isOwnerRank = caller.emailVerified && caller.email === OWNER_EMAIL;
+      const adminDoc = isOwnerRank ? null : await readFirestoreDoc(`admins/${caller.uid}`, caller.idToken);
+      if (!isOwnerRank && !adminDoc) {
+        throw new HttpError(403, 'Administrator privileges required to sync suspended users list.');
+      }
+
+      let bodyRecords: Array<Record<string, unknown>> | undefined;
+      try {
+        const body = (await req.json()) as { suspendedUsers?: Array<Record<string, unknown>> };
+        if (Array.isArray(body?.suspendedUsers)) {
+          bodyRecords = body.suspendedUsers;
+        }
+      } catch {
+        // Empty body reads directly from Firestore /users
+      }
+
+      const result = await syncSuspendedUsersArchiveOnServer({
+        actorUid: caller.uid,
+        actorLabel: caller.email || caller.uid,
+        idToken: caller.idToken,
+        req,
+        overrideRecords: bodyRecords,
+      });
+      return jsonResponse(req, result);
+    }
+
+    throw new HttpError(405, 'Method not allowed.');
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    return jsonResponse(
+      req,
+      { error: err instanceof Error ? err.message : 'Failed to process suspended users request.' },
+      status
+    );
   }
 }

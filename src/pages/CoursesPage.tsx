@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Award,
   Check,
   Copy,
   Paperclip,
@@ -23,6 +24,7 @@ import {
   inferLessonTypeFromFilename,
 } from '@/src/components/courses/CourseClassroomModal';
 import { CourseFilesManager } from '@/src/components/courses/CourseFilesManager';
+import { CourseOwnerCertificateModal } from '@/src/components/courses/CourseOwnerCertificateModal';
 import {
   DEFAULT_CATEGORIES,
   GENERATED_IMAGES,
@@ -117,6 +119,7 @@ export function CoursesPage({
   const [previewPendingCourse, setPreviewPendingCourse] = useState<Course | null>(null);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
   const [showCreatorModal, setShowCreatorModal] = useState(false);
+  const [certificateCourse, setCertificateCourse] = useState<Course | null>(null);
 
   // Confirmations
   const [purchaseConfirm, setPurchaseConfirm] = useState<Course | null>(null);
@@ -835,6 +838,14 @@ export function CoursesPage({
                     )}
                     <button
                       type="button"
+                      onClick={() => setCertificateCourse(course)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#8C6239]/35 bg-[#F3EDE2] px-3 py-1.5 text-xs font-medium text-[#8C6239] hover:bg-[#EAE1D2]"
+                    >
+                      <Award className="h-3.5 w-3.5" />
+                      Certificates
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         setEditingCourse(course);
                         setShowCreatorModal(true);
@@ -947,6 +958,16 @@ export function CoursesPage({
             setEditingCourse(null);
             await loadAll();
           }}
+        />
+      )}
+
+      {/* Course Owner Certificate Editor Modal (Course Name, Category, ID Only) */}
+      {certificateCourse && user && (
+        <CourseOwnerCertificateModal
+          course={certificateCourse}
+          creatorUid={user.uid}
+          categories={categories}
+          onClose={() => setCertificateCourse(null)}
         />
       )}
 

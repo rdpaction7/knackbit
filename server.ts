@@ -14,6 +14,7 @@ import { formatCourseDescriptionWithMeta } from './src/lib/courseMeta.ts';
 import { isPrivateNoindexPath } from './src/lib/seoMeta.ts';
 import { injectRouteSeoIntoHtml } from './src/lib/seoHtml.ts';
 import {
+  handleCertificateReleaseSync,
   handleCourseFilesDelete,
   handleCourseFilesDownload,
   handleCourseFilesList,
@@ -21,6 +22,9 @@ import {
   handleCourseFilesStatus,
   handleCourseFilesUpload,
   handleCourseThumbnailUpload,
+  handleSuspendedUsers,
+  isCallerSuspendedOnServer,
+  syncSuspendedUsersArchiveOnServer,
 } from './api/course-files/_lib.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -134,10 +138,23 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
 
   try {
     const decoded = await adminAuth.verifyIdToken(idToken);
-    req.user = {
+    const caller = {
       uid: decoded.uid,
       email: (decoded.email || '').toLowerCase(),
       emailVerified: Boolean(decoded.email_verified),
+      idToken,
+    };
+    const suspended = await isCallerSuspendedOnServer(caller);
+    if (suspended) {
+      return res.status(403).json({
+        error: 'Your account has been suspended. All platform actions are disabled.',
+        suspended: true,
+      });
+    }
+    req.user = {
+      uid: caller.uid,
+      email: caller.email,
+      emailVerified: caller.emailVerified,
       rawToken: idToken,
     };
     return next();
@@ -521,6 +538,8 @@ async function startServer() {
   app.all('/api/course-files/delete', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesDelete, req, res));
   app.all('/api/course-files/download', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesDownload, req, res));
   app.all('/api/course-files/thumbnail', (req, res) => void forwardToWebCourseFilesHandler(handleCourseThumbnailUpload, req, res));
+  app.all('/api/certificates/release', (req, res) => void forwardToWebCourseFilesHandler(handleCertificateReleaseSync, req, res));
+  app.all('/api/users/suspended', (req, res) => void forwardToWebCourseFilesHandler(handleSuspendedUsers, req, res));
 
   app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -929,12 +948,36 @@ async function startServer() {
           targetLabel: target.label,
           reason: `Account status changed to ${nextStatus} via Admin Console`,
         });
+        let githubSyncNote = '';
+        try {
+          const allUsers = await listCol('users', 500);
+          const syncRes = await syncSuspendedUsersArchiveOnServer({
+            actorUid,
+            actorLabel: actorEmail,
+            idToken: token,
+            overrideRecords: allUsers
+              .filter((u) => String(u.status || '').toLowerCase() === 'suspended')
+              .map((u) => ({
+                uid: String(u.uid || u._id || ''),
+                email: String(u.email || ''),
+                displayName: String(u.displayName || 'Member'),
+                role: resolveEffectiveRole(u, String(u.uid || u._id || ''), target.adminIds),
+                status: 'suspended',
+                updatedAt: new Date().toISOString(),
+              })),
+          });
+          if (syncRes.synced && syncRes.repo) {
+            githubSyncNote = ` · GitHub suspended list updated (${syncRes.count} in ${syncRes.repo})`;
+          }
+        } catch (syncErr) {
+          githubSyncNote = ` · GitHub sync warning: ${syncErr instanceof Error ? syncErr.message : 'failed'}`;
+        }
         return res.json({
           ok: true,
           action: cmd,
           auditId,
           refreshScopes: ['users', 'audit'],
-          message: `User ${target.label} is now ${nextStatus}.`,
+          message: `User ${target.label} is now ${nextStatus}.${githubSyncNote}`,
         });
       }
 

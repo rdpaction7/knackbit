@@ -421,12 +421,14 @@
     },
     "CourseCertificateSetting": {
       "title": "CourseCertificateSetting",
-      "description": "Per-course admin toggle enabling/disabling certificates and selecting an optional template override.",
+      "description": "Per-course certificate enablement toggle (admin), optional template assignment (admin), and course-owner certificate defaults (title, category, ID prefix).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "courseTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "courseCategory": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "certificateIdPrefix": { "type": "string", "maxLength": 16, "pattern": "^[a-zA-Z0-9_\\-]{2,16}$" },
         "certificateEnabled": { "type": "boolean" },
         "templateId": { "type": "string", "maxLength": 128 },
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -463,6 +465,7 @@
         "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "courseTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
         "courseCategory": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "templateId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "templateName": { "type": "string", "minLength": 1, "maxLength": 80 },

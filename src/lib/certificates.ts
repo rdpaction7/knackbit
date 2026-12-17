@@ -104,8 +104,19 @@ export function resolveEffectiveTemplate(
 
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
-export function generateCertificateCode(): string {
-  let code = 'KB-';
+export function normalizeCertificatePrefix(raw?: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .replace(/^-+|-+$/g, '')
+    .toUpperCase()
+    .slice(0, 16);
+  return cleaned.length >= 2 ? cleaned : 'KB';
+}
+
+export function generateCertificateCode(prefix?: string): string {
+  const cleanPrefix = normalizeCertificatePrefix(prefix);
+  let code = `${cleanPrefix}-`;
   const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
   if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
     const bytes = new Uint8Array(10);
@@ -113,12 +124,12 @@ export function generateCertificateCode(): string {
     for (let i = 0; i < bytes.length; i += 1) {
       code += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
     }
-    return code;
+    return code.slice(0, 64);
   }
   for (let i = 0; i < 10; i += 1) {
     code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
   }
-  return code;
+  return code.slice(0, 64);
 }
 
 export function isValidCertificateIdFormat(id: string): boolean {
@@ -171,6 +182,64 @@ export function formatCertificateDate(dateStr: string): string {
 
 export function buildCertificateVerifyUrl(certificateCode: string): string {
   return `https://knackbit.is-a.dev/verify/${encodeURIComponent(certificateCode)}`;
+}
+
+export interface CertificateReleasePayload {
+  id: string;
+  certificateCode: string;
+  userId: string;
+  studentName: string;
+  courseId: string;
+  courseTitle: string;
+  courseCategory: string;
+  creatorId?: string;
+  creatorName: string;
+  templateId: string;
+  templateName: string;
+  layoutStyle: CertificateLayoutStyle;
+  title: string;
+  subtitle: string;
+  bodyText: string;
+  issuerName: string;
+  issuerTitle: string;
+  accentColor: string;
+  secondaryColor: string;
+  showSeal: boolean;
+  showBorder: boolean;
+  completionDate: string;
+  revoked: boolean;
+  verifyUrl: string;
+  syncedAt: string;
+}
+
+export function buildCertificateReleasePayload(cert: Certificate): CertificateReleasePayload {
+  return {
+    id: cert.id,
+    certificateCode: cert.certificateCode,
+    userId: cert.userId,
+    studentName: cert.studentName,
+    courseId: cert.courseId,
+    courseTitle: cert.courseTitle,
+    courseCategory: cert.courseCategory,
+    ...(cert.creatorId ? { creatorId: cert.creatorId } : {}),
+    creatorName: cert.creatorName,
+    templateId: cert.templateId,
+    templateName: cert.templateName,
+    layoutStyle: cert.layoutStyle,
+    title: cert.title,
+    subtitle: cert.subtitle,
+    bodyText: cert.bodyText,
+    issuerName: cert.issuerName,
+    issuerTitle: cert.issuerTitle,
+    accentColor: cert.accentColor,
+    secondaryColor: cert.secondaryColor,
+    showSeal: Boolean(cert.showSeal),
+    showBorder: Boolean(cert.showBorder),
+    completionDate: cert.completionDate,
+    revoked: Boolean(cert.revoked),
+    verifyUrl: buildCertificateVerifyUrl(cert.certificateCode),
+    syncedAt: new Date().toISOString(),
+  };
 }
 
 export function templatePreviewToCertificate(

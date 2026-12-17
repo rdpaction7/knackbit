@@ -502,13 +502,21 @@ service cloud.firestore {
           'templateId', 'updatedBy', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'courseId', 'courseTitle', 'certificateEnabled',
-          'templateId', 'updatedBy', 'updatedAt'
+          'id', 'courseId', 'courseTitle', 'courseCategory', 'certificateIdPrefix',
+          'certificateEnabled', 'templateId', 'updatedBy', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.courseId) &&
         data.id == data.courseId &&
         data.courseTitle is string && data.courseTitle.size() >= 1 && data.courseTitle.size() <= 140 &&
+        (!('courseCategory' in data.keys()) || (
+          data.courseCategory is string && data.courseCategory.size() >= 1 && data.courseCategory.size() <= 80
+        )) &&
+        (!('certificateIdPrefix' in data.keys()) || (
+          isValidId(data.certificateIdPrefix) &&
+          data.certificateIdPrefix.size() >= 2 &&
+          data.certificateIdPrefix.size() <= 16
+        )) &&
         data.certificateEnabled is bool &&
         data.templateId is string && data.templateId.size() <= 128 &&
         (data.templateId == '' || isValidId(data.templateId)) &&
@@ -558,7 +566,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'certificateCode', 'userId', 'studentName', 'courseId',
-          'courseTitle', 'courseCategory', 'creatorName', 'templateId',
+          'courseTitle', 'courseCategory', 'creatorId', 'creatorName', 'templateId',
           'templateName', 'layoutStyle', 'title', 'subtitle', 'bodyText',
           'issuerName', 'issuerTitle', 'accentColor', 'secondaryColor',
           'showSeal', 'showBorder', 'completionDate', 'revoked',
@@ -572,6 +580,7 @@ service cloud.firestore {
         isValidId(data.userId) &&
         data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80 &&
         isValidId(data.courseId) &&
+        (!('creatorId' in data.keys()) || isValidId(data.creatorId)) &&
         data.courseTitle is string && data.courseTitle.size() >= 1 && data.courseTitle.size() <= 140 &&
         data.courseCategory is string && data.courseCategory.size() >= 1 && data.courseCategory.size() <= 80 &&
         data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
@@ -606,6 +615,13 @@ service cloud.firestore {
         );
     }
 
+    function isCourseCreator(courseId) {
+      let cPath = /databases/$(database)/documents/courses/$(courseId);
+      return isSignedIn() &&
+        exists(cPath) &&
+        get(cPath).data.creatorId == request.auth.uid;
+    }
+
     function isCourseCertificatesEnabled(courseId) {
       let sPath = /databases/$(database)/documents/courseCertificateSettings/$(courseId);
       return !exists(sPath) || get(sPath).data.certificateEnabled == true;
@@ -619,6 +635,41 @@ service cloud.firestore {
         getAfter(pPath).data.courseId == courseId &&
         getAfter(pPath).data.completed == true &&
         getAfter(pPath).data.certificateId == certId;
+    }
+
+    function isCourseCreatorCertificateRekey(newCertId) {
+      let pPath = /databases/$(database)/documents/courseProgress/$(incoming().courseId + '_' + incoming().userId);
+      let oldCertId = exists(pPath) ? get(pPath).data.certificateId : '';
+      let oldCertPath = /databases/$(database)/documents/certificates/$(oldCertId);
+      return isCourseCreator(incoming().courseId) &&
+        exists(pPath) &&
+        isValidId(oldCertId) &&
+        oldCertId != newCertId &&
+        exists(oldCertPath) &&
+        !existsAfter(oldCertPath) &&
+        existsAfter(pPath) &&
+        getAfter(pPath).data.certificateId == newCertId &&
+        getAfter(pPath).data.completed == true &&
+        incoming().userId == get(oldCertPath).data.userId &&
+        incoming().studentName == get(oldCertPath).data.studentName &&
+        incoming().courseId == get(oldCertPath).data.courseId &&
+        incoming().creatorName == get(oldCertPath).data.creatorName &&
+        incoming().templateId == get(oldCertPath).data.templateId &&
+        incoming().templateName == get(oldCertPath).data.templateName &&
+        incoming().layoutStyle == get(oldCertPath).data.layoutStyle &&
+        incoming().title == get(oldCertPath).data.title &&
+        incoming().subtitle == get(oldCertPath).data.subtitle &&
+        incoming().bodyText == get(oldCertPath).data.bodyText &&
+        incoming().issuerName == get(oldCertPath).data.issuerName &&
+        incoming().issuerTitle == get(oldCertPath).data.issuerTitle &&
+        incoming().accentColor == get(oldCertPath).data.accentColor &&
+        incoming().secondaryColor == get(oldCertPath).data.secondaryColor &&
+        incoming().showSeal == get(oldCertPath).data.showSeal &&
+        incoming().showBorder == get(oldCertPath).data.showBorder &&
+        incoming().completionDate == get(oldCertPath).data.completionDate &&
+        incoming().revoked == get(oldCertPath).data.revoked &&
+        incoming().issuedAt == get(oldCertPath).data.issuedAt &&
+        (!('creatorId' in incoming().keys()) || incoming().creatorId == request.auth.uid);
     }
 
     // -------------------------------------------------------------------------
@@ -713,6 +764,7 @@ service cloud.firestore {
           ) ||
           (
             isOwner(userId) &&
+            isNotSuspended() &&
             incoming().role == existing().role &&
             incoming().status == existing().status &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
@@ -811,7 +863,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(skillId) && (isOwner(existing().ownerId) || isAdmin());
+      allow delete: if isValidId(skillId) && (isAdmin() || (isOwner(existing().ownerId) && isNotSuspended()));
     }
 
     match /swapRequests/{swapId} {
@@ -846,6 +898,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isAdmin() ||
           (
+            isNotSuspended() &&
             !(existing().status in ['rejected', 'cancelled', 'completed']) && (
               (
                 request.auth.uid == existing().toUserId &&
@@ -900,12 +953,14 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isAdmin() ||
           (
+            isNotSuspended() &&
             request.auth.uid in existing().participantIds &&
             existing().blockedBy == '' &&
             incoming().lastSenderId == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'updatedAt'])
           ) ||
           (
+            isNotSuspended() &&
             request.auth.uid in existing().participantIds &&
             (incoming().blockedBy == request.auth.uid || incoming().blockedBy == '') &&
             incoming().diff(existing()).affectedKeys().hasOnly(['blockedBy', 'updatedAt'])
@@ -999,12 +1054,13 @@ service cloud.firestore {
           ) ||
           (
             isOwner(existing().creatorId) &&
+            isNotSuspended() &&
             existing().uniqueViewsCount >= (existing().rewardedMilestones + 1) * 50 &&
             incoming().rewardedMilestones == existing().rewardedMilestones + 1 &&
             incoming().diff(existing()).affectedKeys().hasOnly(['rewardedMilestones', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(courseId) && (isOwner(existing().creatorId) || isAdmin());
+      allow delete: if isValidId(courseId) && (isAdmin() || (isOwner(existing().creatorId) && isNotSuspended()));
 
       match /lessons/{lessonId} {
         allow get: if isValidId(courseId) && isValidId(lessonId) && (
@@ -1076,6 +1132,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             isSignedIn() &&
+            isNotSuspended() &&
             existing().creatorId == request.auth.uid &&
             (
               !exists(/databases/$(database)/documents/courses/$(courseId)) ||
@@ -1134,7 +1191,7 @@ service cloud.firestore {
         );
       allow delete: if isValidId(courseId) && (
         isAdmin() ||
-        (isSignedIn() && existing().creatorId == request.auth.uid)
+        (isSignedIn() && isNotSuspended() && existing().creatorId == request.auth.uid)
       );
 
       match /lessons/{lessonId} {
@@ -1187,7 +1244,7 @@ service cloud.firestore {
           );
         allow delete: if isValidId(courseId) && isValidId(lessonId) && (
           isAdmin() ||
-          (isSignedIn() && existing().creatorId == request.auth.uid)
+          (isSignedIn() && isNotSuspended() && existing().creatorId == request.auth.uid)
         );
       }
     }
@@ -1237,6 +1294,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(userId) &&
+            isNotSuspended() &&
             incoming().balance == 10 &&
             incoming().totalEarned == 10 &&
             incoming().totalSpent == 0 &&
@@ -1248,9 +1306,13 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          isValidWalletPurchaseUpdate(userId) ||
-          isValidWalletStreakUpdate(userId) ||
-          isValidWalletCreatorMilestoneUpdate(userId)
+          (
+            isNotSuspended() && (
+              isValidWalletPurchaseUpdate(userId) ||
+              isValidWalletStreakUpdate(userId) ||
+              isValidWalletCreatorMilestoneUpdate(userId)
+            )
+          )
         );
       allow delete: if isAdmin();
     }
@@ -1271,6 +1333,7 @@ service cloud.firestore {
         incoming().createdAt == request.time && (
           isAdmin() ||
           (
+            isNotSuspended() &&
             incoming().userId == request.auth.uid &&
             incoming().actorId == request.auth.uid &&
             (
@@ -1289,6 +1352,7 @@ service cloud.firestore {
       allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(userId) &&
         isOwner(userId) &&
+        isNotSuspended() &&
         isValidStreakRecord(incoming()) &&
         incoming().userId == request.auth.uid &&
         incoming().currentStreak == 0 &&
@@ -1303,6 +1367,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(userId) &&
+            isNotSuspended() &&
             incoming().lastClaimDate != existing().lastClaimDate &&
             incoming().lastClaimDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
             existsAfter(/databases/$(database)/documents/rewardClaims/$(userId + '_streak_' + incoming().lastClaimDate)) &&
@@ -1331,18 +1396,22 @@ service cloud.firestore {
         incoming().createdAt == request.time && (
           isAdmin() ||
           (
-            incoming().claimType == 'daily_streak' &&
-            claimId == request.auth.uid + '_streak_' + incoming().claimKey &&
-            incoming().claimKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
-            incoming().amount == 2
-          ) ||
-          (
-            incoming().claimType == 'creator_milestone' &&
-            incoming().amount == 1 &&
-            exists(/databases/$(database)/documents/courses/$(incoming().claimKey)) &&
-            get(/databases/$(database)/documents/courses/$(incoming().claimKey)).data.creatorId == request.auth.uid &&
-            get(/databases/$(database)/documents/courses/$(incoming().claimKey)).data.uniqueViewsCount >=
-              (get(/databases/$(database)/documents/courses/$(incoming().claimKey)).data.rewardedMilestones + 1) * 50
+            isNotSuspended() && (
+              (
+                incoming().claimType == 'daily_streak' &&
+                claimId == request.auth.uid + '_streak_' + incoming().claimKey &&
+                incoming().claimKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+                incoming().amount == 2
+              ) ||
+              (
+                incoming().claimType == 'creator_milestone' &&
+                incoming().amount == 1 &&
+                exists(/databases/$(database)/documents/courses/$(incoming().claimKey)) &&
+                get(/databases/$(database)/documents/courses/$(incoming().claimKey)).data.creatorId == request.auth.uid &&
+                get(/databases/$(database)/documents/courses/$(incoming().claimKey)).data.uniqueViewsCount >=
+                  (get(/databases/$(database)/documents/courses/$(incoming().claimKey)).data.rewardedMilestones + 1) * 50
+              )
+            )
           )
         );
       allow update, delete: if false;
@@ -1363,6 +1432,7 @@ service cloud.firestore {
       );
       allow create: if isValidCompositeId(eventId) &&
         isSignedIn() &&
+        isNotSuspended() &&
         isValidCourseViewEvent(incoming()) &&
         incoming().id == eventId &&
         eventId == incoming().courseId + '_' + request.auth.uid &&
@@ -1384,6 +1454,7 @@ service cloud.firestore {
       );
       allow create: if isValidId(reportId) &&
         isSignedIn() &&
+        isNotSuspended() &&
         isValidReport(incoming()) &&
         incoming().id == reportId &&
         incoming().reporterId == request.auth.uid &&
@@ -1415,8 +1486,13 @@ service cloud.firestore {
         isValidNotification(incoming()) &&
         incoming().id == notificationId &&
         incoming().read == false &&
-        incoming().createdAt == request.time &&
-        (incoming().userId == request.auth.uid || incoming().type in ['swap', 'message'] || isAdmin());
+        incoming().createdAt == request.time && (
+          isAdmin() ||
+          (
+            isNotSuspended() &&
+            (incoming().userId == request.auth.uid || incoming().type in ['swap', 'message'])
+          )
+        );
       allow update: if isValidId(notificationId) &&
         isSignedIn() &&
         isValidNotification(incoming()) &&
@@ -1426,10 +1502,11 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(existing().userId) &&
+            isNotSuspended() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['read'])
           )
         );
-      allow delete: if isValidId(notificationId) && (isOwner(existing().userId) || isAdmin());
+      allow delete: if isValidId(notificationId) && (isAdmin() || (isOwner(existing().userId) && isNotSuspended()));
     }
 
     match /adminAuditLogs/{logId} {
@@ -1513,22 +1590,42 @@ service cloud.firestore {
       allow get: if isValidId(courseId);
       allow list: if isAdmin() || request.query.limit <= 200;
       allow create: if isValidId(courseId) &&
-        isAdmin() &&
         isValidCourseCertificateSetting(incoming()) &&
         incoming().id == courseId &&
         incoming().courseId == courseId &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isNotSuspended() &&
+            isCourseCreator(courseId) &&
+            incoming().certificateEnabled == true &&
+            incoming().templateId == ''
+          )
+        );
       allow update: if isValidId(courseId) &&
-        isAdmin() &&
         isValidCourseCertificateSetting(incoming()) &&
         incoming().id == existing().id &&
         incoming().courseId == existing().courseId &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'courseTitle', 'certificateEnabled', 'templateId', 'updatedBy', 'updatedAt'
-        ]);
+        incoming().updatedAt == request.time && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'courseTitle', 'courseCategory', 'certificateIdPrefix',
+              'certificateEnabled', 'templateId', 'updatedBy', 'updatedAt'
+            ])
+          ) ||
+          (
+            isNotSuspended() &&
+            isCourseCreator(courseId) &&
+            incoming().certificateEnabled == existing().certificateEnabled &&
+            incoming().templateId == existing().templateId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'courseTitle', 'courseCategory', 'certificateIdPrefix', 'updatedBy', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if isValidId(courseId) && isAdmin();
     }
 
@@ -1593,6 +1690,19 @@ service cloud.firestore {
                 getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.courseId == existing().courseId
               )
             )
+          ) ||
+          (
+            isNotSuspended() &&
+            isCourseCreator(existing().courseId) &&
+            existing().completed == true &&
+            existing().certificateId != '' &&
+            incoming().certificateId != '' &&
+            incoming().certificateId != existing().certificateId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['certificateId', 'updatedAt']) &&
+            !existsAfter(/databases/$(database)/documents/certificates/$(existing().certificateId)) &&
+            existsAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)) &&
+            getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.userId == existing().userId &&
+            getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.courseId == existing().courseId
           )
         );
       allow delete: if isValidCompositeId(progressId) && isAdmin();
@@ -1603,7 +1713,10 @@ service cloud.firestore {
         certificateId.size() >= 6 &&
         certificateId.size() <= 64;
       allow list: if isAdmin() || (
-        isSignedIn() && resource.data.userId == request.auth.uid
+        isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          ('creatorId' in resource.data.keys() && resource.data.creatorId == request.auth.uid)
+        )
       );
       allow create: if isValidId(certificateId) &&
         certificateId.size() >= 6 &&
@@ -1613,27 +1726,57 @@ service cloud.firestore {
         isValidCertificate(incoming()) &&
         incoming().id == certificateId &&
         incoming().certificateCode == certificateId &&
-        incoming().issuedAt == request.time &&
         incoming().updatedAt == request.time && (
-          isAdmin() ||
           (
+            isAdmin() &&
+            incoming().issuedAt == request.time
+          ) ||
+          (
+            incoming().issuedAt == request.time &&
             incoming().userId == request.auth.uid &&
             incoming().revoked == false &&
             isCourseCertificatesEnabled(incoming().courseId) &&
             isCompletedProgressLinked(incoming().courseId, request.auth.uid, certificateId)
-          )
+          ) ||
+          isCourseCreatorCertificateRekey(certificateId)
         );
       allow update: if isValidId(certificateId) &&
-        isAdmin() &&
         isValidCertificate(incoming()) &&
         incoming().id == existing().id &&
         incoming().certificateCode == existing().certificateCode &&
         incoming().userId == existing().userId &&
         incoming().courseId == existing().courseId &&
         incoming().issuedAt == existing().issuedAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'studentName', 'updatedAt']);
-      allow delete: if isValidId(certificateId) && isAdmin();
+        incoming().updatedAt == request.time && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'revoked', 'studentName', 'courseTitle', 'courseCategory', 'updatedAt'
+            ])
+          ) ||
+          (
+            isNotSuspended() &&
+            isCourseCreator(existing().courseId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'courseTitle', 'courseCategory', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(certificateId) && (
+        isAdmin() ||
+        (
+          isNotSuspended() &&
+          isCourseCreator(existing().courseId) &&
+          exists(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)) &&
+          get(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId == certificateId &&
+          existsAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)) &&
+          getAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId != certificateId &&
+          isValidId(getAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId) &&
+          existsAfter(/databases/$(database)/documents/certificates/$(getAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId)) &&
+          getAfter(/databases/$(database)/documents/certificates/$(getAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId)).data.userId == existing().userId &&
+          getAfter(/databases/$(database)/documents/certificates/$(getAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId)).data.courseId == existing().courseId
+        )
+      );
     }
   }
 }

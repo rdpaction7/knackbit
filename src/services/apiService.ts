@@ -823,3 +823,8 @@ export async function verifyRewardedAdCompletion(): Promise<{ configured: boolea
     };
   }
 }
+
+export {
+  syncCertificateToGithubRelease,
+  type CertificateReleaseSyncResult,
+} from '@/src/services/certificateReleaseService';
