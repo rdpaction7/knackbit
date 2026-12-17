@@ -10,7 +10,8 @@ KnackBit is a peer-to-peer skill exchange community and online course marketplac
 - **Authentication & Database**: Firebase Auth (Email/Password + Google Sign-In) and Cloud Firestore (`skillswap-80174` / database `ai-studio-remixuntitled-0d0760a3-b643-46f1-8338-81d53b6611b0`) secured by `firestore.rules`.
 - **Android App Wrapper**: Capacitor (`@capacitor/android`, `@capgo/capacitor-social-login`) using the native Google Sign-In bridge (`?nativeGoogleAuth=1`).
 - **Serverless & Express Backend (`api/` & `server.ts`)**:
-  - Private course archive management (`/api/course-files/*`) storing ZIPs, PDFs, and course videos in private GitHub Releases via server-side `GITHUB_TOKEN`, gated behind Firebase token and Firestore enrollment checks.
+  - Private course archive management (`/api/course-files/*`) storing ZIPs, PDFs, and course videos in private GitHub Releases via server-side `GITHUB_SECRET_TOKEN`, gated behind Firebase token and Firestore enrollment checks.
+  - Suspended users & certificate ID ledger read via Supabase RPC (`is_user_suspended`, `list_suspended_users`, `get_certificate_by_code`) and written via Supabase Edge Function (`knackbit-sync`).
   - Course thumbnail uploads to the public thumbnails repository (`Skillswpa`).
   - APK download proxy (`/api/download/apk`) and Admin Console commands (`/List`, `/Givem`, `/Takem`, course moderation).
 - **SEO & Domain Verification**:
@@ -36,10 +37,11 @@ npm install
 
 ### 3. Environment Variables (`.env` / Vercel)
 Copy `.env.example` to `.env` for local backend usage and configure secrets in Vercel Environment Variables:
-- `GITHUB_TOKEN`: GitHub Personal Access Token (server-side only, Contents Read & Write permissions) for private course archive releases and thumbnail uploads.
+- `GITHUB_SECRET_TOKEN`: GitHub Personal Access Token (server-side only in Vercel Environment Variables, Contents Read & Write permissions) for private course archive releases and thumbnail uploads.
 - `GITHUB_OWNER`: GitHub owner/username (`rdpaction7`).
 - `GITHUB_THUMBNAILS_REPO`: Public repository for course thumbnails (`Skillswpa`).
-- `GITHUB_PRIVATE_COURSE_REPO`: Private repository storing course ZIP/PDF/video release assets.
+- `GITHUB_PRIVATE_COURSE_REPO`: Private repository storing course ZIP/PDF/video release assets (`course`).
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`), `SUPABASE_EDGE_URL`, `SUPABASE_EDGE_SECRET` (and `FUNCTION_*` equivalents): Server-side Supabase RPC & Edge Function credentials (`VITE_SUPABASE_URL` & `VITE_SUPABASE_ANON_KEY` optional for client RPC fallback).
 - `FIREBASE_SERVICE_ACCOUNT_KEY`: Optional Firebase Admin service account JSON string for elevated Admin SDK queries.
 - `ADMIN_ALLOWLIST_EMAILS`: Comma-separated admin emails.
 - `GEMINI_API_KEY`: Optional Gemini API key if enabling server-side AI endpoints.
@@ -62,7 +64,7 @@ Copy `.env.example` to `.env` for local backend usage and configure secrets in V
 
 ## Deployment Checklist
 
-- [ ] Configure `GITHUB_TOKEN` and repository environment variables in Vercel.
+- [ ] Configure `GITHUB_SECRET_TOKEN`, repository environment variables, and Supabase RPC/Edge Function secrets in Vercel.
 - [ ] Verify authorized domains and sign-in providers in Firebase Authentication Console.
 - [ ] Confirm `firestore.rules` and `firestore.indexes.json` are deployed.
 - [ ] Verify `/robots.txt`, `/sitemap.xml`, and `/zohoverify/verifyforzoho.html` resolve directly on `https://knackbit.is-a.dev/`.

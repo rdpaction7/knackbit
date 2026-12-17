@@ -423,19 +423,16 @@ export function CourseFilesManager({
         </div>
       )}
 
-      {/* Configuration Notice when GITHUB_TOKEN / Private Repo is not set yet */}
+      {/* Configuration Notice when GITHUB_SECRET_TOKEN / Private Repo is not set yet */}
       {configured === false && effectiveCanManage && (
         <div className="flex items-start gap-2 rounded-lg border border-[#8C6239]/40 bg-[#F3EDE2] p-3 text-[11px] leading-relaxed text-[#5E5044]">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#8C6239]" />
           <div>
             <p className="font-semibold text-[#231B15]">Private GitHub Releases Vault Not Configured Yet</p>
             <p className="mt-0.5">
-              Set <code className="rounded bg-white/80 px-1 font-mono-tabular">privateCourseRepo</code> (and repository
-              placeholders) in{' '}
-              <code className="rounded bg-white/80 px-1 font-mono-tabular">KNACKBIT_PRIVATE_COURSE_PLACEHOLDERS</code>{' '}
-              inside <code className="rounded bg-white/80 px-1 font-mono-tabular">src/App.tsx</code>, and set{' '}
-              <code className="rounded bg-white/80 px-1 font-mono-tabular">GITHUB_TOKEN</code> in your Vercel
-              Environment Variables to enable private course ZIP, PDF, and video storage.
+              Set <code className="rounded bg-white/80 px-1 font-mono-tabular">GITHUB_SECRET_TOKEN</code> and{' '}
+              <code className="rounded bg-white/80 px-1 font-mono-tabular">GITHUB_PRIVATE_COURSE_REPO</code> in your
+              Vercel Environment Variables to enable private course ZIP, PDF, and video storage.
             </p>
           </div>
         </div>
@@ -565,6 +562,7 @@ export function CourseFilesManager({
                     </div>
                     <p className="mt-0.5 font-mono-tabular text-[10px] text-[#847566]">
                       {formatFileSize(file.size)}
+                      {file.releaseTag ? ` · Release: ${file.releaseTag}` : ''}
                       {file.updatedAt ? ` · Updated ${formatDateShort(file.updatedAt)}` : ''}
                     </p>
                   </div>

@@ -86,23 +86,25 @@ function PageFallback() {
   );
 }
 
-// Replace these 4 placeholders with your test/school credentials in code (optionally add your Render server URL if main site is on Vercel):
+// Non-secret storage routing metadata (secrets live strictly in Vercel Environment Variables: GITHUB_SECRET_TOKEN, SUPABASE_*)
 export const SKILLSWAP_CONFIG_PLACEHOLDERS = {
-  githubPatToken: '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',
+  githubPatToken: 'YOUR_GITHUB_SECRET_TOKEN',
   githubUsername: 'rdpaction7',
-  firebaseToken: 'AIzaSyCsh0Osh5rP_Pf65LjxD8Upg2oimc3edD4',
+  firebaseToken: 'YOUR_FIREBASE_TOKEN',
   githubRepoId: 'Skillswpa',
   renderServerUrl: '',
-  renderUploaderUrl: 'https://zmoon-bot.onrender.com',
+  renderUploaderUrl: '',
 } as const;
 
 registerSkillSwapConfig(SKILLSWAP_CONFIG_PLACEHOLDERS);
 
-// Replace these placeholders in App.tsx for KnackBit's Private Course Files & Public Thumbnails setup:
-// - Keep SKILLSWAP_CONFIG_PLACEHOLDERS above untouched
-// - Public course thumbnails & names go into `thumbnailsRepo` ('Skillswpa')
-// - Private course ZIPs, PDFs & videos go into `privateCourseRepo` using GitHub Releases (`course-<id>`)
-// - Configure the actual GitHub PAT secret as `GITHUB_TOKEN` in Vercel Environment Variables (never expose a live PAT in frontend JS)
+// KnackBit Dual-Repo GitHub Releases Storage configuration:
+// - Public assets (course thumbnails, member avatars, certificate PNG images) are saved inside
+//   `thumbnailsRepo` ('Skillswpa') GitHub Releases (`knackbit-thumbnails`, `knackbit-avatars`, `knackbit-certificates`)
+// - Private course materials (videos, audio, PDFs, ZIPs) are saved inside `privateCourseRepo` ('course')
+//   GitHub Releases (`course-<id>`) behind Firebase + purchase verification
+// - Both repositories automatically roll over to a new `-v2`, `-v3`, ... release once 1,000 assets are reached
+// - Configure the actual GitHub PAT secret (with access to both repos) as `GITHUB_SECRET_TOKEN` in Vercel
 export const KNACKBIT_PRIVATE_COURSE_PLACEHOLDERS = {
   githubOwner: 'rdpaction7',
   thumbnailsRepo: 'Skillswpa',
@@ -111,25 +113,24 @@ export const KNACKBIT_PRIVATE_COURSE_PLACEHOLDERS = {
   privateCourseRepo: 'course',
   releaseTagPrefix: 'course-',
   vercelApiBaseUrl: '',
-  vercelTokenEnvName: 'GITHUB_TOKEN',
-  githubPatPlaceholder: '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',
+  vercelTokenEnvName: 'GITHUB_SECRET_TOKEN',
+  githubPatPlaceholder: 'YOUR_GITHUB_SECRET_TOKEN',
   firebaseProjectId: 'skillswap-80174',
   firestoreDatabaseId: 'ai-studio-remixuntitled-0d0760a3-b643-46f1-8338-81d53b6611b0',
 } as const;
 
 registerPrivateCourseConfig(KNACKBIT_PRIVATE_COURSE_PLACEHOLDERS);
 
-// Replace these placeholders in App.tsx for KnackBit Certificate GitHub Release persistence:
-// - Saves PII-free verified certificate JSON files as GitHub Release assets under `releaseTag`
-// - Uses `GITHUB_TOKEN` (or `GITHUB_PAT_TOKEN`) in Vercel/Express server runtime (fallback to configured SkillSwap PAT on static hosting)
+// KnackBit Certificate metadata & Suspended Users sync runs via Supabase RPC (reads) + Edge Function (writes),
+// while rendered certificate PNG images are archived to `Skillswpa` GitHub Releases (`knackbit-certificates`):
 export const KNACKBIT_CERTIFICATE_PLACEHOLDERS = {
   githubOwner: 'rdpaction7',
   certificateRepo: 'Skillswpa',
   releaseTag: 'knackbit-certificates',
   releaseName: 'KnackBit Verified Certificates',
   vercelApiBaseUrl: '',
-  vercelTokenEnvName: 'GITHUB_TOKEN',
-  githubPatPlaceholder: 'YOUR_GITHUB_TOKEN',
+  vercelTokenEnvName: 'GITHUB_SECRET_TOKEN',
+  githubPatPlaceholder: 'YOUR_GITHUB_SECRET_TOKEN',
 } as const;
 
 registerCertificateStorageConfig(KNACKBIT_CERTIFICATE_PLACEHOLDERS);

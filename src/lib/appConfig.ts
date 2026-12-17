@@ -36,8 +36,8 @@ let activePrivateCourseConfig: PrivateCourseStorageConfig = {
   privateCourseRepo: 'YOUR_PRIVATE_COURSE_REPO',
   releaseTagPrefix: 'course-',
   vercelApiBaseUrl: '',
-  vercelTokenEnvName: 'GITHUB_TOKEN',
-  githubPatPlaceholder: 'YOUR_GITHUB_TOKEN',
+  vercelTokenEnvName: 'GITHUB_SECRET_TOKEN',
+  githubPatPlaceholder: 'YOUR_GITHUB_SECRET_TOKEN',
   firebaseProjectId: 'YOUR_FIREBASE_PROJECT_ID',
   firestoreDatabaseId: 'YOUR_FIRESTORE_DATABASE_ID',
 };
@@ -58,12 +58,16 @@ let activeCertificateConfig: CertificateStorageConfig = {
   releaseTag: 'knackbit-certificates',
   releaseName: 'KnackBit Verified Certificates',
   vercelApiBaseUrl: '',
-  vercelTokenEnvName: 'GITHUB_TOKEN',
-  githubPatPlaceholder: 'YOUR_GITHUB_TOKEN',
+  vercelTokenEnvName: 'GITHUB_SECRET_TOKEN',
+  githubPatPlaceholder: 'YOUR_GITHUB_SECRET_TOKEN',
 };
 
 export function registerSkillSwapConfig(config: SkillSwapConfig): void {
-  activeConfig = config;
+  activeConfig = {
+    ...config,
+    githubPatToken: 'YOUR_GITHUB_SECRET_TOKEN',
+    firebaseToken: 'YOUR_FIREBASE_TOKEN',
+  };
 }
 
 export function getSkillSwapConfig(): SkillSwapConfig {
@@ -73,7 +77,7 @@ export function getSkillSwapConfig(): SkillSwapConfig {
 export function registerPrivateCourseConfig(config: PrivateCourseStorageConfig): void {
   activePrivateCourseConfig = {
     ...config,
-    githubPatPlaceholder: config.githubPatPlaceholder || 'YOUR_GITHUB_TOKEN',
+    githubPatPlaceholder: 'YOUR_GITHUB_SECRET_TOKEN',
   };
 }
 
@@ -84,7 +88,7 @@ export function getPrivateCourseConfig(): PrivateCourseStorageConfig {
 export function registerCertificateStorageConfig(config: CertificateStorageConfig): void {
   activeCertificateConfig = {
     ...config,
-    githubPatPlaceholder: 'YOUR_GITHUB_TOKEN',
+    githubPatPlaceholder: 'YOUR_GITHUB_SECRET_TOKEN',
   };
 }
 

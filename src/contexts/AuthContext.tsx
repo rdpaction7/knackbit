@@ -29,7 +29,7 @@ import {
   subscribeToUserAccount,
   subscribeToWallet,
 } from '@/src/services/firestoreService';
-import { checkAccountSuspendedViaGithub } from '@/src/services/suspendedUsersService';
+import { checkAccountSuspendedViaSupabase } from '@/src/services/suspendedUsersService';
 import type { AppNotification, PublicProfile, StreakRecord, UserAccount, Wallet } from '@/src/types';
 
 export interface AuthContextValue {
@@ -37,7 +37,7 @@ export interface AuthContextValue {
   authReady: boolean;
   checkingSuspension: boolean;
   isSuspended: boolean;
-  suspensionSource: 'firestore' | 'github' | null;
+  suspensionSource: 'firestore' | 'supabase' | null;
   isDemo: boolean;
   isAdmin: boolean;
   isOwner: boolean;
@@ -66,7 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [checkingSuspension, setCheckingSuspension] = useState(false);
   const [isSuspended, setIsSuspended] = useState(false);
-  const [suspensionSource, setSuspensionSource] = useState<'firestore' | 'github' | null>(null);
+  const [suspensionSource, setSuspensionSource] = useState<'firestore' | 'supabase' | null>(null);
   const [isDemo, setIsDemo] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isOwner, setIsOwner] = useState(false);
@@ -83,7 +83,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const lockSuspendedSession = useCallback(
     (
       firebaseUser: User,
-      source: 'firestore' | 'github',
+      source: 'firestore' | 'supabase',
       existingDoc: UserAccount | null
     ) => {
       const email = (firebaseUser.email || '').toLowerCase();
@@ -137,23 +137,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const email = (firebaseUser.email || '').toLowerCase();
         const isOwnerAccount = email === OWNER_EMAIL;
 
-        // 1. CHECK FOR SUSPENDED ACCOUNT FIRST (Firestore + GitHub Releases)
+        // 1. CHECK FOR SUSPENDED ACCOUNT FIRST (Firestore + Supabase RPC)
         // Strictly runs BEFORE ensureUserInitialized so suspended accounts cannot create wallets/records.
         try {
-          const [existingAccountDoc, suspendedInGithub] = await Promise.all([
+          const [existingAccountDoc, suspendedInSupabase] = await Promise.all([
             getUserAccountStatusDoc(firebaseUser.uid),
             isOwnerAccount
               ? Promise.resolve(false)
-              : checkAccountSuspendedViaGithub({ uid: firebaseUser.uid, email }).catch(() => false),
+              : checkAccountSuspendedViaSupabase({ uid: firebaseUser.uid, email }).catch(() => false),
           ]);
 
           const suspendedInFirestore =
             !isOwnerAccount && existingAccountDoc?.status === 'suspended';
 
-          if (suspendedInFirestore || suspendedInGithub) {
+          if (suspendedInFirestore || suspendedInSupabase) {
             lockSuspendedSession(
               firebaseUser,
-              suspendedInFirestore ? 'firestore' : 'github',
+              suspendedInFirestore ? 'firestore' : 'supabase',
               existingAccountDoc
             );
             return;

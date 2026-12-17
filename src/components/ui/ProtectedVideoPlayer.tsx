@@ -15,6 +15,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { useAuthorizedPrivateMediaUrl } from '@/src/services/courseFilesService';
 
 export interface ProtectedVideoPlayerProps {
   src: string;
@@ -155,13 +156,18 @@ export function ProtectedVideoPlayer({
   const scrubPreviewRef = useRef<number | null>(null);
   const lastSeekCommitRef = useRef(0);
 
-  const activeSourceUrl = useMemo(() => {
-    const cleanAlt = (altSrc || '').trim();
-    if (cleanAlt && (qualityId === '480p' || qualityId === '360p')) {
-      return cleanAlt;
-    }
-    return (src || '').trim();
-  }, [src, altSrc, qualityId]);
+  const useAlt = Boolean((altSrc || '').trim()) && (qualityId === '480p' || qualityId === '360p');
+  const rawActiveSourceUrl = useAlt ? (altSrc || '').trim() : (src || '').trim();
+
+  const primaryAuth = useAuthorizedPrivateMediaUrl((src || '').trim(), {
+    enabled: !useAlt && Boolean((src || '').trim()),
+  });
+  const altAuth = useAuthorizedPrivateMediaUrl((altSrc || '').trim(), {
+    enabled: useAlt && Boolean((altSrc || '').trim()),
+  });
+
+  const activeAuth = useAlt ? altAuth : primaryAuth;
+  const activeSourceUrl = activeAuth.resolvedUrl;
 
   const qualityChoices = useMemo(() => {
     const detectedShort = nativeHeight > 0 ? classifyResolutionShort(nativeHeight) : 'HD';
@@ -406,7 +412,7 @@ export function ProtectedVideoPlayer({
 
   const handleSelectQuality = (nextQuality: QualityOptionId) => {
     const el = videoRef.current;
-    const prevSource = activeSourceUrl;
+    const prevSource = rawActiveSourceUrl;
     const cleanAlt = (altSrc || '').trim();
     const nextSource =
       cleanAlt && (nextQuality === '480p' || nextQuality === '360p')
@@ -536,7 +542,7 @@ export function ProtectedVideoPlayer({
         {/* Native browser controls strictly omitted + anti-download protections */}
         <video
           ref={videoRef}
-          src={activeSourceUrl}
+          src={activeSourceUrl || undefined}
           poster={poster}
           playsInline
           preload="metadata"
@@ -623,27 +629,32 @@ export function ProtectedVideoPlayer({
         />
 
         {/* Initial "Tap to Play" Curtain (Image 4 Style) */}
-        {!hasStarted && !mediaError && (
+        {!hasStarted && !mediaError && !activeAuth.error && (
           <button
             type="button"
+            disabled={activeAuth.loading || !activeSourceUrl}
             onClick={() => void togglePlay()}
             onContextMenu={blockContextAndDrag}
-            className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-gradient-to-b from-black/80 via-black/75 to-black/85 px-4 text-center transition-colors hover:bg-black/70"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-gradient-to-b from-black/80 via-black/75 to-black/85 px-4 text-center transition-colors hover:bg-black/70 disabled:cursor-wait"
           >
             <div className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-white/55 bg-white/10 text-white shadow-lg transition-transform hover:scale-105">
-              <Play className="ml-1 h-7 w-7 fill-white/90 text-white" />
+              {activeAuth.loading ? (
+                <Loader2 className="h-7 w-7 animate-spin text-white" />
+              ) : (
+                <Play className="ml-1 h-7 w-7 fill-white/90 text-white" />
+              )}
             </div>
             <span className="mt-4 text-xl font-bold tracking-tight text-white sm:text-2xl">
-              Tap to Play
+              {activeAuth.loading ? 'Unlocking Video...' : 'Tap to Play'}
             </span>
             <span className="mt-1 text-xs font-normal text-white/65">
-              Start watching
+              {activeAuth.loading ? 'Authorizing private stream' : 'Start watching'}
             </span>
           </button>
         )}
 
         {/* Top-Right Quality Readout inside HUD ("Quality: Auto [360p]") */}
-        {hasStarted && !mediaError && (
+        {hasStarted && !mediaError && !activeAuth.error && (
           <div
             className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 bg-gradient-to-b from-black/70 via-black/25 to-transparent px-3.5 py-2.5 transition-opacity duration-200 ${
               hudShowing ? 'opacity-100' : 'opacity-0'
@@ -667,20 +678,22 @@ export function ProtectedVideoPlayer({
         )}
 
         {/* Center Error / Buffering / Rewind 10 - Play/Pause - Forward 10 Overlay */}
-        {mediaError ? (
+        {mediaError || activeAuth.error ? (
           <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/85 px-4 text-center">
             <AlertCircle className="h-8 w-8 text-[#F2542D]" />
-            <p className="mt-2 max-w-xs text-xs text-white">{mediaError}</p>
-            <button
-              type="button"
-              onClick={() => {
-                setMediaError(null);
-                videoRef.current?.load();
-              }}
-              className="mt-3 rounded-lg bg-[#E84A1A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F2542D]"
-            >
-              Retry Video
-            </button>
+            <p className="mt-2 max-w-xs text-xs text-white">{mediaError || activeAuth.error}</p>
+            {!activeAuth.unauthenticated && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMediaError(null);
+                  videoRef.current?.load();
+                }}
+                className="mt-3 rounded-lg bg-[#E84A1A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F2542D]"
+              >
+                Retry Video
+              </button>
+            )}
           </div>
         ) : hasStarted && isBuffering ? (
           <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">

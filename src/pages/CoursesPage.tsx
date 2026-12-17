@@ -33,11 +33,8 @@ import {
 import { EMBEDDED_COURSES, isEmbeddedCourseId } from '@/src/lib/embeddedCourses';
 import { parseCourseMetaFromDescription } from '@/src/lib/courseMeta';
 import {
-  getStorageStatus,
-  uploadMediaWithProgress,
-} from '@/src/services/apiService';
-import {
-  CourseFilesApiError,
+  getPrivateCourseStorageStatus,
+  uploadPrivateCourseFile,
   uploadThumbnailToSkillswpa,
 } from '@/src/services/courseFilesService';
 import {
@@ -1091,7 +1088,7 @@ function CourseCreatorModal({
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    getStorageStatus()
+    getPrivateCourseStorageStatus()
       .then((info) => setStorageReady(info.ready))
       .catch(() => setStorageReady(null));
   }, []);
@@ -1176,28 +1173,28 @@ function CourseCreatorModal({
     setUploadPct(2);
     try {
       if (slot === 'thumbnail') {
-        let thumbResult: { url: string; filename: string } | null = null;
-        try {
-          thumbResult = await uploadThumbnailToSkillswpa(stableCourseId, file, setUploadPct);
-        } catch (thumbErr) {
-          const canFallback =
-            thumbErr instanceof CourseFilesApiError &&
-            (thumbErr.code === 'STORAGE_NOT_CONFIGURED' ||
-              thumbErr.status === 404 ||
-              thumbErr.status === 405 ||
-              thumbErr.status === 503);
-          if (!canFallback) throw thumbErr;
-          const fallback = await uploadMediaWithProgress(file, setUploadPct);
-          thumbResult = { url: fallback.url, filename: fallback.filename };
-        }
+        const thumbResult = await uploadThumbnailToSkillswpa(stableCourseId, file, setUploadPct);
         setThumbnailUrl(thumbResult.url);
         setThumbnailName(thumbResult.filename);
-        showToast(`Uploaded cover "${thumbResult.filename}" to Skillswpa repository.`, 'success');
+        showToast(
+          `Uploaded cover "${thumbResult.filename}" to Skillswpa Releases${
+            thumbResult.releaseTag ? ` (${thumbResult.releaseTag})` : ''
+          }.`,
+          'success'
+        );
       } else {
-        const result = await uploadMediaWithProgress(file, setUploadPct);
-        setPreviewVideoUrl(result.url);
-        setPreviewVideoName(result.filename);
-        showToast(`Uploaded "${result.filename}" to KnackBit Storage.`, 'success');
+        const uploaded = await uploadPrivateCourseFile(
+          stableCourseId,
+          file,
+          title.trim(),
+          setUploadPct
+        );
+        setPreviewVideoUrl(uploaded.url);
+        setPreviewVideoName(uploaded.displayName);
+        showToast(
+          `Uploaded trailer "${uploaded.displayName}" to private course Releases (${uploaded.releaseTag}).`,
+          'success'
+        );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Upload failed.';
@@ -1219,18 +1216,23 @@ function CourseCreatorModal({
     setUploadingTarget(targetKey);
     setUploadPct(2);
     try {
-      const result = await uploadMediaWithProgress(file, setUploadPct);
+      const uploaded = await uploadPrivateCourseFile(
+        stableCourseId,
+        file,
+        title.trim(),
+        setUploadPct
+      );
       setLessons((prev) =>
         prev.map((l) => {
           if (l.localKey !== localKey) return l;
           if (variant === 'alt') {
-            return { ...l, altMediaUrl: result.url };
+            return { ...l, altMediaUrl: uploaded.url };
           }
-          const inferredType = inferLessonTypeFromFilename(result.filename, result.url);
+          const inferredType = inferLessonTypeFromFilename(uploaded.displayName, uploaded.url);
           return {
             ...l,
-            mediaUrl: result.url,
-            filename: result.filename,
+            mediaUrl: uploaded.url,
+            filename: uploaded.displayName,
             contentType:
               l.contentType === 'article' && file.type
                 ? inferredType
@@ -1238,7 +1240,10 @@ function CourseCreatorModal({
           };
         })
       );
-      showToast(`Uploaded "${result.filename}" to Lesson.`, 'success');
+      showToast(
+        `Uploaded "${uploaded.displayName}" to private course Releases (${uploaded.releaseTag}).`,
+        'success'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Lesson media upload failed.';
       setUploadError(msg);
@@ -1255,13 +1260,18 @@ function CourseCreatorModal({
     setUploadingTarget(targetKey);
     setUploadPct(2);
     try {
-      const result = await uploadMediaWithProgress(file, setUploadPct);
-      const inferredType = inferLessonTypeFromFilename(result.filename, result.url);
+      const uploaded = await uploadPrivateCourseFile(
+        stableCourseId,
+        file,
+        title.trim(),
+        setUploadPct
+      );
+      const inferredType = inferLessonTypeFromFilename(uploaded.displayName, uploaded.url);
       const newAsset: LessonAsset = {
         id: `asset_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: result.filename || file.name,
-        url: result.url,
-        size: file.size,
+        name: uploaded.displayName || file.name,
+        url: uploaded.url,
+        size: uploaded.size || file.size,
         type: inferredType,
       };
       setLessons((prev) =>
@@ -1277,7 +1287,10 @@ function CourseCreatorModal({
           };
         })
       );
-      showToast(`Added asset "${result.filename}" to Lesson.`, 'success');
+      showToast(
+        `Added asset "${uploaded.displayName}" to private course Releases (${uploaded.releaseTag}).`,
+        'success'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Asset upload failed.';
       setUploadError(msg);

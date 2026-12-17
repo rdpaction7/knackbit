@@ -8,7 +8,7 @@ import { GENERATED_IMAGES } from '@/src/lib/constants';
 import { formatCertificateDate } from '@/src/lib/certificates';
 import { downloadCertificatePdf } from '@/src/lib/certificatePdf';
 import { formatFirestoreErrorMessage } from '@/src/lib/firebase';
-import { uploadMediaWithProgress } from '@/src/services/apiService';
+import { uploadPublicImageToSkillswpa } from '@/src/services/courseFilesService';
 import {
   listUserCertificates,
   listUserCourseProgress,
@@ -277,9 +277,11 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
                       setUploadingAvatar(true);
                       setAvatarPct(2);
                       try {
-                        const res = await uploadMediaWithProgress(file, setAvatarPct);
+                        const res = await uploadPublicImageToSkillswpa('avatar', file, {
+                          onProgress: setAvatarPct,
+                        });
                         setAvatarUrl(res.url);
-                        showToast('Profile photo uploaded. Save profile to apply.', 'success');
+                        showToast('Profile photo uploaded to Skillswpa Releases. Save profile to apply.', 'success');
                       } catch (err) {
                         showToast(err instanceof Error ? err.message : 'Photo upload failed.', 'error');
                       } finally {

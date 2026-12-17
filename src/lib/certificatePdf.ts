@@ -361,6 +361,43 @@ export async function renderCertificateToCanvas(cert: Certificate): Promise<HTML
   return canvas;
 }
 
+function buildSafeCertificateBasename(cert: Certificate): string {
+  const safeCourse =
+    cert.courseTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'course';
+  return `knackbit-${safeCourse}-${cert.certificateCode}`;
+}
+
+export async function renderCertificatePngBlob(cert: Certificate): Promise<Blob> {
+  const canvas = await renderCertificateToCanvas(cert);
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob((result) => resolve(result), 'image/png', 1.0);
+  });
+  if (!blob || blob.size === 0) {
+    throw new Error('Unable to render certificate PNG image.');
+  }
+  return blob;
+}
+
+export async function downloadCertificatePng(cert: Certificate): Promise<void> {
+  const blob = await renderCertificatePngBlob(cert);
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = `${buildSafeCertificateBasename(cert)}.png`;
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15_000);
+  }
+}
+
 export async function downloadCertificatePdf(cert: Certificate): Promise<void> {
   const canvas = await renderCertificateToCanvas(cert);
   const dataUrl = canvas.toDataURL('image/png', 1.0);
@@ -379,11 +416,5 @@ export async function downloadCertificatePdf(cert: Certificate): Promise<void> {
   });
 
   pdf.addImage(dataUrl, 'PNG', 0, 0, 297, 210, undefined, 'FAST');
-
-  const safeCourse = cert.courseTitle
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48) || 'course';
-  pdf.save(`knackbit-${safeCourse}-${cert.certificateCode}.pdf`);
+  pdf.save(`${buildSafeCertificateBasename(cert)}.pdf`);
 }

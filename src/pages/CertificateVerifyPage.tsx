@@ -8,7 +8,7 @@ import {
   isValidCertificateIdFormat,
   normalizeCertificateCodeInput,
 } from '@/src/lib/certificates';
-import { downloadCertificatePdf } from '@/src/lib/certificatePdf';
+import { downloadCertificatePdf, downloadCertificatePng } from '@/src/lib/certificatePdf';
 import { getVerifyCodeFromPath } from '@/src/lib/appRoutes';
 import { getCertificateById } from '@/src/services/firestoreService';
 import type { Certificate } from '@/src/types';
@@ -30,7 +30,7 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
   const [loading, setLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [downloading, setDownloading] = useState(false);
+  const [downloading, setDownloading] = useState<'pdf' | 'png' | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   const runLookup = async (rawCode: string, syncHistory = true) => {
@@ -110,14 +110,27 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
 
   const handleDownload = async () => {
     if (!certificate) return;
-    setDownloading(true);
+    setDownloading('pdf');
     try {
       await downloadCertificatePdf(certificate);
       showToast('Certificate PDF downloaded.', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not generate PDF.', 'error');
     } finally {
-      setDownloading(false);
+      setDownloading(null);
+    }
+  };
+
+  const handleDownloadPng = async () => {
+    if (!certificate) return;
+    setDownloading('png');
+    try {
+      await downloadCertificatePng(certificate);
+      showToast('Certificate PNG downloaded.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not generate PNG.', 'error');
+    } finally {
+      setDownloading(null);
     }
   };
 
@@ -241,12 +254,21 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
               </button>
               <button
                 type="button"
-                disabled={downloading}
+                disabled={downloading !== null}
+                onClick={() => void handleDownloadPng()}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3.5 py-2 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2] disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5 text-[#8C6239]" />
+                {downloading === 'png' ? 'Preparing PNG...' : 'Download PNG'}
+              </button>
+              <button
+                type="button"
+                disabled={downloading !== null}
                 onClick={() => void handleDownload()}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#231B15] px-4 py-2 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25] disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" />
-                {downloading ? 'Preparing PDF...' : 'Download PDF'}
+                {downloading === 'pdf' ? 'Preparing PDF...' : 'Download PDF'}
               </button>
             </div>
           </div>

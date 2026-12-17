@@ -24,7 +24,7 @@ import {
   adminSetUserAccountStatus,
   adminSubscribePendingCourseChanges,
   adminSubscribePendingCourses,
-  adminSyncSuspendedUsersToGithub,
+  adminSyncSuspendedUsersToSupabase,
   adminUpsertCategory,
   deleteCourse,
   listCategories,
@@ -922,15 +922,15 @@ export function AdminConsolePage() {
                 disabled={syncingSuspended}
                 onClick={() => {
                   setSyncingSuspended(true);
-                  void adminSyncSuspendedUsersToGithub()
+                  void adminSyncSuspendedUsersToSupabase()
                     .then((res) => {
                       if (res.synced) {
                         showToast(
-                          `Saved ${res.count} suspended user(s) to GitHub (${res.repo || 'Release'}).`,
+                          `Saved ${res.count} suspended user(s) to Supabase.`,
                           'success'
                         );
                       } else {
-                        showToast(res.error || res.reason || 'GitHub sync skipped.', 'error');
+                        showToast(res.error || res.reason || 'Supabase sync skipped.', 'error');
                       }
                     })
                     .catch((err) => {
@@ -943,7 +943,7 @@ export function AdminConsolePage() {
                 }}
                 className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2] disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                {syncingSuspended ? 'Syncing GitHub...' : 'Sync Suspended List'}
+                {syncingSuspended ? 'Syncing Supabase...' : 'Sync Suspended to Supabase'}
               </button>
               <input
                 type="search"
@@ -1016,8 +1016,8 @@ export function AdminConsolePage() {
                           confirmLabel: next === 'suspended' ? 'Suspend Account' : 'Restore Account',
                           run: async () => {
                             const res = await adminSetUserAccountStatus(u.uid, next);
-                            const syncNote = res.githubSync?.synced
-                              ? ` · GitHub list updated (${res.githubSync.count})`
+                            const syncNote = res.supabaseSync?.synced
+                              ? ` · Supabase list updated (${res.supabaseSync.count})`
                               : '';
                             showToast(`User ${u.email} is now ${next}${syncNote}.`, 'success');
                             await loadModerationData();
@@ -1103,8 +1103,8 @@ export function AdminConsolePage() {
                                 confirmLabel: next === 'suspended' ? 'Suspend Account' : 'Restore Account',
                                 run: async () => {
                                   const res = await adminSetUserAccountStatus(u.uid, next);
-                                  const syncNote = res.githubSync?.synced
-                                    ? ` · GitHub list updated (${res.githubSync.count})`
+                                  const syncNote = res.supabaseSync?.synced
+                                    ? ` · Supabase list updated (${res.supabaseSync.count})`
                                     : '';
                                   showToast(`User ${u.email} is now ${next}${syncNote}.`, 'success');
                                   await loadModerationData();

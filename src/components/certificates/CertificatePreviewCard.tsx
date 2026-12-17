@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Award, Check, Copy, Download, ExternalLink, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useToast } from '@/src/components/ui/Toast';
 import { buildCertificateVerifyUrl, formatCertificateDate } from '@/src/lib/certificates';
-import { downloadCertificatePdf } from '@/src/lib/certificatePdf';
+import { downloadCertificatePdf, downloadCertificatePng } from '@/src/lib/certificatePdf';
 import type { Certificate } from '@/src/types';
 
 interface CertificatePreviewCardProps {
@@ -273,7 +273,7 @@ export function CertificatePreviewModal({
   onOpenVerifyPage,
 }: CertificatePreviewModalProps) {
   const { showToast } = useToast();
-  const [downloading, setDownloading] = useState(false);
+  const [downloading, setDownloading] = useState<'pdf' | 'png' | null>(null);
   const [copiedKey, setCopiedKey] = useState<'id' | 'url' | null>(null);
 
   if (!certificate) return null;
@@ -281,14 +281,26 @@ export function CertificatePreviewModal({
   const verifyUrl = buildCertificateVerifyUrl(certificate.certificateCode);
 
   const handleDownload = async () => {
-    setDownloading(true);
+    setDownloading('pdf');
     try {
       await downloadCertificatePdf(certificate);
       showToast('Certificate PDF downloaded.', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to generate PDF.', 'error');
     } finally {
-      setDownloading(false);
+      setDownloading(null);
+    }
+  };
+
+  const handleDownloadPng = async () => {
+    setDownloading('png');
+    try {
+      await downloadCertificatePng(certificate);
+      showToast('Certificate PNG downloaded.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to generate PNG.', 'error');
+    } finally {
+      setDownloading(null);
     }
   };
 
@@ -372,15 +384,26 @@ export function CertificatePreviewModal({
             )}
           </div>
 
-          <button
-            type="button"
-            disabled={downloading}
-            onClick={() => void handleDownload()}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#231B15] px-5 py-2 text-sm font-medium text-[#FAF7F2] hover:bg-[#3A2E25] disabled:opacity-50"
-          >
-            <Download className="h-4 w-4" />
-            {downloading ? 'Preparing PDF...' : 'Download PDF'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={downloading !== null}
+              onClick={() => void handleDownloadPng()}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-4 py-2 text-sm font-medium text-[#231B15] hover:bg-[#F3EDE2] disabled:opacity-50"
+            >
+              <Download className="h-4 w-4 text-[#8C6239]" />
+              {downloading === 'png' ? 'Preparing PNG...' : 'Download PNG'}
+            </button>
+            <button
+              type="button"
+              disabled={downloading !== null}
+              onClick={() => void handleDownload()}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#231B15] px-5 py-2 text-sm font-medium text-[#FAF7F2] hover:bg-[#3A2E25] disabled:opacity-50"
+            >
+              <Download className="h-4 w-4" />
+              {downloading === 'pdf' ? 'Preparing PDF...' : 'Download PDF'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

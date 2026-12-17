@@ -5,15 +5,13 @@ import { fileURLToPath } from 'url';
 import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
+import { buildSuspendedUsersArchive } from '../../src/lib/suspendedUsers.ts';
 import {
-  SUSPENDED_USERS_ASSET_NAME,
-  SUSPENDED_USERS_RELEASE_NAME,
-  SUSPENDED_USERS_RELEASE_TAG,
-  buildSuspendedUsersArchive,
-  isUserInSuspendedArchive,
-  parseSuspendedUsersArchive,
-  type SuspendedUsersArchive,
-} from '../../src/lib/suspendedUsers.ts';
+  MAX_GITHUB_RELEASE_ASSETS,
+  findNextAvailableRolloverTag,
+  getMatchingReleasesForBaseTag,
+  selectReleaseOrNextTag,
+} from '../../src/lib/releaseRollover.ts';
 
 const OWNER_EMAIL = 'tanishqlalwani202@gmail.com';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -149,12 +147,10 @@ function readAppTsxPrivatePlaceholders(): {
   thumbnailsFolder?: string;
   privateCourseRepo?: string;
   releaseTagPrefix?: string;
-  githubPatPlaceholder?: string;
   firebaseProjectId?: string;
   firestoreDatabaseId?: string;
   legacyUsername?: string;
   legacyRepoId?: string;
-  legacyPatToken?: string;
 } {
   const modDir = getModuleDir();
   const candidates = [
@@ -176,12 +172,10 @@ function readAppTsxPrivatePlaceholders(): {
       const thumbsFolder = block.match(/thumbnailsFolder:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       const priv = block.match(/privateCourseRepo:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       const prefix = block.match(/releaseTagPrefix:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
-      const privPat = block.match(/githubPatPlaceholder:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       const fbProj = block.match(/firebaseProjectId:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       const fsDb = block.match(/firestoreDatabaseId:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       const legacyUsername = legacyBlock.match(/githubUsername:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       const legacyRepoId = legacyBlock.match(/githubRepoId:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
-      const legacyPatToken = legacyBlock.match(/githubPatToken:\s*['"]([^'"]+)['"]/)?.[1]?.trim();
       return {
         githubOwner: owner,
         thumbnailsRepo: thumbs,
@@ -189,12 +183,10 @@ function readAppTsxPrivatePlaceholders(): {
         thumbnailsFolder: thumbsFolder,
         privateCourseRepo: priv,
         releaseTagPrefix: prefix,
-        githubPatPlaceholder: privPat,
         firebaseProjectId: fbProj,
         firestoreDatabaseId: fsDb,
         legacyUsername,
         legacyRepoId,
-        legacyPatToken,
       };
     } catch {
       // Ignore read errors
@@ -220,7 +212,10 @@ function sanitizeRepoFolder(raw: string): string {
 
 export function resolveGithubRepoSettings(): ServerGithubRepoConfig {
   const fromApp = readAppTsxPrivatePlaceholders();
-  const token = cleanConfigVal(process.env.GITHUB_TOKEN) || cleanConfigVal(process.env.GITHUB_PAT_TOKEN);
+  const token =
+    cleanConfigVal(process.env.GITHUB_SECRET_TOKEN) ||
+    cleanConfigVal(process.env.GITHUB_TOKEN) ||
+    cleanConfigVal(process.env.GITHUB_PAT_TOKEN);
   const owner =
     cleanConfigVal(process.env.GITHUB_OWNER) ||
     cleanConfigVal(process.env.GITHUB_USERNAME) ||
@@ -237,7 +232,8 @@ export function resolveGithubRepoSettings(): ServerGithubRepoConfig {
   const privateCourseRepo =
     cleanConfigVal(process.env.GITHUB_PRIVATE_COURSE_REPO) ||
     cleanConfigVal(process.env.GITHUB_PRIVATE_REPO) ||
-    cleanConfigVal(fromApp.privateCourseRepo);
+    cleanConfigVal(fromApp.privateCourseRepo) ||
+    'course';
   const releaseTagPrefix = cleanConfigVal(fromApp.releaseTagPrefix) || 'course-';
 
   return {
@@ -251,132 +247,135 @@ export function resolveGithubRepoSettings(): ServerGithubRepoConfig {
   };
 }
 
-interface ServerCertificateReleaseConfig {
-  token: string;
-  owner: string;
-  certificateRepo: string;
-  releaseTag: string;
-  releaseName: string;
+interface ServerSupabaseConfig {
+  url: string;
+  anonKey: string;
+  serviceRoleKey: string;
+  edgeSecret: string;
+  edgeUrl: string;
+  edgeFunctionName: string;
 }
 
-function readAppTsxCertificatePlaceholders(): {
-  githubOwner?: string;
-  certificateRepo?: string;
-  releaseTag?: string;
-  releaseName?: string;
-  githubPatPlaceholder?: string;
-} {
-  const modDir = getModuleDir();
-  const candidates = [
-    path.resolve(process.cwd(), 'src/App.tsx'),
-    ...(modDir ? [path.resolve(modDir, '../../src/App.tsx')] : []),
-  ];
-  for (const p of candidates) {
+function resolveSupabaseServerConfig(): ServerSupabaseConfig {
+  const rawEdgeUrl = (
+    cleanConfigVal(process.env.SUPABASE_EDGE_URL) ||
+    cleanConfigVal(process.env.FUNCTION_EDGE_URL)
+  ).replace(/\/+$/, '');
+
+  let url = (
+    cleanConfigVal(process.env.SUPABASE_URL) ||
+    cleanConfigVal(process.env.FUNCTION_URL) ||
+    cleanConfigVal(process.env.VITE_SUPABASE_URL)
+  ).replace(/\/+$/, '');
+
+  if (!url && rawEdgeUrl) {
     try {
-      if (!fs.existsSync(p)) continue;
-      const src = fs.readFileSync(p, 'utf-8');
-      const certMatch = src.match(/KNACKBIT_CERTIFICATE_PLACEHOLDERS\s*=\s*\{([\s\S]*?)\}/);
-      const block = certMatch ? certMatch[1] : '';
-      if (!block) continue;
-      return {
-        githubOwner: block.match(/githubOwner:\s*['"]([^'"]+)['"]/)?.[1]?.trim(),
-        certificateRepo: block.match(/certificateRepo:\s*['"]([^'"]+)['"]/)?.[1]?.trim(),
-        releaseTag: block.match(/releaseTag:\s*['"]([^'"]+)['"]/)?.[1]?.trim(),
-        releaseName: block.match(/releaseName:\s*['"]([^'"]+)['"]/)?.[1]?.trim(),
-        githubPatPlaceholder: block.match(/githubPatPlaceholder:\s*['"]([^'"]+)['"]/)?.[1]?.trim(),
-      };
+      url = new URL(rawEdgeUrl).origin;
     } catch {
-      // Ignore read errors
+      // Ignore malformed URL
     }
   }
-  return {};
+
+  const anonKey =
+    cleanConfigVal(process.env.SUPABASE_ANON_KEY) ||
+    cleanConfigVal(process.env.FUNCTION_ANON_KEY) ||
+    cleanConfigVal(process.env.VITE_SUPABASE_ANON_KEY);
+  const serviceRoleKey =
+    cleanConfigVal(process.env.SUPABASE_SECRET_KEY) ||
+    cleanConfigVal(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
+    cleanConfigVal(process.env.FUNCTION_SECRET_KEY);
+  const edgeSecret =
+    cleanConfigVal(process.env.SUPABASE_EDGE_SECRET) ||
+    cleanConfigVal(process.env.FUNCTION_EDGE_SECRET);
+  const edgeFunctionName =
+    cleanConfigVal(process.env.FUNCTION_NAME) ||
+    cleanConfigVal(process.env.SUPABASE_EDGE_FUNCTION) ||
+    'knackbit-sync';
+  const edgeUrl =
+    rawEdgeUrl ||
+    (url ? `${url}/functions/v1/${encodeURIComponent(edgeFunctionName)}` : '');
+
+  return { url, anonKey, serviceRoleKey, edgeSecret, edgeUrl, edgeFunctionName };
 }
 
-function resolveCertificateReleaseSettings(req?: Request): ServerCertificateReleaseConfig {
-  const fromAppPriv = readAppTsxPrivatePlaceholders();
-  const fromAppCert = readAppTsxCertificatePlaceholders();
-  const headerPat = req ? cleanConfigVal(req.headers.get('x-github-pat') || '') : '';
-  const token =
-    cleanConfigVal(process.env.GITHUB_TOKEN) ||
-    cleanConfigVal(process.env.GITHUB_PAT_TOKEN) ||
-    cleanConfigVal(fromAppCert.githubPatPlaceholder) ||
-    headerPat;
-  const owner =
-    cleanConfigVal(process.env.GITHUB_CERTIFICATE_OWNER) ||
-    cleanConfigVal(process.env.GITHUB_OWNER) ||
-    cleanConfigVal(fromAppCert.githubOwner) ||
-    cleanConfigVal(fromAppPriv.githubOwner) ||
-    cleanConfigVal(fromAppPriv.legacyUsername) ||
-    'rdpaction7';
-  const certificateRepo =
-    cleanConfigVal(process.env.GITHUB_CERTIFICATE_REPO) ||
-    cleanConfigVal(fromAppCert.certificateRepo) ||
-    cleanConfigVal(fromAppPriv.thumbnailsRepo) ||
-    cleanConfigVal(fromAppPriv.privateCourseRepo) ||
-    'Skillswpa';
-  const rawTag =
-    cleanConfigVal(process.env.GITHUB_CERTIFICATE_RELEASE_TAG) ||
-    cleanConfigVal(fromAppCert.releaseTag) ||
-    'knackbit-certificates';
-  const releaseTag = rawTag.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 80) || 'knackbit-certificates';
-  const releaseName =
-    cleanConfigVal(fromAppCert.releaseName) || 'KnackBit Verified Certificates';
+async function callServerSupabaseRpc<T>(
+  fnName: string,
+  params: Record<string, unknown>,
+  options?: { useServiceRole?: boolean }
+): Promise<{ ok: boolean; data?: T; error?: string }> {
+  const cfg = resolveSupabaseServerConfig();
+  const key = options?.useServiceRole ? cfg.serviceRoleKey || cfg.anonKey : cfg.anonKey || cfg.serviceRoleKey;
+  if (!cfg.url || !key) {
+    return { ok: false, error: 'Supabase URL or API key is not configured on the server.' };
+  }
 
-  return {
-    token,
-    owner,
-    certificateRepo,
-    releaseTag,
-    releaseName,
+  const res = await fetch(`${cfg.url}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
+    method: 'POST',
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    return { ok: false, error: txt || `Supabase RPC ${fnName} failed (${res.status}).` };
+  }
+
+  const data = (await res.json()) as T;
+  return { ok: true, data };
+}
+
+async function callServerSupabaseEdgeFunction<T>(
+  payload: Record<string, unknown>,
+  callerFirebaseIdToken?: string
+): Promise<{ ok: boolean; data?: T; skipped?: boolean; error?: string }> {
+  const cfg = resolveSupabaseServerConfig();
+  const authKey = cfg.anonKey || cfg.serviceRoleKey;
+  if (!cfg.edgeUrl || !authKey) {
+    return {
+      ok: true,
+      skipped: true,
+      error: 'SUPABASE_EDGE_URL / SUPABASE_ANON_KEY (or FUNCTION_*) is not configured in Vercel Environment Variables.',
+    };
+  }
+
+  const headers: Record<string, string> = {
+    apikey: authKey,
+    Authorization: `Bearer ${authKey}`,
+    'Content-Type': 'application/json',
   };
-}
+  if (cfg.edgeSecret) {
+    headers['x-knackbit-edge-secret'] = cfg.edgeSecret;
+  }
+  if (callerFirebaseIdToken) {
+    headers['x-firebase-token'] = callerFirebaseIdToken;
+  }
 
-interface ServerSuspendedUsersConfig {
-  token: string;
-  owner: string;
-  candidateRepos: string[];
-  releaseTag: string;
-  releaseName: string;
-}
+  const res = await fetch(cfg.edgeUrl, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
 
-function resolveSuspendedUsersSettings(req?: Request): ServerSuspendedUsersConfig {
-  const fromAppPriv = readAppTsxPrivatePlaceholders();
-  const fromAppCert = readAppTsxCertificatePlaceholders();
-  const headerPat = req ? cleanConfigVal(req.headers.get('x-github-pat') || '') : '';
-  const token =
-    cleanConfigVal(process.env.GITHUB_TOKEN) ||
-    cleanConfigVal(process.env.GITHUB_PAT_TOKEN) ||
-    cleanConfigVal(fromAppPriv.githubPatPlaceholder) ||
-    cleanConfigVal(fromAppPriv.legacyPatToken) ||
-    cleanConfigVal(fromAppCert.githubPatPlaceholder) ||
-    headerPat;
-  const owner =
-    cleanConfigVal(process.env.GITHUB_OWNER) ||
-    cleanConfigVal(process.env.GITHUB_USERNAME) ||
-    cleanConfigVal(fromAppPriv.githubOwner) ||
-    cleanConfigVal(fromAppPriv.legacyUsername) ||
-    'rdpaction7';
+  const txt = await res.text().catch(() => '');
+  let parsed: (T & { error?: string }) | null = null;
+  try {
+    parsed = txt ? ((JSON.parse(txt) as T & { error?: string })) : null;
+  } catch {
+    parsed = null;
+  }
 
-  const rawCandidates = [
-    cleanConfigVal(process.env.GITHUB_PRIVATE_COURSE_REPO),
-    cleanConfigVal(process.env.GITHUB_PRIVATE_REPO),
-    cleanConfigVal(fromAppPriv.privateCourseRepo),
-    cleanConfigVal(process.env.GITHUB_THUMBNAILS_REPO),
-    cleanConfigVal(process.env.GITHUB_REPO_ID),
-    cleanConfigVal(fromAppPriv.thumbnailsRepo),
-    cleanConfigVal(fromAppPriv.legacyRepoId),
-    'Skillswpa',
-  ].filter((repo) => repo && SAFE_REPO_PART_RE.test(repo));
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: parsed?.error || `Supabase Edge Function ${cfg.edgeFunctionName} failed (${res.status}): ${txt.slice(0, 180)}`,
+    };
+  }
 
-  const candidateRepos = Array.from(new Set(rawCandidates));
-
-  return {
-    token,
-    owner,
-    candidateRepos,
-    releaseTag: SUSPENDED_USERS_RELEASE_TAG,
-    releaseName: SUSPENDED_USERS_RELEASE_NAME,
-  };
+  return { ok: true, data: (parsed ?? {}) as T };
 }
 
 function buildCorsHeaders(req: Request): Headers {
@@ -414,7 +413,7 @@ function buildCorsHeaders(req: Request): Headers {
   headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   headers.set(
     'Access-Control-Allow-Headers',
-    'Authorization, Content-Type, x-file-name, x-course-id, x-asset-id, x-course-title, x-github-pat'
+    'Authorization, Content-Type, x-file-name, x-course-id, x-asset-id, x-course-title, x-public-kind, x-certificate-code'
   );
   headers.set('X-Content-Type-Options', 'nosniff');
   return headers;
@@ -590,96 +589,9 @@ async function listFirestoreCollection(
   return docs;
 }
 
-const SUSPENDED_ARCHIVE_CACHE_TTL_MS = 30_000;
-let cachedSuspendedArchive: {
-  archive: SuspendedUsersArchive | null;
-  repo: string | null;
-  fetchedAt: number;
-} = {
-  archive: null,
-  repo: null,
-  fetchedAt: 0,
-};
-
-function invalidateSuspendedArchiveCache(nextArchive?: SuspendedUsersArchive | null, repo?: string | null): void {
-  if (nextArchive !== undefined) {
-    cachedSuspendedArchive = {
-      archive: nextArchive,
-      repo: repo || null,
-      fetchedAt: Date.now(),
-    };
-  } else {
-    cachedSuspendedArchive = {
-      archive: null,
-      repo: null,
-      fetchedAt: 0,
-    };
-  }
-}
-
-async function readSuspendedArchiveFromGithub(
-  cfg: ServerSuspendedUsersConfig,
-  skipCache = false
-): Promise<{ archive: SuspendedUsersArchive | null; repo: string | null }> {
-  if (!skipCache && Date.now() - cachedSuspendedArchive.fetchedAt < SUSPENDED_ARCHIVE_CACHE_TTL_MS) {
-    return {
-      archive: cachedSuspendedArchive.archive,
-      repo: cachedSuspendedArchive.repo,
-    };
-  }
-
-  if (!cfg.token || !SAFE_REPO_PART_RE.test(cfg.owner) || cfg.candidateRepos.length === 0) {
-    cachedSuspendedArchive = { archive: null, repo: null, fetchedAt: Date.now() };
-    return { archive: null, repo: null };
-  }
-
-  for (const repo of cfg.candidateRepos) {
-    try {
-      const releaseRes = await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
-          repo
-        )}/releases/tags/${encodeURIComponent(cfg.releaseTag)}`,
-        { headers: ghHeaders(cfg.token) }
-      );
-      if (!releaseRes.ok) {
-        continue;
-      }
-      const release = (await releaseRes.json()) as GithubRelease;
-      const asset = (release.assets || []).find((a) => a.name === SUSPENDED_USERS_ASSET_NAME);
-      if (!asset) {
-        cachedSuspendedArchive = { archive: null, repo, fetchedAt: Date.now() };
-        return { archive: null, repo };
-      }
-
-      const assetRes = await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
-          repo
-        )}/releases/assets/${encodeURIComponent(String(asset.id))}`,
-        {
-          headers: {
-            Authorization: `Bearer ${cfg.token}`,
-            Accept: 'application/octet-stream',
-            'User-Agent': 'KnackBit-Suspended-Users',
-          },
-        }
-      );
-      if (!assetRes.ok) continue;
-      const txt = await assetRes.text();
-      const parsed = parseSuspendedUsersArchive(txt);
-      cachedSuspendedArchive = { archive: parsed, repo, fetchedAt: Date.now() };
-      return { archive: parsed, repo };
-    } catch {
-      // Try next candidate repo
-    }
-  }
-
-  cachedSuspendedArchive = { archive: null, repo: null, fetchedAt: Date.now() };
-  return { archive: null, repo: null };
-}
-
 export async function isCallerSuspendedOnServer(
   caller: { uid: string; email: string; emailVerified: boolean; idToken: string },
-  options?: { skipCache?: boolean; req?: Request }
+  _options?: { skipCache?: boolean; req?: Request }
 ): Promise<boolean> {
   if (caller.emailVerified && caller.email.toLowerCase() === OWNER_EMAIL) {
     return false;
@@ -691,17 +603,19 @@ export async function isCallerSuspendedOnServer(
       return true;
     }
   } catch {
-    // Continue to GitHub Release list check
+    // Continue to Supabase RPC check
   }
 
   try {
-    const cfg = resolveSuspendedUsersSettings(options?.req);
-    const { archive } = await readSuspendedArchiveFromGithub(cfg, Boolean(options?.skipCache));
-    if (isUserInSuspendedArchive(archive, { uid: caller.uid, email: caller.email })) {
+    const rpcRes = await callServerSupabaseRpc<boolean>('is_user_suspended', {
+      p_uid: caller.uid,
+      p_email: caller.email,
+    });
+    if (rpcRes.ok && rpcRes.data === true) {
       return true;
     }
   } catch {
-    // Fail open on external network lookup only after Firestore check passed
+    // Fail open only after Firestore check passed and Supabase is not configured/reachable
   }
 
   return false;
@@ -782,13 +696,15 @@ async function checkCourseAccess(courseId: string, caller: VerifiedCaller): Prom
 }
 
 // -----------------------------------------------------------------------------
-// GitHub Release Operations (Private Repo for Course Files, Skillswpa for Thumbnails)
+// GitHub Release Operations (Private `course` Repo & Public `Skillswpa` Repo)
+// Auto-creates a new release once the active release hits 1,000 items.
 // -----------------------------------------------------------------------------
 interface GithubReleaseAsset {
   id: number;
   name: string;
   size: number;
   content_type: string;
+  browser_download_url?: string;
   created_at: string;
   updated_at: string;
 }
@@ -799,6 +715,7 @@ interface GithubRelease {
   name: string;
   body?: string;
   html_url?: string;
+  created_at?: string;
   draft: boolean;
   upload_url: string;
   assets?: GithubReleaseAsset[];
@@ -814,6 +731,7 @@ export interface CoursePrivateFileSummary {
   createdAt: string;
   updatedAt: string;
   releaseTag: string;
+  url: string;
 }
 
 function ghHeaders(token: string, extra: Record<string, string> = {}): Record<string, string> {
@@ -831,13 +749,13 @@ function requireConfiguredPrivateStorage(): ServerGithubRepoConfig {
   if (!cfg.token) {
     throw new HttpError(
       503,
-      'Server GITHUB_TOKEN environment variable is not configured in Vercel.'
+      'Server GITHUB_SECRET_TOKEN environment variable is not configured in Vercel.'
     );
   }
   if (!cfg.privateCourseRepo) {
     throw new HttpError(
       503,
-      'Private course repository is not configured. Set GITHUB_PRIVATE_COURSE_REPO in Vercel or KNACKBIT_PRIVATE_COURSE_PLACEHOLDERS.privateCourseRepo in App.tsx.'
+      'Private course repository is not configured. Set GITHUB_PRIVATE_COURSE_REPO in Vercel.'
     );
   }
   if (!SAFE_REPO_PART_RE.test(cfg.owner) || !SAFE_REPO_PART_RE.test(cfg.privateCourseRepo)) {
@@ -851,11 +769,11 @@ function requireConfiguredThumbnailsStorage(): ServerGithubRepoConfig {
   if (!cfg.token) {
     throw new HttpError(
       503,
-      'Server GITHUB_TOKEN environment variable is not configured in Vercel.'
+      'Server GITHUB_SECRET_TOKEN environment variable is not configured in Vercel.'
     );
   }
   if (!SAFE_REPO_PART_RE.test(cfg.owner) || !SAFE_REPO_PART_RE.test(cfg.thumbnailsRepo)) {
-    throw new HttpError(500, 'Invalid thumbnails repository configuration.');
+    throw new HttpError(500, 'Invalid public repository configuration.');
   }
   return cfg;
 }
@@ -870,13 +788,44 @@ function parseReleaseCreatorUid(releaseBody: string | undefined): string {
   }
 }
 
-async function fetchCourseRelease(
+async function listRepoReleases(
   cfg: ServerGithubRepoConfig,
-  courseId: string
+  repoName: string,
+  maxPages = 10
+): Promise<GithubRelease[]> {
+  const all: GithubRelease[] = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    const url = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
+      repoName
+    )}/releases?per_page=100&page=${page}`;
+    const res = await fetch(url, { headers: ghHeaders(cfg.token) });
+    if (res.status === 401) throw new HttpError(401, 'GitHub PAT rejected or expired (HTTP 401).');
+    if (res.status === 403) throw new HttpError(403, 'GitHub PAT lacks repository access permission (HTTP 403).');
+    if (res.status === 404) {
+      throw new HttpError(
+        404,
+        `Repository "${cfg.owner}/${repoName}" was not found or GITHUB_SECRET_TOKEN lacks access.`
+      );
+    }
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new HttpError(502, `GitHub Releases lookup failed (${res.status}): ${txt.slice(0, 200)}`);
+    }
+    const batch = (await res.json()) as GithubRelease[];
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    all.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return all;
+}
+
+async function fetchReleaseByTagInRepo(
+  cfg: ServerGithubRepoConfig,
+  repoName: string,
+  tag: string
 ): Promise<GithubRelease | null> {
-  const tag = `${cfg.releaseTagPrefix}${courseId}`;
   const url = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
-    cfg.privateCourseRepo
+    repoName
   )}/releases/tags/${encodeURIComponent(tag)}`;
 
   const res = await fetch(url, { headers: ghHeaders(cfg.token) });
@@ -890,24 +839,21 @@ async function fetchCourseRelease(
   return (await res.json()) as GithubRelease;
 }
 
-async function ensureCourseRelease(
+async function createReleaseInRepo(
   cfg: ServerGithubRepoConfig,
-  courseId: string,
-  creatorUid: string,
-  courseTitle: string
+  repoName: string,
+  tag: string,
+  releaseTitle: string,
+  releaseBody: Record<string, unknown>
 ): Promise<GithubRelease> {
-  const existing = await fetchCourseRelease(cfg, courseId);
-  if (existing) return existing;
-
-  const tag = `${cfg.releaseTagPrefix}${courseId}`;
   const releasesUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
-    cfg.privateCourseRepo
+    repoName
   )}/releases`;
 
   const payload = {
     tag_name: tag,
-    name: courseTitle ? `Course Vault · ${courseTitle.slice(0, 80)}` : `Course Vault · ${courseId}`,
-    body: JSON.stringify({ courseId, creatorId: creatorUid, managedBy: 'knackbit' }),
+    name: releaseTitle.slice(0, 120),
+    body: JSON.stringify(releaseBody),
     draft: false,
     prerelease: false,
   };
@@ -922,14 +868,14 @@ async function ensureCourseRelease(
     // Initialize empty repo with README if no commits exist yet
     const initRes = await fetch(
       `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
-        cfg.privateCourseRepo
+        repoName
       )}/contents/README.md`,
       {
         method: 'PUT',
         headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
-          message: 'Initialize KnackBit Private Course Vault',
-          content: Buffer.from('# KnackBit Private Course Vault\n').toString('base64'),
+          message: `Initialize KnackBit storage in ${repoName}`,
+          content: Buffer.from(`# KnackBit Storage (${repoName})\n`).toString('base64'),
         }),
       }
     );
@@ -947,21 +893,72 @@ async function ensureCourseRelease(
   if (res.status === 404) {
     throw new HttpError(
       404,
-      `Private repository "${cfg.owner}/${cfg.privateCourseRepo}" was not found or PAT lacks access.`
+      `Repository "${cfg.owner}/${repoName}" was not found or GITHUB_SECRET_TOKEN lacks access.`
     );
   }
 
   if (!res.ok) {
-    // Handle concurrent creation race
     if (res.status === 422) {
-      const retryExisting = await fetchCourseRelease(cfg, courseId);
+      const retryExisting = await fetchReleaseByTagInRepo(cfg, repoName, tag);
       if (retryExisting) return retryExisting;
     }
     const errTxt = await res.text();
-    throw new HttpError(502, `Could not create course release (${res.status}): ${errTxt.slice(0, 200)}`);
+    throw new HttpError(502, `Could not create release in ${repoName} (${res.status}): ${errTxt.slice(0, 200)}`);
   }
 
   return (await res.json()) as GithubRelease;
+}
+
+async function ensureActiveRolloverReleaseInRepo(params: {
+  cfg: ServerGithubRepoConfig;
+  repoName: string;
+  baseTag: string;
+  releaseTitleBase: string;
+  releaseBody: Record<string, unknown>;
+}): Promise<GithubRelease> {
+  const { cfg, repoName, baseTag, releaseTitleBase, releaseBody } = params;
+  const releases = await listRepoReleases(cfg, repoName);
+  const decision = selectReleaseOrNextTag(releases, baseTag, MAX_GITHUB_RELEASE_ASSETS);
+
+  if (decision.action === 'reuse') {
+    return decision.release;
+  }
+
+  const title =
+    decision.bucketNumber <= 1
+      ? releaseTitleBase
+      : `${releaseTitleBase} · Part ${decision.bucketNumber}`;
+  return createReleaseInRepo(cfg, repoName, decision.targetTag, title, {
+    ...releaseBody,
+    bucketNumber: decision.bucketNumber,
+    maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
+  });
+}
+
+async function fetchCourseReleases(
+  cfg: ServerGithubRepoConfig,
+  courseId: string
+): Promise<GithubRelease[]> {
+  const baseTag = `${cfg.releaseTagPrefix}${courseId}`;
+  const all = await listRepoReleases(cfg, cfg.privateCourseRepo);
+  return getMatchingReleasesForBaseTag(all, baseTag);
+}
+
+async function ensureActiveCourseReleaseForUpload(
+  cfg: ServerGithubRepoConfig,
+  courseId: string,
+  creatorUid: string,
+  courseTitle: string
+): Promise<GithubRelease> {
+  const baseTag = `${cfg.releaseTagPrefix}${courseId}`;
+  const releaseTitleBase = courseTitle ? `Course Vault · ${courseTitle.slice(0, 80)}` : `Course Vault · ${courseId}`;
+  return ensureActiveRolloverReleaseInRepo({
+    cfg,
+    repoName: cfg.privateCourseRepo,
+    baseTag,
+    releaseTitleBase,
+    releaseBody: { courseId, creatorId: creatorUid, managedBy: 'knackbit' },
+  });
 }
 
 function sanitizeCourseFilename(rawName: string): string {
@@ -1019,7 +1016,17 @@ function stripUniquePrefix(assetName: string): string {
   return stripped || assetName;
 }
 
-function mapAssetSummary(asset: GithubReleaseAsset, releaseTag: string): CoursePrivateFileSummary {
+function buildPrivateCourseDownloadUrl(courseId: string, assetId: number, displayName: string): string {
+  return `/api/course-files/download?courseId=${encodeURIComponent(courseId)}&assetId=${encodeURIComponent(
+    String(assetId)
+  )}&filename=${encodeURIComponent(displayName)}`;
+}
+
+function mapAssetSummary(
+  asset: GithubReleaseAsset,
+  releaseTag: string,
+  courseId: string
+): CoursePrivateFileSummary {
   const displayName = stripUniquePrefix(asset.name);
   return {
     id: asset.id,
@@ -1031,6 +1038,7 @@ function mapAssetSummary(asset: GithubReleaseAsset, releaseTag: string): CourseP
     createdAt: asset.created_at,
     updatedAt: asset.updated_at,
     releaseTag,
+    url: buildPrivateCourseDownloadUrl(courseId, asset.id, displayName),
   };
 }
 
@@ -1041,6 +1049,8 @@ async function extractUploadedFileFromRequest(
   courseId: string;
   assetId: string;
   courseTitle: string;
+  publicKind: string;
+  certificateCode: string;
   filename: string;
   contentType: string;
   bytes: Buffer;
@@ -1053,6 +1063,8 @@ async function extractUploadedFileFromRequest(
     const courseId = String(form.get('courseId') || url.searchParams.get('courseId') || '').trim();
     const assetId = String(form.get('assetId') || url.searchParams.get('assetId') || '').trim();
     const courseTitle = String(form.get('courseTitle') || '').trim();
+    const publicKind = String(form.get('publicKind') || url.searchParams.get('publicKind') || '').trim().toLowerCase();
+    const certificateCode = String(form.get('certificateCode') || url.searchParams.get('certificateCode') || '').trim();
     const fileEntry = form.get('file');
     if (!(fileEntry instanceof Blob)) {
       throw new HttpError(400, 'Missing uploaded file in form field "file".');
@@ -1066,6 +1078,8 @@ async function extractUploadedFileFromRequest(
       courseId,
       assetId,
       courseTitle,
+      publicKind,
+      certificateCode,
       filename: sanitizeCourseFilename(rawName),
       contentType: fileEntry.type || inferMimeType(rawName),
       bytes,
@@ -1075,6 +1089,8 @@ async function extractUploadedFileFromRequest(
   const courseId = (req.headers.get('x-course-id') || url.searchParams.get('courseId') || '').trim();
   const assetId = (req.headers.get('x-asset-id') || url.searchParams.get('assetId') || '').trim();
   const courseTitle = decodeHeaderString(req.headers.get('x-course-title') || '');
+  const publicKind = (req.headers.get('x-public-kind') || url.searchParams.get('publicKind') || '').trim().toLowerCase();
+  const certificateCode = (req.headers.get('x-certificate-code') || url.searchParams.get('certificateCode') || '').trim();
   const rawName = decodeHeaderString(req.headers.get('x-file-name') || url.searchParams.get('filename') || 'course_file.bin');
   const bytes = Buffer.from(await req.arrayBuffer());
 
@@ -1086,6 +1102,8 @@ async function extractUploadedFileFromRequest(
     courseId,
     assetId,
     courseTitle,
+    publicKind,
+    certificateCode,
     filename: sanitizeCourseFilename(rawName),
     contentType: contentTypeHeader || inferMimeType(rawName),
     bytes,
@@ -1105,10 +1123,11 @@ async function uploadAssetToRelease(
   release: GithubRelease,
   filename: string,
   contentType: string,
-  bytes: Buffer
-): Promise<GithubReleaseAsset> {
+  bytes: Buffer,
+  options?: { exactPrefix?: string }
+): Promise<{ ok: true; asset: GithubReleaseAsset } | { ok: false; status: number; message: string }> {
   const uploadBase = release.upload_url.replace(/\{[^}]*\}/g, '');
-  const prefix = `${Date.now()}_${crypto.randomBytes(3).toString('hex')}__`;
+  const prefix = options?.exactPrefix ?? `${Date.now()}_${crypto.randomBytes(3).toString('hex')}__`;
   const assetName = `${prefix}${filename}`.slice(0, 220);
 
   const res = await fetch(`${uploadBase}?name=${encodeURIComponent(assetName)}`, {
@@ -1133,9 +1152,88 @@ async function uploadAssetToRelease(
     parsed = {};
   }
   if (!res.ok || !parsed.id) {
-    throw new HttpError(502, parsed.message || `GitHub Release asset upload failed (${res.status}).`);
+    return {
+      ok: false,
+      status: res.status,
+      message: parsed.message || `GitHub Release asset upload failed (${res.status}).`,
+    };
   }
-  return parsed as GithubReleaseAsset;
+  return { ok: true, asset: parsed as GithubReleaseAsset };
+}
+
+async function uploadAssetToReleaseWithRollover(params: {
+  cfg: ServerGithubRepoConfig;
+  repoName: string;
+  baseTag: string;
+  releaseTitleBase: string;
+  releaseBody: Record<string, unknown>;
+  initialRelease: GithubRelease;
+  filename: string;
+  contentType: string;
+  bytes: Buffer;
+  exactPrefix?: string;
+}): Promise<{ asset: GithubReleaseAsset; release: GithubRelease }> {
+  const {
+    cfg,
+    repoName,
+    baseTag,
+    releaseTitleBase,
+    releaseBody,
+    initialRelease,
+    filename,
+    contentType,
+    bytes,
+    exactPrefix,
+  } = params;
+
+  const firstAttempt = await uploadAssetToRelease(
+    cfg,
+    initialRelease,
+    filename,
+    contentType,
+    bytes,
+    exactPrefix !== undefined ? { exactPrefix } : undefined
+  );
+  if (firstAttempt.ok) {
+    return { asset: firstAttempt.asset, release: initialRelease };
+  }
+
+  // If current release rejected upload (e.g., hit GitHub 1000-asset cap or duplicate collision),
+  // auto-create the next sequential release and retry upload once.
+  if (firstAttempt.status === 422) {
+    const allReleases = await listRepoReleases(cfg, repoName);
+    const existingTagsLower = new Set(allReleases.map((r) => r.tag_name.toLowerCase()));
+    const matching = getMatchingReleasesForBaseTag(allReleases, baseTag);
+    const nextBucketStart = matching.length + 1;
+    const next = findNextAvailableRolloverTag(baseTag, nextBucketStart, existingTagsLower);
+    const rolloverRelease = await createReleaseInRepo(
+      cfg,
+      repoName,
+      next.tag,
+      `${releaseTitleBase} · Part ${next.bucketNumber}`,
+      {
+        ...releaseBody,
+        bucketNumber: next.bucketNumber,
+        rolledOverFrom: initialRelease.tag_name,
+        maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
+      }
+    );
+
+    const retryAttempt = await uploadAssetToRelease(
+      cfg,
+      rolloverRelease,
+      filename,
+      contentType,
+      bytes,
+      exactPrefix !== undefined ? { exactPrefix } : undefined
+    );
+    if (retryAttempt.ok) {
+      return { asset: retryAttempt.asset, release: rolloverRelease };
+    }
+    throw new HttpError(502, retryAttempt.message);
+  }
+
+  throw new HttpError(502, firstAttempt.message);
 }
 
 async function deleteReleaseAssetById(cfg: ServerGithubRepoConfig, assetId: string): Promise<void> {
@@ -1157,6 +1255,36 @@ async function deleteReleaseAssetById(cfg: ServerGithubRepoConfig, assetId: stri
   }
 }
 
+async function isAssetFreePreviewOnCourse(
+  courseId: string,
+  assetId: string,
+  callerIdToken: string
+): Promise<boolean> {
+  const courseDoc = await readFirestoreDoc(`courses/${courseId}`, callerIdToken);
+  if (!courseDoc || String(courseDoc.status || '') !== 'approved') return false;
+
+  const assetNeedle = `assetId=${assetId}`;
+  const previewVideoUrl = String(courseDoc.previewVideoUrl || '');
+  if (previewVideoUrl.includes(assetNeedle)) return true;
+
+  const lessons = await listFirestoreCollection(`courses/${courseId}/lessons`, callerIdToken, 200).catch(() => []);
+  for (const lesson of lessons) {
+    if (!lesson.isFreePreview) continue;
+    const mediaUrl = String(lesson.mediaUrl || '');
+    const altMediaUrl = String(lesson.altMediaUrl || '');
+    if (mediaUrl.includes(assetNeedle) || altMediaUrl.includes(assetNeedle)) {
+      return true;
+    }
+    const assets = Array.isArray(lesson.assets) ? lesson.assets : [];
+    for (const a of assets) {
+      if (a && typeof a === 'object' && String((a as { url?: unknown }).url || '').includes(assetNeedle)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // -----------------------------------------------------------------------------
 // Exported Endpoint Handlers (Shared by Vercel API routes & Express server.ts)
 // -----------------------------------------------------------------------------
@@ -1174,6 +1302,7 @@ export async function handleCourseFilesStatus(req: Request): Promise<Response> {
       githubOwner: cfg.owner,
       thumbnailsRepo: cfg.thumbnailsRepo,
       privateCourseRepo: cfg.privateCourseRepo || null,
+      maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
     });
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
@@ -1203,8 +1332,8 @@ export async function handleCourseFilesList(req: Request): Promise<Response> {
       });
     }
 
-    const release = await fetchCourseRelease(cfg, courseId);
-    const releaseCreatorUid = parseReleaseCreatorUid(release?.body);
+    const releases = await fetchCourseReleases(cfg, courseId);
+    const releaseCreatorUid = releases.map((r) => parseReleaseCreatorUid(r.body)).find(Boolean) || '';
 
     const effectiveCanManage = access.courseExists
       ? access.canManage
@@ -1213,8 +1342,13 @@ export async function handleCourseFilesList(req: Request): Promise<Response> {
       ? access.canDownload
       : effectiveCanManage;
 
-    const rawAssets = Array.isArray(release?.assets) ? release!.assets! : [];
-    const mapped = rawAssets.map((a) => mapAssetSummary(a, release!.tag_name));
+    const mapped: CoursePrivateFileSummary[] = [];
+    for (const rel of releases) {
+      const rawAssets = Array.isArray(rel.assets) ? rel.assets : [];
+      for (const asset of rawAssets) {
+        mapped.push(mapAssetSummary(asset, rel.tag_name, courseId));
+      }
+    }
 
     if (!effectiveCanDownload) {
       return jsonResponse(req, {
@@ -1236,6 +1370,7 @@ export async function handleCourseFilesList(req: Request): Promise<Response> {
           createdAt: f.createdAt,
           updatedAt: f.updatedAt,
           releaseTag: f.releaseTag,
+          url: '',
         })),
       });
     }
@@ -1270,21 +1405,36 @@ export async function handleCourseFilesUpload(req: Request): Promise<Response> {
       throw new HttpError(403, 'Only the course creator or an admin can upload course files.');
     }
 
-    const existingRelease = await fetchCourseRelease(cfg, courseId);
-    if (!access.courseExists && existingRelease) {
-      const releaseCreatorUid = parseReleaseCreatorUid(existingRelease.body);
+    const existingReleases = await fetchCourseReleases(cfg, courseId);
+    if (!access.courseExists && existingReleases.length > 0) {
+      const releaseCreatorUid = existingReleases.map((r) => parseReleaseCreatorUid(r.body)).find(Boolean) || '';
       if (!access.isAdmin && releaseCreatorUid && releaseCreatorUid !== caller.uid) {
         throw new HttpError(403, 'You do not have permission to upload files to this draft course.');
       }
     }
 
-    const release = existingRelease || (await ensureCourseRelease(cfg, courseId, caller.uid, access.courseTitle || courseTitle));
-    const uploaded = await uploadAssetToRelease(cfg, release, filename, contentType, bytes);
+    const effectiveTitle = access.courseTitle || courseTitle;
+    const baseTag = `${cfg.releaseTagPrefix}${courseId}`;
+    const releaseTitleBase = effectiveTitle ? `Course Vault · ${effectiveTitle.slice(0, 80)}` : `Course Vault · ${courseId}`;
+    const activeRelease = await ensureActiveCourseReleaseForUpload(cfg, courseId, caller.uid, effectiveTitle);
+    const { asset: uploaded, release: finalRelease } = await uploadAssetToReleaseWithRollover({
+      cfg,
+      repoName: cfg.privateCourseRepo,
+      baseTag,
+      releaseTitleBase,
+      releaseBody: { courseId, creatorId: caller.uid, managedBy: 'knackbit' },
+      initialRelease: activeRelease,
+      filename,
+      contentType,
+      bytes,
+    });
 
     return jsonResponse(req, {
       ok: true,
       courseId,
-      file: mapAssetSummary(uploaded, release.tag_name),
+      repo: cfg.privateCourseRepo,
+      releaseTag: finalRelease.tag_name,
+      file: mapAssetSummary(uploaded, finalRelease.tag_name, courseId),
     });
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
@@ -1308,31 +1458,50 @@ export async function handleCourseFilesReplace(req: Request): Promise<Response> 
       throw new HttpError(403, 'Only the course creator or an admin can replace course files.');
     }
 
-    const release = await fetchCourseRelease(cfg, courseId);
-    if (!release) {
+    const releases = await fetchCourseReleases(cfg, courseId);
+    if (releases.length === 0) {
       throw new HttpError(404, 'Course release archive not found.');
     }
     if (!access.courseExists) {
-      const releaseCreatorUid = parseReleaseCreatorUid(release.body);
+      const releaseCreatorUid = releases.map((r) => parseReleaseCreatorUid(r.body)).find(Boolean) || '';
       if (!access.isAdmin && releaseCreatorUid !== caller.uid) {
         throw new HttpError(403, 'You do not have permission to replace files on this course.');
       }
     }
 
-    const ownsAssetInCourse = (release.assets || []).some((a) => String(a.id) === String(assetId));
+    const ownsAssetInCourse = releases.some((r) =>
+      (r.assets || []).some((a) => String(a.id) === String(assetId))
+    );
     if (!ownsAssetInCourse) {
       throw new HttpError(404, 'Target file does not belong to this course.');
     }
 
+    const effectiveTitle = access.courseTitle || courseTitle;
+    const baseTag = `${cfg.releaseTagPrefix}${courseId}`;
+    const releaseTitleBase = effectiveTitle ? `Course Vault · ${effectiveTitle.slice(0, 80)}` : `Course Vault · ${courseId}`;
+    const activeRelease = await ensureActiveCourseReleaseForUpload(cfg, courseId, caller.uid, effectiveTitle);
+
     // Upload replacement first so failed uploads never lose existing content
-    const newAsset = await uploadAssetToRelease(cfg, release, filename, contentType, bytes);
+    const { asset: newAsset, release: finalRelease } = await uploadAssetToReleaseWithRollover({
+      cfg,
+      repoName: cfg.privateCourseRepo,
+      baseTag,
+      releaseTitleBase,
+      releaseBody: { courseId, creatorId: caller.uid, managedBy: 'knackbit' },
+      initialRelease: activeRelease,
+      filename,
+      contentType,
+      bytes,
+    });
     await deleteReleaseAssetById(cfg, assetId);
 
     return jsonResponse(req, {
       ok: true,
       courseId,
       replacedAssetId: Number(assetId),
-      file: mapAssetSummary(newAsset, release.tag_name),
+      repo: cfg.privateCourseRepo,
+      releaseTag: finalRelease.tag_name,
+      file: mapAssetSummary(newAsset, finalRelease.tag_name, courseId),
     });
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
@@ -1368,18 +1537,20 @@ export async function handleCourseFilesDelete(req: Request): Promise<Response> {
       throw new HttpError(403, 'Only the course creator or an admin can delete course files.');
     }
 
-    const release = await fetchCourseRelease(cfg, courseId);
-    if (!release) {
+    const releases = await fetchCourseReleases(cfg, courseId);
+    if (releases.length === 0) {
       throw new HttpError(404, 'Course release archive not found.');
     }
     if (!access.courseExists) {
-      const releaseCreatorUid = parseReleaseCreatorUid(release.body);
+      const releaseCreatorUid = releases.map((r) => parseReleaseCreatorUid(r.body)).find(Boolean) || '';
       if (!access.isAdmin && releaseCreatorUid !== caller.uid) {
         throw new HttpError(403, 'You do not have permission to delete files from this course.');
       }
     }
 
-    const ownsAssetInCourse = (release.assets || []).some((a) => String(a.id) === String(assetId));
+    const ownsAssetInCourse = releases.some((r) =>
+      (r.assets || []).some((a) => String(a.id) === String(assetId))
+    );
     if (!ownsAssetInCourse) {
       throw new HttpError(404, 'Target file does not belong to this course.');
     }
@@ -1423,15 +1594,19 @@ export async function handleCourseFilesDownload(req: Request): Promise<Response>
     }
 
     const access = await checkCourseAccess(courseId, caller);
-    const release = await fetchCourseRelease(cfg, courseId);
-    if (!release) {
+    const releases = await fetchCourseReleases(cfg, courseId);
+    if (releases.length === 0) {
       throw new HttpError(404, 'Course release archive not found.');
     }
 
-    const releaseCreatorUid = parseReleaseCreatorUid(release.body);
-    const authorized = access.courseExists
+    const releaseCreatorUid = releases.map((r) => parseReleaseCreatorUid(r.body)).find(Boolean) || '';
+    let authorized = access.courseExists
       ? access.canDownload
       : access.isAdmin || (releaseCreatorUid !== '' && releaseCreatorUid === caller.uid);
+
+    if (!authorized && disposition === 'inline') {
+      authorized = await isAssetFreePreviewOnCourse(courseId, assetId, caller.idToken);
+    }
 
     if (!authorized) {
       throw new HttpError(
@@ -1440,7 +1615,14 @@ export async function handleCourseFilesDownload(req: Request): Promise<Response>
       );
     }
 
-    const targetAsset = (release.assets || []).find((a) => String(a.id) === String(assetId));
+    let targetAsset: GithubReleaseAsset | undefined;
+    for (const rel of releases) {
+      const match = (rel.assets || []).find((a) => String(a.id) === String(assetId));
+      if (match) {
+        targetAsset = match;
+        break;
+      }
+    }
     if (!targetAsset) {
       throw new HttpError(404, 'Requested course file was not found in this course.');
     }
@@ -1504,214 +1686,229 @@ export async function handleCourseFilesDownload(req: Request): Promise<Response>
 export async function handleCourseThumbnailUpload(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return handleOptions(req);
   try {
-    await verifyCaller(req);
+    const caller = await verifyCaller(req);
     const cfg = requireConfiguredThumbnailsStorage();
-    const { courseId, filename, bytes } = await extractUploadedFileFromRequest(req, false);
+    const {
+      courseId,
+      publicKind,
+      certificateCode,
+      filename,
+      contentType,
+      bytes,
+    } = await extractUploadedFileFromRequest(req, false);
+
+    const kind = publicKind === 'certificate' || publicKind === 'avatar' ? publicKind : 'thumbnail';
 
     if (bytes.length === 0) {
-      throw new HttpError(400, 'Thumbnail image payload is empty.');
+      throw new HttpError(400, 'Public image payload is empty.');
     }
     if (bytes.length > 10 * 1024 * 1024) {
-      throw new HttpError(400, 'Thumbnail image must be 10 MB or smaller.');
+      throw new HttpError(400, 'Public image must be 10 MB or smaller.');
     }
     const ext = path.extname(filename).toLowerCase();
     if (!ALLOWED_THUMBNAIL_EXTENSIONS.has(ext)) {
-      throw new HttpError(400, 'Thumbnails must be PNG, JPG, or WEBP images.');
+      throw new HttpError(400, 'Public images must be PNG, JPG, or WEBP files.');
     }
 
-    const safeCourse = SAFE_ID_RE.test(courseId) ? courseId : 'course';
-    const uniqueName = `${safeCourse}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}_${filename}`;
-    const repoPath = `${cfg.thumbnailsFolder}/${uniqueName}`;
+    let baseTag = 'knackbit-thumbnails';
+    let releaseTitleBase = 'KnackBit Course Thumbnails';
+    let exactPrefix = `${SAFE_ID_RE.test(courseId) ? courseId : 'course'}_${Date.now()}_${crypto
+      .randomBytes(3)
+      .toString('hex')}_`;
+    let uploadFilename = filename;
 
-    // Inspect default branch of Skillswpa repo (or use configured thumbnailsBranch from App.tsx)
-    let branch = cfg.thumbnailsBranch;
-    if (!branch) {
-      const repoRes = await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.thumbnailsRepo)}`,
-        { headers: ghHeaders(cfg.token) }
-      );
-      if (repoRes.status === 401) throw new HttpError(401, 'GitHub PAT rejected or expired (HTTP 401).');
-      if (repoRes.status === 403) throw new HttpError(403, 'GitHub PAT lacks repository permission (HTTP 403).');
-      if (!repoRes.ok) {
-        throw new HttpError(502, `Could not reach thumbnails repository "${cfg.owner}/${cfg.thumbnailsRepo}".`);
+    if (kind === 'certificate') {
+      if (!SAFE_CERT_CODE_RE.test(certificateCode)) {
+        throw new HttpError(400, 'Invalid or missing certificateCode.');
       }
-      const repoJson = (await repoRes.json()) as { default_branch?: string };
-      branch = repoJson.default_branch || 'main';
-    }
-
-    const putRes = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
-        cfg.thumbnailsRepo
-      )}/contents/${repoPath}`,
-      {
-        method: 'PUT',
-        headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          message: `Add course thumbnail ${uniqueName}`,
-          content: bytes.toString('base64'),
-          branch,
-        }),
+      const certDoc = await readFirestoreDoc(`certificates/${certificateCode}`, caller.idToken);
+      if (!certDoc) {
+        throw new HttpError(404, 'Certificate record not found.');
       }
-    );
+      const certCourseId = String(certDoc.courseId || '');
+      const certOwnerUid = String(certDoc.userId || '');
+      const isOwnerRank = caller.emailVerified && caller.email === OWNER_EMAIL;
+      const adminDoc = isOwnerRank ? null : await readFirestoreDoc(`admins/${caller.uid}`, caller.idToken);
+      const isAdmin = isOwnerRank || Boolean(adminDoc);
+      let isCourseCreator = false;
+      if (!isAdmin && caller.uid !== certOwnerUid && SAFE_ID_RE.test(certCourseId)) {
+        const access = await checkCourseAccess(certCourseId, caller);
+        isCourseCreator = access.isCourseCreator;
+      }
+      if (!isAdmin && !isCourseCreator && caller.uid !== certOwnerUid) {
+        throw new HttpError(403, 'You do not have permission to archive this certificate image.');
+      }
 
-    const putText = await putRes.text();
-    let putJson: { content?: { download_url?: string; path?: string }; message?: string } = {};
-    try {
-      putJson = JSON.parse(putText) as typeof putJson;
-    } catch {
-      putJson = {};
+      baseTag = 'knackbit-certificates';
+      releaseTitleBase = 'KnackBit Certificate Images';
+      exactPrefix = '';
+      uploadFilename = `cert_${certificateCode}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}${ext}`;
+    } else if (kind === 'avatar') {
+      baseTag = 'knackbit-avatars';
+      releaseTitleBase = 'KnackBit Member Avatars';
+      const safeUid = caller.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'member';
+      exactPrefix = `avatar_${safeUid}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}_`;
     }
 
-    if (!putRes.ok) {
-      throw new HttpError(
-        putRes.status === 403 ? 403 : 502,
-        putJson.message || `Failed to upload thumbnail to ${cfg.thumbnailsRepo} (${putRes.status}).`
-      );
-    }
+    const activeRelease = await ensureActiveRolloverReleaseInRepo({
+      cfg,
+      repoName: cfg.thumbnailsRepo,
+      baseTag,
+      releaseTitleBase,
+      releaseBody: {
+        kind,
+        visibility: 'public',
+        managedBy: 'knackbit',
+        maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
+      },
+    });
 
-    const rawUrl =
-      putJson.content?.download_url ||
-      `https://raw.githubusercontent.com/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
+    const { asset: uploaded, release: finalRelease } = await uploadAssetToReleaseWithRollover({
+      cfg,
+      repoName: cfg.thumbnailsRepo,
+      baseTag,
+      releaseTitleBase,
+      releaseBody: {
+        kind,
+        visibility: 'public',
+        managedBy: 'knackbit',
+        maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
+      },
+      initialRelease: activeRelease,
+      filename: uploadFilename,
+      contentType: inferMimeType(uploadFilename, contentType),
+      bytes,
+      exactPrefix,
+    });
+
+    const assetUrl =
+      uploaded.browser_download_url ||
+      `https://github.com/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
         cfg.thumbnailsRepo
-      )}/${encodeURIComponent(branch)}/${repoPath}`;
+      )}/releases/download/${encodeURIComponent(finalRelease.tag_name)}/${encodeURIComponent(
+        uploaded.name
+      )}`;
 
     return jsonResponse(req, {
       ok: true,
-      url: rawUrl,
-      filename: uniqueName,
+      url: assetUrl,
+      assetId: uploaded.id,
+      filename: uploaded.name,
       repo: cfg.thumbnailsRepo,
-      path: putJson.content?.path || repoPath,
+      releaseTag: finalRelease.tag_name,
+      publicKind: kind,
     });
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
-    return jsonResponse(req, { error: err instanceof Error ? err.message : 'Thumbnail upload failed.' }, status);
+    return jsonResponse(req, { error: err instanceof Error ? err.message : 'Public image upload failed.' }, status);
   }
 }
 
 // -----------------------------------------------------------------------------
-// Certificate Details GitHub Release Sync (Uses KNACKBIT_CERTIFICATE_PLACEHOLDERS)
+// Certificate Verification & Sync (Supabase RPC for Reads, Edge Function for Writes)
 // -----------------------------------------------------------------------------
 const SAFE_CERT_CODE_RE = /^[a-zA-Z0-9_-]{6,64}$/;
 
-async function fetchReleaseByTag(
-  token: string,
-  owner: string,
-  repo: string,
-  tag: string
-): Promise<GithubRelease | null> {
-  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
-    repo
-  )}/releases/tags/${encodeURIComponent(tag)}`;
-  const res = await fetch(url, { headers: ghHeaders(token) });
-  if (res.status === 404) return null;
-  if (res.status === 401) throw new HttpError(401, 'GitHub PAT rejected or expired (HTTP 401).');
-  if (res.status === 403) throw new HttpError(403, 'GitHub PAT lacks repository permission (HTTP 403).');
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new HttpError(502, `GitHub Releases lookup failed (${res.status}): ${txt.slice(0, 200)}`);
-  }
-  return (await res.json()) as GithubRelease;
+interface SupabaseCertificateRow {
+  certificate_code: string;
+  course_id: string;
+  student_name: string;
+  course_title: string;
+  course_category: string;
+  creator_id: string;
+  creator_name: string;
+  template_id: string;
+  template_name: string;
+  layout_style: string;
+  title: string;
+  subtitle: string;
+  body_text: string;
+  issuer_name: string;
+  issuer_title: string;
+  accent_color: string;
+  secondary_color: string;
+  show_seal: boolean;
+  show_border: boolean;
+  completion_date: string;
+  revoked: boolean;
+  verify_url: string;
+  synced_at: string;
 }
 
-async function ensureCertificateRelease(
-  cfg: ServerCertificateReleaseConfig
-): Promise<GithubRelease> {
-  const existing = await fetchReleaseByTag(cfg.token, cfg.owner, cfg.certificateRepo, cfg.releaseTag);
-  if (existing) return existing;
-
-  const releasesUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
-    cfg.certificateRepo
-  )}/releases`;
-  const payload = {
-    tag_name: cfg.releaseTag,
-    name: cfg.releaseName,
-    body: JSON.stringify({
-      managedBy: 'knackbit',
-      type: 'certificates',
-      description: 'Automated archive of verified KnackBit course completion certificate details (no PII).',
-    }),
-    draft: false,
-    prerelease: false,
+function mapSupabaseCertificateRow(row: SupabaseCertificateRow) {
+  return {
+    id: row.certificate_code,
+    certificateCode: row.certificate_code,
+    userId: '',
+    studentName: row.student_name,
+    courseId: row.course_id,
+    courseTitle: row.course_title,
+    courseCategory: row.course_category,
+    ...(row.creator_id ? { creatorId: row.creator_id } : {}),
+    creatorName: row.creator_name,
+    templateId: row.template_id,
+    templateName: row.template_name,
+    layoutStyle: row.layout_style || 'classic-editorial',
+    title: row.title || 'Certificate of Completion',
+    subtitle: row.subtitle || '',
+    bodyText: row.body_text || '',
+    issuerName: row.issuer_name || 'KnackBit Academy',
+    issuerTitle: row.issuer_title || '',
+    accentColor: row.accent_color || '#8C6239',
+    secondaryColor: row.secondary_color || '#231B15',
+    showSeal: Boolean(row.show_seal),
+    showBorder: Boolean(row.show_border),
+    completionDate: row.completion_date || '',
+    revoked: Boolean(row.revoked),
+    verifyUrl: row.verify_url || `https://knackbit.is-a.dev/verify/${encodeURIComponent(row.certificate_code)}`,
+    issuedAt: row.synced_at || null,
+    updatedAt: row.synced_at || null,
   };
-
-  let res = await fetch(releasesUrl, {
-    method: 'POST',
-    headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-
-  if (res.status === 422) {
-    const initRes = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
-        cfg.certificateRepo
-      )}/contents/README.md`,
-      {
-        method: 'PUT',
-        headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          message: 'Initialize KnackBit Certificates Repository',
-          content: Buffer.from('# KnackBit Storage & Verified Certificates\n').toString('base64'),
-        }),
-      }
-    );
-    if (initRes.ok) {
-      res = await fetch(releasesUrl, {
-        method: 'POST',
-        headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify(payload),
-      });
-    }
-  }
-
-  if (!res.ok) {
-    if (res.status === 422) {
-      const retry = await fetchReleaseByTag(cfg.token, cfg.owner, cfg.certificateRepo, cfg.releaseTag);
-      if (retry) return retry;
-    }
-    const errTxt = await res.text();
-    throw new HttpError(502, `Could not create certificate release (${res.status}): ${errTxt.slice(0, 200)}`);
-  }
-
-  return (await res.json()) as GithubRelease;
-}
-
-async function deleteNamedReleaseAssetIfExists(
-  token: string,
-  owner: string,
-  repo: string,
-  release: GithubRelease,
-  assetName: string
-): Promise<void> {
-  const existing = (release.assets || []).find((a) => a.name === assetName);
-  if (!existing) return;
-  const delRes = await fetch(
-    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
-      repo
-    )}/releases/assets/${encodeURIComponent(String(existing.id))}`,
-    {
-      method: 'DELETE',
-      headers: ghHeaders(token),
-    }
-  );
-  if (delRes.status !== 404 && !delRes.ok) {
-    const txt = await delRes.text();
-    throw new HttpError(502, `Failed to replace existing certificate asset (${delRes.status}): ${txt.slice(0, 180)}`);
-  }
 }
 
 export async function handleCertificateReleaseSync(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return handleOptions(req);
   try {
-    const caller = await verifyCaller(req);
-    const cfg = resolveCertificateReleaseSettings(req);
+    const supaCfg = resolveSupabaseServerConfig();
 
+    // Public GET ?code=<CERT_ID> reads certificate via Supabase RPC `get_certificate_by_code`
     if (req.method === 'GET') {
+      const url = new URL(req.url, 'http://localhost');
+      const code = (url.searchParams.get('code') || '').trim();
+
+      if (code) {
+        if (!SAFE_CERT_CODE_RE.test(code)) {
+          throw new HttpError(400, 'Invalid certificate ID format.');
+        }
+        if (!supaCfg.url || (!supaCfg.anonKey && !supaCfg.serviceRoleKey)) {
+          return jsonResponse(req, {
+            ok: true,
+            found: false,
+            configured: false,
+            certificate: null,
+          });
+        }
+        const rpcRes = await callServerSupabaseRpc<SupabaseCertificateRow[]>('get_certificate_by_code', {
+          p_code: code,
+        });
+        if (!rpcRes.ok) {
+          throw new HttpError(502, rpcRes.error || 'Supabase certificate lookup failed.');
+        }
+        const row = Array.isArray(rpcRes.data) ? rpcRes.data[0] : null;
+        return jsonResponse(req, {
+          ok: true,
+          configured: true,
+          found: Boolean(row),
+          source: 'supabase-rpc',
+          certificate: row ? mapSupabaseCertificateRow(row) : null,
+        });
+      }
+
+      await verifyCaller(req);
       return jsonResponse(req, {
         ok: true,
-        configured: Boolean(cfg.token && cfg.certificateRepo),
-        owner: cfg.owner,
-        repo: cfg.certificateRepo || null,
-        releaseTag: cfg.releaseTag,
+        configured: Boolean(supaCfg.url && (supaCfg.anonKey || supaCfg.serviceRoleKey)),
+        mode: 'supabase-rpc-edge',
       });
     }
 
@@ -1719,6 +1916,7 @@ export async function handleCertificateReleaseSync(req: Request): Promise<Respon
       throw new HttpError(405, 'Method not allowed.');
     }
 
+    const caller = await verifyCaller(req);
     const body = (await req.json()) as {
       certificate?: Record<string, unknown>;
       oldCertificateCode?: string;
@@ -1747,19 +1945,7 @@ export async function handleCertificateReleaseSync(req: Request): Promise<Respon
 
     const access = await checkCourseAccess(courseId, caller);
     if (!access.isAdmin && !access.isCourseCreator && caller.uid !== certOwnerUid) {
-      throw new HttpError(403, 'You do not have permission to sync this certificate to GitHub Releases.');
-    }
-
-    if (!cfg.token || !cfg.certificateRepo) {
-      return jsonResponse(req, {
-        ok: true,
-        synced: false,
-        skipped: true,
-        reason: 'GitHub token or certificate repository placeholder is not configured.',
-      });
-    }
-    if (!SAFE_REPO_PART_RE.test(cfg.owner) || !SAFE_REPO_PART_RE.test(cfg.certificateRepo)) {
-      throw new HttpError(500, 'Invalid GitHub owner or certificate repository placeholder in App.tsx.');
+      throw new HttpError(403, 'You do not have permission to sync this certificate.');
     }
 
     const safePayload = {
@@ -1790,137 +1976,51 @@ export async function handleCertificateReleaseSync(req: Request): Promise<Respon
       syncedAt: new Date().toISOString(),
     };
 
-    const release = await ensureCertificateRelease(cfg);
-    const assetFilename = `${certificateCode}.json`;
-
-    await deleteNamedReleaseAssetIfExists(cfg.token, cfg.owner, cfg.certificateRepo, release, assetFilename);
-    if (oldCertificateCode && oldCertificateCode !== certificateCode) {
-      await deleteNamedReleaseAssetIfExists(
-        cfg.token,
-        cfg.owner,
-        cfg.certificateRepo,
-        release,
-        `${oldCertificateCode}.json`
-      );
-    }
-
-    const uploadBase = release.upload_url.replace(/\{[^}]*\}/g, '');
-    const uploadRes = await fetch(`${uploadBase}?name=${encodeURIComponent(assetFilename)}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${cfg.token}`,
-        Accept: 'application/vnd.github+json',
-        'Content-Type': 'application/json; charset=utf-8',
-        'User-Agent': 'KnackBit-Certificates-Storage',
+    const edgeRes = await callServerSupabaseEdgeFunction<{
+      ok?: boolean;
+      synced?: boolean;
+      verifyUrl?: string;
+    }>(
+      {
+        action: 'upsert_certificate',
+        certificate: safePayload,
+        ...(oldCertificateCode && oldCertificateCode !== certificateCode ? { oldCertificateCode } : {}),
       },
-      body: JSON.stringify(safePayload, null, 2),
-    });
+      caller.idToken
+    );
 
-    const uploadTxt = await uploadRes.text();
-    let uploadedAsset: { id?: number; name?: string; browser_download_url?: string; message?: string } = {};
-    try {
-      uploadedAsset = JSON.parse(uploadTxt) as typeof uploadedAsset;
-    } catch {
-      uploadedAsset = {};
+    if (edgeRes.skipped) {
+      return jsonResponse(req, {
+        ok: true,
+        synced: false,
+        skipped: true,
+        reason: edgeRes.error,
+      });
     }
-
-    if (!uploadRes.ok || !uploadedAsset.id) {
-      throw new HttpError(
-        502,
-        uploadedAsset.message || `Failed to upload certificate JSON to GitHub Release (${uploadRes.status}).`
-      );
+    if (!edgeRes.ok) {
+      throw new HttpError(502, edgeRes.error || 'Failed to sync certificate to Supabase Edge Function.');
     }
 
     return jsonResponse(req, {
       ok: true,
       synced: true,
-      repo: `${cfg.owner}/${cfg.certificateRepo}`,
-      releaseTag: cfg.releaseTag,
-      releaseUrl:
-        release.html_url ||
-        `https://github.com/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
-          cfg.certificateRepo
-        )}/releases/tag/${encodeURIComponent(cfg.releaseTag)}`,
-      assetName: uploadedAsset.name || assetFilename,
-      assetUrl: uploadedAsset.browser_download_url || '',
+      storage: 'supabase',
+      certificateCode,
+      verifyUrl: edgeRes.data?.verifyUrl || safePayload.verifyUrl,
     });
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
     return jsonResponse(
       req,
-      { error: err instanceof Error ? err.message : 'Failed to sync certificate to GitHub Release.' },
+      { error: err instanceof Error ? err.message : 'Failed to sync certificate with Supabase.' },
       status
     );
   }
 }
 
 // -----------------------------------------------------------------------------
-// Suspended Users GitHub Release Sync & Enforcement
+// Suspended Users Sync & Check (Supabase RPC for Reads, Edge Function for Writes)
 // -----------------------------------------------------------------------------
-async function ensureSuspendedUsersReleaseForRepo(
-  cfg: ServerSuspendedUsersConfig,
-  repo: string
-): Promise<GithubRelease> {
-  const existing = await fetchReleaseByTag(cfg.token, cfg.owner, repo, cfg.releaseTag);
-  if (existing) return existing;
-
-  const releasesUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(
-    repo
-  )}/releases`;
-  const payload = {
-    tag_name: cfg.releaseTag,
-    name: cfg.releaseName,
-    body: JSON.stringify({
-      managedBy: 'knackbit',
-      type: 'suspended-users',
-      description: 'Automated archive of suspended KnackBit user accounts.',
-    }),
-    draft: false,
-    prerelease: false,
-  };
-
-  let res = await fetch(releasesUrl, {
-    method: 'POST',
-    headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-
-  if (res.status === 422) {
-    const initRes = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(repo)}/contents/README.md`,
-      {
-        method: 'PUT',
-        headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          message: 'Initialize KnackBit Storage Repository',
-          content: Buffer.from('# KnackBit Storage\n').toString('base64'),
-        }),
-      }
-    );
-    if (initRes.ok) {
-      res = await fetch(releasesUrl, {
-        method: 'POST',
-        headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify(payload),
-      });
-    }
-  }
-
-  if (!res.ok) {
-    if (res.status === 422) {
-      const retry = await fetchReleaseByTag(cfg.token, cfg.owner, repo, cfg.releaseTag);
-      if (retry) return retry;
-    }
-    const errTxt = await res.text();
-    throw new HttpError(
-      res.status === 401 || res.status === 403 || res.status === 404 ? res.status : 502,
-      `Could not create suspended-users release in ${cfg.owner}/${repo} (${res.status}): ${errTxt.slice(0, 180)}`
-    );
-  }
-
-  return (await res.json()) as GithubRelease;
-}
-
 export async function syncSuspendedUsersArchiveOnServer(params: {
   actorUid: string;
   actorLabel: string;
@@ -1933,13 +2033,8 @@ export async function syncSuspendedUsersArchiveOnServer(params: {
   skipped?: boolean;
   reason?: string;
   count: number;
-  repo?: string;
-  releaseTag?: string;
-  releaseUrl?: string;
-  assetName?: string;
-  assetUrl?: string;
+  storage?: string;
 }> {
-  const cfg = resolveSuspendedUsersSettings(params.req);
   let records = params.overrideRecords;
   if (!records) {
     const usersDocs = await listFirestoreCollection('users', params.idToken, 500);
@@ -1957,71 +2052,38 @@ export async function syncSuspendedUsersArchiveOnServer(params: {
 
   const archive = buildSuspendedUsersArchive(records, params.actorLabel || params.actorUid);
 
-  if (!cfg.token || !SAFE_REPO_PART_RE.test(cfg.owner) || cfg.candidateRepos.length === 0) {
-    invalidateSuspendedArchiveCache(archive, null);
+  const edgeRes = await callServerSupabaseEdgeFunction<{
+    ok?: boolean;
+    synced?: boolean;
+    count?: number;
+  }>(
+    {
+      action: 'sync_suspended_users',
+      suspendedUsers: archive.suspendedUsers,
+      updatedBy: params.actorLabel || params.actorUid,
+    },
+    params.idToken
+  );
+
+  if (edgeRes.skipped) {
     return {
       ok: true,
       synced: false,
       skipped: true,
-      reason: 'GitHub PAT or repository placeholders are not configured.',
+      reason: edgeRes.error,
       count: archive.count,
     };
   }
-
-  let lastError: Error | null = null;
-  for (const repo of cfg.candidateRepos) {
-    try {
-      const release = await ensureSuspendedUsersReleaseForRepo(cfg, repo);
-      await deleteNamedReleaseAssetIfExists(cfg.token, cfg.owner, repo, release, SUSPENDED_USERS_ASSET_NAME);
-
-      const uploadBase = release.upload_url.replace(/\{[^}]*\}/g, '');
-      const uploadRes = await fetch(`${uploadBase}?name=${encodeURIComponent(SUSPENDED_USERS_ASSET_NAME)}`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${cfg.token}`,
-          Accept: 'application/vnd.github+json',
-          'Content-Type': 'application/json; charset=utf-8',
-          'User-Agent': 'KnackBit-Suspended-Users',
-        },
-        body: JSON.stringify(archive, null, 2),
-      });
-
-      const uploadTxt = await uploadRes.text();
-      let uploadedAsset: { id?: number; name?: string; browser_download_url?: string; message?: string } = {};
-      try {
-        uploadedAsset = JSON.parse(uploadTxt) as typeof uploadedAsset;
-      } catch {
-        uploadedAsset = {};
-      }
-
-      if (!uploadRes.ok || !uploadedAsset.id) {
-        throw new HttpError(
-          uploadRes.status === 401 || uploadRes.status === 403 || uploadRes.status === 404 ? uploadRes.status : 502,
-          uploadedAsset.message || `Failed to upload ${SUSPENDED_USERS_ASSET_NAME} (${uploadRes.status}).`
-        );
-      }
-
-      invalidateSuspendedArchiveCache(archive, repo);
-      return {
-        ok: true,
-        synced: true,
-        count: archive.count,
-        repo: `${cfg.owner}/${repo}`,
-        releaseTag: cfg.releaseTag,
-        releaseUrl:
-          release.html_url ||
-          `https://github.com/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(repo)}/releases/tag/${encodeURIComponent(
-            cfg.releaseTag
-          )}`,
-        assetName: uploadedAsset.name || SUSPENDED_USERS_ASSET_NAME,
-        assetUrl: uploadedAsset.browser_download_url || '',
-      };
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
-    }
+  if (!edgeRes.ok) {
+    throw new HttpError(502, edgeRes.error || 'Failed to sync suspended users via Supabase Edge Function.');
   }
 
-  throw lastError || new HttpError(502, 'Unable to save suspended users archive to any configured GitHub repository.');
+  return {
+    ok: true,
+    synced: true,
+    count: edgeRes.data?.count ?? archive.count,
+    storage: 'supabase',
+  };
 }
 
 export async function handleSuspendedUsers(req: Request): Promise<Response> {
@@ -2049,18 +2111,46 @@ export async function handleSuspendedUsers(req: Request): Promise<Response> {
         });
       }
 
-      const cfg = resolveSuspendedUsersSettings(req);
-      const { archive, repo } = await readSuspendedArchiveFromGithub(cfg, true);
+      const supaCfg = resolveSupabaseServerConfig();
+      if (!supaCfg.url || !supaCfg.serviceRoleKey) {
+        return jsonResponse(req, {
+          ok: true,
+          isSuspended: false,
+          configured: false,
+          storage: 'supabase',
+          count: 0,
+          suspendedUsers: [],
+        });
+      }
+
+      const listRpc = await callServerSupabaseRpc<
+        Array<{
+          uid: string;
+          email: string;
+          display_name: string;
+          role: string;
+          status: string;
+          updated_at: string;
+        }>
+      >('list_suspended_users', {}, { useServiceRole: true });
+
+      const rows = listRpc.ok && Array.isArray(listRpc.data) ? listRpc.data : [];
+      const mapped = rows.map((r) => ({
+        uid: r.uid,
+        email: r.email,
+        displayName: r.display_name,
+        role: r.role,
+        status: r.status,
+        updatedAt: r.updated_at,
+      }));
+
       return jsonResponse(req, {
         ok: true,
         isSuspended: false,
-        configured: Boolean(cfg.token && cfg.candidateRepos.length > 0),
-        owner: cfg.owner,
-        repo: repo ? `${cfg.owner}/${repo}` : cfg.candidateRepos[0] ? `${cfg.owner}/${cfg.candidateRepos[0]}` : null,
-        releaseTag: cfg.releaseTag,
-        updatedAt: archive?.updatedAt || null,
-        count: archive?.count ?? 0,
-        suspendedUsers: archive?.suspendedUsers || [],
+        configured: true,
+        storage: 'supabase',
+        count: mapped.length,
+        suspendedUsers: mapped,
       });
     }
 

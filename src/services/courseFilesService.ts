@@ -1,7 +1,12 @@
+import { useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/src/lib/firebase';
 import { getPrivateCourseConfig, isConfiguredValue } from '@/src/lib/appConfig';
+import { renderCertificatePngBlob } from '@/src/lib/certificatePdf';
+import type { Certificate } from '@/src/types';
 
 export type CoursePrivateFileKind = 'zip' | 'pdf' | 'video' | 'audio' | 'document' | 'image';
+export type PublicSkillswpaAssetKind = 'thumbnail' | 'avatar' | 'certificate';
 
 export interface CoursePrivateFileSummary {
   id: number;
@@ -13,6 +18,7 @@ export interface CoursePrivateFileSummary {
   createdAt: string;
   updatedAt: string;
   releaseTag: string;
+  url: string;
 }
 
 export interface CourseStorageStatusResponse {
@@ -144,7 +150,7 @@ function sendXhrBinary(params: {
   url: string;
   method: 'POST' | 'PUT';
   token: string;
-  file: File;
+  file: Blob;
   headers: Record<string, string>;
   onProgress?: (pct: number) => void;
 }): Promise<Record<string, unknown>> {
@@ -318,25 +324,239 @@ export async function authorizeCourseFileDownload(
   };
 }
 
-export async function uploadThumbnailToSkillswpa(
-  courseId: string,
-  file: File,
-  onProgress?: (pct: number) => void
-): Promise<{ url: string; filename: string }> {
+export interface PublicImageUploadResult {
+  url: string;
+  filename: string;
+  assetId?: number;
+  repo?: string;
+  releaseTag?: string;
+  publicKind?: PublicSkillswpaAssetKind;
+}
+
+export async function uploadPublicImageToSkillswpa(
+  kind: PublicSkillswpaAssetKind,
+  file: Blob,
+  options?: {
+    courseId?: string;
+    certificateCode?: string;
+    filename?: string;
+    onProgress?: (pct: number) => void;
+  }
+): Promise<PublicImageUploadResult> {
   const token = await getFirebaseAuthToken();
+  const inferredExt =
+    file.type === 'image/jpeg'
+      ? '.jpg'
+      : file.type === 'image/webp'
+      ? '.webp'
+      : '.png';
+  const rawName =
+    options?.filename ||
+    ('name' in file && typeof (file as File).name === 'string' && (file as File).name) ||
+    `${kind}_${Date.now()}${inferredExt}`;
+
+  const headers: Record<string, string> = {
+    'x-public-kind': kind,
+    'x-file-name': encodeURIComponent(rawName),
+  };
+  if (options?.courseId) {
+    headers['x-course-id'] = toAsciiHeader(options.courseId);
+  }
+  if (options?.certificateCode) {
+    headers['x-certificate-code'] = toAsciiHeader(options.certificateCode);
+  }
+
   const data = await sendXhrBinary({
     url: getCourseFilesUrl('/api/course-files/thumbnail'),
     method: 'POST',
     token,
     file,
-    headers: {
-      'x-course-id': toAsciiHeader(courseId),
-      'x-file-name': encodeURIComponent(file.name || `cover_${Date.now()}.png`),
-    },
-    onProgress,
+    headers,
+    onProgress: options?.onProgress,
   });
   return {
     url: String(data.url || ''),
-    filename: String(data.filename || file.name),
+    filename: String(data.filename || rawName),
+    assetId: typeof data.assetId === 'number' ? data.assetId : undefined,
+    repo: typeof data.repo === 'string' ? data.repo : undefined,
+    releaseTag: typeof data.releaseTag === 'string' ? data.releaseTag : undefined,
+    publicKind:
+      data.publicKind === 'thumbnail' || data.publicKind === 'avatar' || data.publicKind === 'certificate'
+        ? data.publicKind
+        : kind,
   };
+}
+
+export async function uploadThumbnailToSkillswpa(
+  courseId: string,
+  file: File,
+  onProgress?: (pct: number) => void
+): Promise<{ url: string; filename: string; releaseTag?: string }> {
+  const res = await uploadPublicImageToSkillswpa('thumbnail', file, {
+    courseId,
+    filename: file.name || `cover_${Date.now()}.png`,
+    onProgress,
+  });
+  return {
+    url: res.url,
+    filename: res.filename,
+    releaseTag: res.releaseTag,
+  };
+}
+
+const archivedCertImageSignatures = new Set<string>();
+
+export async function uploadCertificateImageToSkillswpa(
+  cert: Certificate,
+  options?: { force?: boolean }
+): Promise<PublicImageUploadResult | null> {
+  if (typeof document === 'undefined' || !auth?.currentUser || !cert.certificateCode) {
+    return null;
+  }
+
+  const signature = [
+    cert.certificateCode,
+    cert.courseTitle,
+    cert.courseCategory,
+    cert.studentName,
+    String(Boolean(cert.revoked)),
+  ].join('|');
+
+  if (!options?.force && archivedCertImageSignatures.has(signature)) {
+    return null;
+  }
+
+  const pngBlob = await renderCertificatePngBlob(cert);
+  const res = await uploadPublicImageToSkillswpa('certificate', pngBlob, {
+    courseId: cert.courseId,
+    certificateCode: cert.certificateCode,
+    filename: `cert_${cert.certificateCode}.png`,
+  });
+  archivedCertImageSignatures.add(signature);
+  return res;
+}
+
+export interface PrivateCourseDownloadRef {
+  courseId: string;
+  assetId: string;
+  filename?: string;
+}
+
+export function parsePrivateCourseDownloadRef(rawUrl: string): PrivateCourseDownloadRef | null {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed, 'http://localhost');
+    if (!parsed.pathname.endsWith('/api/course-files/download')) {
+      return null;
+    }
+    const courseId = (parsed.searchParams.get('courseId') || '').trim();
+    const assetId = (parsed.searchParams.get('assetId') || '').trim();
+    const filename = (parsed.searchParams.get('filename') || '').trim() || undefined;
+    if (!courseId || !assetId) return null;
+    return { courseId, assetId, filename };
+  } catch {
+    return null;
+  }
+}
+
+export function useAuthorizedPrivateMediaUrl(
+  rawUrl: string,
+  options?: { preferStream?: boolean; enabled?: boolean }
+): {
+  resolvedUrl: string;
+  loading: boolean;
+  error: string | null;
+  isPrivateRef: boolean;
+  unauthenticated: boolean;
+} {
+  const preferStream = Boolean(options?.preferStream);
+  const enabled = options?.enabled !== false;
+  const ref = useMemo(() => parsePrivateCourseDownloadRef(rawUrl), [rawUrl]);
+  const isPrivateRef = Boolean(ref);
+
+  const [authReadyUid, setAuthReadyUid] = useState<string | null>(() => auth?.currentUser?.uid || null);
+  const [resolvedUrl, setResolvedUrl] = useState<string>(() => (isPrivateRef ? '' : rawUrl));
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [unauthenticated, setUnauthenticated] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!auth) {
+      setAuthReadyUid(null);
+      return;
+    }
+    setAuthReadyUid(auth.currentUser?.uid || null);
+    return onAuthStateChanged(auth, (u) => {
+      setAuthReadyUid(u?.uid || null);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
+    if (!ref) {
+      setResolvedUrl(rawUrl);
+      setLoading(false);
+      setError(null);
+      setUnauthenticated(false);
+      return;
+    }
+
+    if (!authReadyUid) {
+      setResolvedUrl('');
+      setLoading(false);
+      setUnauthenticated(true);
+      setError('Sign in with your KnackBit account to stream this protected course file.');
+      return;
+    }
+
+    let cancelled = false;
+    let createdBlobUrl = '';
+
+    setLoading(true);
+    setError(null);
+    setUnauthenticated(false);
+
+    authorizeCourseFileDownload(
+      ref.courseId,
+      ref.assetId,
+      preferStream ? 'stream' : 'signed',
+      'inline'
+    )
+      .then((res) => {
+        if (cancelled) {
+          if (res.blobUrl) URL.revokeObjectURL(res.blobUrl);
+          return;
+        }
+        const nextUrl = res.blobUrl || res.downloadUrl || '';
+        if (res.blobUrl) createdBlobUrl = res.blobUrl;
+        if (!nextUrl) {
+          setError('Unable to authorize course media stream.');
+          setResolvedUrl('');
+        } else {
+          setResolvedUrl(nextUrl);
+          setError(null);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setResolvedUrl('');
+        setError(err instanceof Error ? err.message : 'Unable to access private course media.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdBlobUrl) {
+        URL.revokeObjectURL(createdBlobUrl);
+      }
+    };
+  }, [enabled, rawUrl, ref?.courseId, ref?.assetId, preferStream, authReadyUid]);
+
+  return { resolvedUrl, loading, error, isPrivateRef, unauthenticated };
 }

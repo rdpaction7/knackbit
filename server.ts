@@ -13,6 +13,7 @@ import { getFirestore as getAdminFirestore, FieldValue } from 'firebase-admin/fi
 import { formatCourseDescriptionWithMeta } from './src/lib/courseMeta.ts';
 import { isPrivateNoindexPath } from './src/lib/seoMeta.ts';
 import { injectRouteSeoIntoHtml } from './src/lib/seoHtml.ts';
+import { MAX_GITHUB_RELEASE_ASSETS, selectReleaseOrNextTag } from './src/lib/releaseRollover.ts';
 import {
   handleCertificateReleaseSync,
   handleCourseFilesDelete,
@@ -24,6 +25,7 @@ import {
   handleCourseThumbnailUpload,
   handleSuspendedUsers,
   isCallerSuspendedOnServer,
+  resolveGithubRepoSettings,
   syncSuspendedUsersArchiveOnServer,
 } from './api/course-files/_lib.ts';
 
@@ -97,17 +99,17 @@ function getGithubTokenForReq(req: Request): { token: string | null; source: 'oa
     const sess = githubSessions.get(sid)!;
     return { token: sess.token, source: 'oauth', login: sess.login };
   }
-  const envPat = (process.env.GITHUB_PAT_TOKEN || process.env.GITHUB_TOKEN || '').trim();
+  const envPat = (
+    process.env.GITHUB_SECRET_TOKEN ||
+    process.env.GITHUB_TOKEN ||
+    process.env.GITHUB_PAT_TOKEN ||
+    ''
+  ).trim();
   if (envPat.length > 0 && !envPat.startsWith('YOUR_')) {
-    return { token: envPat, source: 'env', login: process.env.GITHUB_USERNAME || undefined };
-  }
-  const headerPat = String(req.headers['x-github-pat'] || '').trim();
-  if (headerPat.length > 0 && !headerPat.startsWith('YOUR_')) {
-    const headerUser = String(req.headers['x-github-username'] || '').trim();
     return {
-      token: headerPat,
+      token: envPat,
       source: 'env',
-      login: headerUser && !headerUser.startsWith('YOUR_') ? headerUser : undefined,
+      login: process.env.GITHUB_OWNER || process.env.GITHUB_USERNAME || undefined,
     };
   }
   return { token: null, source: 'none' };
@@ -546,7 +548,7 @@ async function startServer() {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Authorization, Content-Type, x-file-name, x-github-pat, x-github-username, x-github-repo, x-firebase-upload-token'
+      'Authorization, Content-Type, x-file-name, x-github-username, x-github-repo'
     );
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
@@ -948,7 +950,7 @@ async function startServer() {
           targetLabel: target.label,
           reason: `Account status changed to ${nextStatus} via Admin Console`,
         });
-        let githubSyncNote = '';
+        let supabaseSyncNote = '';
         try {
           const allUsers = await listCol('users', 500);
           const syncRes = await syncSuspendedUsersArchiveOnServer({
@@ -966,18 +968,18 @@ async function startServer() {
                 updatedAt: new Date().toISOString(),
               })),
           });
-          if (syncRes.synced && syncRes.repo) {
-            githubSyncNote = ` · GitHub suspended list updated (${syncRes.count} in ${syncRes.repo})`;
+          if (syncRes.synced) {
+            supabaseSyncNote = ` · Supabase suspended list updated (${syncRes.count})`;
           }
         } catch (syncErr) {
-          githubSyncNote = ` · GitHub sync warning: ${syncErr instanceof Error ? syncErr.message : 'failed'}`;
+          supabaseSyncNote = ` · Supabase sync warning: ${syncErr instanceof Error ? syncErr.message : 'failed'}`;
         }
         return res.json({
           ok: true,
           action: cmd,
           auditId,
           refreshScopes: ['users', 'audit'],
-          message: `User ${target.label} is now ${nextStatus}.${githubSyncNote}`,
+          message: `User ${target.label} is now ${nextStatus}.${supabaseSyncNote}`,
         });
       }
 
@@ -2148,7 +2150,8 @@ async function startServer() {
   });
 
   // ---------------------------------------------------------------------------
-  // SkillSwap Cloud Storage (Hidden GitHub Releases Backend with >=999 Auto-Rollover)
+  // SkillSwap Cloud Storage (GitHub Releases with 1,000-Item Auto-Rollover)
+  // Public assets -> Skillswpa Releases; Private media -> course Releases
   // ---------------------------------------------------------------------------
   interface StorageConfig {
     token: string;
@@ -2156,50 +2159,22 @@ async function startServer() {
     repo: string;
   }
 
-  let cachedStorageConfig: StorageConfig | null = null;
-
-  function resolveStorageConfig(req?: Request): StorageConfig | null {
-    const headerPat = req ? String(req.headers['x-github-pat'] || '').trim() : '';
+  function resolveStorageConfig(req?: Request, visibility: 'public' | 'private' = 'public'): StorageConfig | null {
     const headerOwner = req ? String(req.headers['x-github-username'] || '').trim() : '';
     const headerRepo = req ? String(req.headers['x-github-repo'] || '').trim() : '';
+    const settings = resolveGithubRepoSettings();
 
-    const envPat = (process.env.GITHUB_PAT_TOKEN || process.env.GITHUB_TOKEN || '').trim();
-    const envOwner = (process.env.GITHUB_USERNAME || '').trim();
-    const envRepo = (process.env.GITHUB_REPO_ID || '').trim();
-
-    const token = (headerPat && !headerPat.startsWith('YOUR_') ? headerPat : '') || (envPat && !envPat.startsWith('YOUR_') ? envPat : '');
-    const owner = (headerOwner && !headerOwner.startsWith('YOUR_') ? headerOwner : '') || (envOwner && !envOwner.startsWith('YOUR_') ? envOwner : '');
-    const repo = (headerRepo && !headerRepo.startsWith('YOUR_') ? headerRepo : '') || (envRepo && !envRepo.startsWith('YOUR_') ? envRepo : '');
+    const token = settings.token;
+    const owner =
+      (headerOwner && !headerOwner.startsWith('YOUR_') ? headerOwner : '') ||
+      settings.owner;
+    const repo =
+      (headerRepo && !headerRepo.startsWith('YOUR_') ? headerRepo : '') ||
+      (visibility === 'private' ? settings.privateCourseRepo : settings.thumbnailsRepo);
 
     if (token && owner && repo) {
-      cachedStorageConfig = { token, owner, repo };
-      return cachedStorageConfig;
+      return { token, owner, repo };
     }
-
-    // Read configured values fresh from src/App.tsx if present (e.g. asset streaming without custom headers)
-    try {
-      const appTsxPath = path.resolve(__dirname, 'src/App.tsx');
-      if (fs.existsSync(appTsxPath)) {
-        const src = fs.readFileSync(appTsxPath, 'utf-8');
-        const patMatch = src.match(/githubPatToken:\s*['"]([^'"]+)['"]/);
-        const userMatch = src.match(/githubUsername:\s*['"]([^'"]+)['"]/);
-        const repoMatch = src.match(/githubRepoId:\s*['"]([^'"]+)['"]/);
-        const fPat = patMatch?.[1]?.trim() || '';
-        const fUser = userMatch?.[1]?.trim() || '';
-        const fRepo = repoMatch?.[1]?.trim() || '';
-        if (fPat && !fPat.startsWith('YOUR_') && fUser && !fUser.startsWith('YOUR_') && fRepo && !fRepo.startsWith('YOUR_')) {
-          cachedStorageConfig = { token: fPat, owner: fUser, repo: fRepo };
-          return cachedStorageConfig;
-        }
-      }
-    } catch {
-      // Ignore fallback read errors
-    }
-
-    if (cachedStorageConfig) {
-      return cachedStorageConfig;
-    }
-
     return null;
   }
 
@@ -2215,20 +2190,26 @@ async function startServer() {
 
   async function createStorageRelease(
     cfg: StorageConfig,
-    existingTags: Set<string>,
-    nextIndex: number
+    baseTag: string,
+    bucketNumber: number,
+    existingTags: Set<string>
   ): Promise<GithubReleaseInfo> {
-    let idx = Math.max(1, nextIndex);
-    let tagName = `media-v${idx}`;
+    let idx = Math.max(1, bucketNumber);
+    let tagName = idx === 1 ? baseTag : `${baseTag}-v${idx}`;
     while (existingTags.has(tagName.toLowerCase())) {
       idx += 1;
-      tagName = `media-v${idx}`;
+      tagName = idx === 1 ? baseTag : `${baseTag}-v${idx}`;
     }
 
     const createPayload = {
       tag_name: tagName,
-      name: `SkillSwap Media ${tagName}`,
-      body: 'Automated SkillSwap media storage bucket.',
+      name: idx <= 1 ? `KnackBit Storage (${baseTag})` : `KnackBit Storage (${baseTag}) · Part ${idx}`,
+      body: JSON.stringify({
+        managedBy: 'knackbit',
+        baseTag,
+        bucketNumber: idx,
+        maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
+      }),
       draft: false,
       prerelease: false,
     };
@@ -2255,8 +2236,8 @@ async function startServer() {
           method: 'PUT',
           headers,
           body: JSON.stringify({
-            message: 'Initialize SkillSwap storage repository',
-            content: Buffer.from('# SkillSwap Storage\n').toString('base64'),
+            message: 'Initialize KnackBit storage repository',
+            content: Buffer.from(`# KnackBit Storage (${cfg.repo})\n`).toString('base64'),
           }),
         }
       );
@@ -2284,59 +2265,45 @@ async function startServer() {
     return parsed as unknown as GithubReleaseInfo;
   }
 
-  async function findOrRolloverRelease(cfg: StorageConfig): Promise<GithubReleaseInfo> {
+  async function findOrRolloverRelease(cfg: StorageConfig, baseTag = 'knackbit-media'): Promise<GithubReleaseInfo> {
     const ghHeaders = {
       Authorization: `Bearer ${cfg.token}`,
       Accept: 'application/vnd.github+json',
       'User-Agent': 'SkillSwap-Storage',
     };
 
-    const releasesRes = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases?per_page=100`,
-      { headers: ghHeaders }
-    );
-
-    if (!releasesRes.ok) {
-      const errText = await releasesRes.text();
-      throw new Error(`Unable to inspect media storage (${releasesRes.status}): ${errText}`);
-    }
-
-    const releases = (await releasesRes.json()) as GithubReleaseInfo[];
-    const nonDraft = releases
-      .filter((r) => !r.draft)
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-
-    const existingTags = new Set(releases.map((r) => r.tag_name.toLowerCase()));
-    let maxNumericVersion = 0;
-    for (const r of releases) {
-      const m = r.tag_name.match(/(\d+)\s*$/);
-      if (m) {
-        const num = Number(m[1]);
-        if (Number.isFinite(num) && num > maxNumericVersion) {
-          maxNumericVersion = num;
-        }
+    const allReleases: GithubReleaseInfo[] = [];
+    for (let page = 1; page <= 10; page += 1) {
+      const releasesRes = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases?per_page=100&page=${page}`,
+        { headers: ghHeaders }
+      );
+      if (!releasesRes.ok) {
+        const errText = await releasesRes.text();
+        throw new Error(`Unable to inspect media storage (${releasesRes.status}): ${errText}`);
       }
+      const batch = (await releasesRes.json()) as GithubReleaseInfo[];
+      if (!Array.isArray(batch) || batch.length === 0) break;
+      allReleases.push(...batch);
+      if (batch.length < 100) break;
     }
 
-    const latestRelease = nonDraft[0];
-    if (!latestRelease) {
-      return createStorageRelease(cfg, existingTags, 1);
+    const decision = selectReleaseOrNextTag(allReleases, baseTag, MAX_GITHUB_RELEASE_ASSETS);
+    if (decision.action === 'reuse') {
+      return decision.release;
     }
 
-    const assetCount = Array.isArray(latestRelease.assets) ? latestRelease.assets.length : 0;
-    if (assetCount >= 999) {
-      return createStorageRelease(cfg, existingTags, Math.max(maxNumericVersion + 1, releases.length + 1));
-    }
-
-    return latestRelease;
+    const existingTags = new Set(allReleases.map((r) => r.tag_name.toLowerCase()));
+    return createStorageRelease(cfg, baseTag, decision.bucketNumber, existingTags);
   }
 
   function handleStorageStatus(req: Request, res: Response) {
-    const cfg = resolveStorageConfig(req);
+    const cfg = resolveStorageConfig(req, 'private') || resolveStorageConfig(req, 'public');
     res.json({
       ready: Boolean(cfg),
       tokenConfigured: Boolean(cfg),
       maxFileSizeMb: 100,
+      maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
     });
   }
 
@@ -2344,13 +2311,6 @@ async function startServer() {
   app.get('/api/upload/status', requireAuth, handleStorageStatus);
 
   async function handleStorageUpload(req: AuthenticatedRequest, res: Response) {
-    const cfg = resolveStorageConfig(req);
-    if (!cfg) {
-      return res.status(503).json({
-        error: 'Cloud media storage is not configured.',
-      });
-    }
-
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
       return res.status(400).json({ error: 'No file payload received.' });
     }
@@ -2364,9 +2324,30 @@ async function startServer() {
     }
     const safeFilename = path.basename(decodedFilename).replace(/[^a-zA-Z0-9._-]/g, '_') || `media_${Date.now()}.bin`;
     const contentType = String(req.headers['content-type'] || 'application/octet-stream');
+    const publicKindHeader = String(req.headers['x-public-kind'] || '').trim().toLowerCase();
+    const isPublicImage =
+      publicKindHeader === 'thumbnail' ||
+      publicKindHeader === 'avatar' ||
+      publicKindHeader === 'certificate' ||
+      (contentType.toLowerCase().startsWith('image/') && /\.(png|jpe?g|webp)$/i.test(safeFilename));
+
+    const baseTag =
+      publicKindHeader === 'certificate'
+        ? 'knackbit-certificates'
+        : publicKindHeader === 'avatar'
+        ? 'knackbit-avatars'
+        : isPublicImage
+        ? 'knackbit-thumbnails'
+        : 'knackbit-private-media';
+
+    const cfg = resolveStorageConfig(req, isPublicImage ? 'public' : 'private');
+    if (!cfg) {
+      return res.status(503).json({
+        error: 'Cloud media storage is not configured.',
+      });
+    }
 
     try {
-      // Check canonical repo owner/name & visibility
       const repoRes = await fetch(
         `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`,
         {
@@ -2411,12 +2392,10 @@ async function startServer() {
         owner: repoJson.owner?.login || cfg.owner,
         repo: repoJson.name || cfg.repo,
       };
-      cachedStorageConfig = canonicalCfg;
       const isPrivateRepo = Boolean(repoJson.private);
 
-      // Search latest release and auto-create a new one if >= 999 assets (or none exists)
-      const targetRelease = await findOrRolloverRelease(canonicalCfg);
-      const uploadBaseUrl = targetRelease.upload_url.replace(/\{[^}]*\}/g, '');
+      // Search latest release matching baseTag and auto-create a new release at >= 1,000 items
+      let targetRelease = await findOrRolloverRelease(canonicalCfg, baseTag);
 
       const ext = path.extname(safeFilename);
       const baseName = path.basename(safeFilename, ext).slice(0, 60) || 'file';
@@ -2425,6 +2404,7 @@ async function startServer() {
       let lastErrorMsg = 'Upload failed.';
 
       for (let attempt = 0; attempt < 2; attempt++) {
+        const uploadBaseUrl = targetRelease.upload_url.replace(/\{[^}]*\}/g, '');
         const uniqueName = `${baseName}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}${ext}`;
         const uploadRes = await fetch(`${uploadBaseUrl}?name=${encodeURIComponent(uniqueName)}`, {
           method: 'POST',
@@ -2456,6 +2436,20 @@ async function startServer() {
             ? 'SkillSwap Cloud Storage token lacks upload write permission (HTTP 403).'
             : String(upJson.message || `Storage upload returned HTTP ${uploadRes.status}`);
         if (uploadRes.status !== 422) break;
+        // On 422 (e.g., hit 1000-asset release limit), fetch all releases and create next available bucket
+        const refreshRes = await fetch(
+          `https://api.github.com/repos/${encodeURIComponent(canonicalCfg.owner)}/${encodeURIComponent(canonicalCfg.repo)}/releases?per_page=100`,
+          {
+            headers: {
+              Authorization: `Bearer ${canonicalCfg.token}`,
+              Accept: 'application/vnd.github+json',
+              'User-Agent': 'SkillSwap-Storage',
+            },
+          }
+        );
+        const existingList = refreshRes.ok ? ((await refreshRes.json()) as GithubReleaseInfo[]) : [targetRelease];
+        const existingSet = new Set(existingList.map((r) => r.tag_name.toLowerCase()));
+        targetRelease = await createStorageRelease(canonicalCfg, baseTag, existingList.length + 1, existingSet);
       }
 
       if (!uploadedAsset?.browser_download_url) {
@@ -2472,6 +2466,8 @@ async function startServer() {
         url: publicUrl,
         filename: safeFilename,
         size: req.body.length,
+        repo: canonicalCfg.repo,
+        releaseTag: targetRelease.tag_name,
       });
     } catch (err) {
       console.error('Storage upload error:', err);
@@ -2527,11 +2523,13 @@ async function startServer() {
   app.get('/api/storage/asset/:assetId', async (req, res) => {
     const assetId = String(req.params.assetId || '').replace(/[^0-9]/g, '');
     if (!assetId) return res.status(400).send('Invalid asset ID.');
-    const cfg = resolveStorageConfig(req);
+    const privCfg = resolveStorageConfig(req, 'private');
+    const pubCfg = resolveStorageConfig(req, 'public');
+    let cfg = privCfg || pubCfg;
     if (!cfg) return res.status(503).send('Storage unavailable.');
 
     try {
-      const metaRes = await fetch(
+      let metaRes = await fetch(
         `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases/assets/${assetId}`,
         {
           headers: {
@@ -2541,6 +2539,19 @@ async function startServer() {
           },
         }
       );
+      if (metaRes.status === 404 && pubCfg && cfg.repo !== pubCfg.repo) {
+        cfg = pubCfg;
+        metaRes = await fetch(
+          `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases/assets/${assetId}`,
+          {
+            headers: {
+              Authorization: `Bearer ${cfg.token}`,
+              Accept: 'application/vnd.github+json',
+              'User-Agent': 'SkillSwap-Storage',
+            },
+          }
+        );
+      }
       const meta = metaRes.ok ? ((await metaRes.json()) as { content_type?: string; name?: string }) : {};
 
       const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
@@ -2640,7 +2651,7 @@ async function startServer() {
           oauthConfigured,
           source: 'none',
           login: null,
-          error: `GitHub token rejected (${ghRes.status}). Reconnect or update GITHUB_TOKEN.`,
+          error: `GitHub token rejected (${ghRes.status}). Reconnect or update GITHUB_SECRET_TOKEN.`,
         });
       }
       const userJson = (await ghRes.json()) as { login: string; avatar_url?: string };

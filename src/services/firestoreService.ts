@@ -26,9 +26,10 @@ import {
 import { ADMIN_COMMAND_REFERENCE, tokenizeAdminCommand } from '@/src/lib/adminCommands';
 import { validateSmlSource } from '@/src/sml/validator';
 import {
-  syncSuspendedUsersToGithub,
+  syncSuspendedUsersToSupabase,
   type SuspendedUsersSyncResult,
 } from '@/src/services/suspendedUsersService';
+import { uploadCertificateImageToSkillswpa } from '@/src/services/courseFilesService';
 import type {
   AdminAuditLog,
   AnnouncementDraft,
@@ -75,7 +76,8 @@ import {
   validateHexColor,
 } from '@/src/lib/certificates';
 import {
-  syncCertificateToGithubRelease,
+  syncCertificateToSupabase,
+  verifyCertificateViaSupabaseRpc,
   type CertificateReleaseSyncResult,
 } from '@/src/services/certificateReleaseService';
 
@@ -2007,15 +2009,17 @@ export async function listSuspendedUsersForArchive(): Promise<
   });
 }
 
-export async function adminSyncSuspendedUsersToGithub(): Promise<SuspendedUsersSyncResult> {
+export async function adminSyncSuspendedUsersToSupabase(): Promise<SuspendedUsersSyncResult> {
   const suspended = await listSuspendedUsersForArchive();
-  return syncSuspendedUsersToGithub(suspended);
+  return syncSuspendedUsersToSupabase(suspended);
 }
+
+export const adminSyncSuspendedUsersToGithub = adminSyncSuspendedUsersToSupabase;
 
 export async function adminSetUserAccountStatus(
   uid: string,
   status: 'active' | 'suspended'
-): Promise<{ status: 'active' | 'suspended'; githubSync?: SuspendedUsersSyncResult }> {
+): Promise<{ status: 'active' | 'suspended'; supabaseSync?: SuspendedUsersSyncResult; githubSync?: SuspendedUsersSyncResult }> {
   const firestore = requireDb();
   try {
     await updateDoc(doc(firestore, 'users', uid), {
@@ -2026,18 +2030,18 @@ export async function adminSetUserAccountStatus(
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 
-  let githubSync: SuspendedUsersSyncResult | undefined;
+  let supabaseSync: SuspendedUsersSyncResult | undefined;
   try {
-    githubSync = await adminSyncSuspendedUsersToGithub();
+    supabaseSync = await adminSyncSuspendedUsersToSupabase();
   } catch (syncErr) {
-    githubSync = {
+    supabaseSync = {
       ok: false,
       synced: false,
       count: 0,
-      error: syncErr instanceof Error ? syncErr.message : 'GitHub sync failed.',
+      error: syncErr instanceof Error ? syncErr.message : 'Supabase sync failed.',
     };
   }
-  return { status, githubSync };
+  return { status, supabaseSync, githubSync: supabaseSync };
 }
 
 export async function adminUpsertCategory(params: {
@@ -2431,23 +2435,23 @@ export async function adminExecuteCommandViaFirestore(
         targetLabel: target.label,
         reason: `Account status changed to ${nextStatus} via Admin Console`,
       });
-      let githubSyncNote = '';
+      let supabaseSyncNote = '';
       try {
-        const syncRes = await adminSyncSuspendedUsersToGithub();
-        if (syncRes.synced && syncRes.repo) {
-          githubSyncNote = ` · GitHub suspended list updated (${syncRes.count} in ${syncRes.repo})`;
+        const syncRes = await adminSyncSuspendedUsersToSupabase();
+        if (syncRes.synced) {
+          supabaseSyncNote = ` · Supabase suspended list updated (${syncRes.count})`;
         } else if (syncRes.error) {
-          githubSyncNote = ` · GitHub sync warning: ${syncRes.error}`;
+          supabaseSyncNote = ` · Supabase sync warning: ${syncRes.error}`;
         }
       } catch (syncErr) {
-        githubSyncNote = ` · GitHub sync warning: ${syncErr instanceof Error ? syncErr.message : 'failed'}`;
+        supabaseSyncNote = ` · Supabase sync warning: ${syncErr instanceof Error ? syncErr.message : 'failed'}`;
       }
       return {
         ok: true,
         action: cmd,
         auditId,
         refreshScopes: ['users', 'audit'],
-        message: `User ${target.label} is now ${nextStatus}.${githubSyncNote}`,
+        message: `User ${target.label} is now ${nextStatus}.${supabaseSyncNote}`,
       };
     }
 
@@ -3747,9 +3751,20 @@ export async function listUserCourseProgress(userId: string): Promise<CourseProg
 }
 
 export async function getCertificateById(certificateId: string): Promise<Certificate | null> {
-  const firestore = requireDb();
   const cleanId = certificateId.trim();
   if (!isValidCertificateIdFormat(cleanId)) return null;
+
+  // Read via Supabase RPC (`get_certificate_by_code`) first
+  try {
+    const rpcCert = await verifyCertificateViaSupabaseRpc(cleanId);
+    if (rpcCert) {
+      return rpcCert;
+    }
+  } catch {
+    // Fall back to Firestore lookup below
+  }
+
+  const firestore = requireDb();
   try {
     const snap = await getDoc(doc(firestore, 'certificates', cleanId));
     return snap.exists() ? (snap.data() as Certificate) : null;
@@ -3797,7 +3812,7 @@ export async function adminSetCertificateRevoked(
     });
     const freshSnap = await getDoc(certRef);
     if (freshSnap.exists()) {
-      void syncCertificateToGithubRelease(freshSnap.data() as Certificate).catch(() => {});
+      void syncCertificateToSupabase(freshSnap.data() as Certificate).catch(() => {});
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `certificates/${certificateId}`);
@@ -3918,10 +3933,13 @@ export async function creatorUpdateIssuedCertificate(params: {
       });
       const freshSnap = await getDoc(certRef);
       const updated = freshSnap.data() as Certificate;
-      const releaseSync = await syncCertificateToGithubRelease(updated).catch((err) => ({
+      if (typeof document !== 'undefined') {
+        void uploadCertificateImageToSkillswpa(updated, { force: true }).catch(() => {});
+      }
+      const releaseSync = await syncCertificateToSupabase(updated).catch((err) => ({
         ok: false,
         synced: false,
-        error: err instanceof Error ? err.message : 'GitHub Release sync failed.',
+        error: err instanceof Error ? err.message : 'Supabase Edge Function sync failed.',
       }));
       return { certificate: updated, rekeyed: false, releaseSync };
     }
@@ -3984,10 +4002,13 @@ export async function creatorUpdateIssuedCertificate(params: {
       throw new Error('Updated certificate could not be read back after saving.');
     }
     const updated = newSnap.data() as Certificate;
-    const releaseSync = await syncCertificateToGithubRelease(updated, cleanOldCode).catch((err) => ({
+    if (typeof document !== 'undefined') {
+      void uploadCertificateImageToSkillswpa(updated, { force: true }).catch(() => {});
+    }
+    const releaseSync = await syncCertificateToSupabase(updated, cleanOldCode).catch((err) => ({
       ok: false,
       synced: false,
-      error: err instanceof Error ? err.message : 'GitHub Release sync failed.',
+      error: err instanceof Error ? err.message : 'Supabase Edge Function sync failed.',
     }));
     return { certificate: updated, rekeyed: true, releaseSync };
   } catch (error) {
@@ -4163,7 +4184,10 @@ export async function markLessonCompletedAndMaybeIssueCertificate(params: {
     ]);
 
     if (newlyIssued && freshCert) {
-      void syncCertificateToGithubRelease(freshCert).catch(() => {});
+      void syncCertificateToSupabase(freshCert).catch(() => {});
+      if (typeof document !== 'undefined') {
+        void uploadCertificateImageToSkillswpa(freshCert).catch(() => {});
+      }
     }
 
     return {
@@ -4275,7 +4299,10 @@ export async function claimCompletedCourseCertificate(params: {
 
     const cert = certId ? await getCertificateById(certId) : null;
     if (mintedNow && cert) {
-      void syncCertificateToGithubRelease(cert).catch(() => {});
+      void syncCertificateToSupabase(cert).catch(() => {});
+      if (typeof document !== 'undefined') {
+        void uploadCertificateImageToSkillswpa(cert).catch(() => {});
+      }
     }
     return cert;
   } catch (error) {

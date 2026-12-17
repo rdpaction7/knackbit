@@ -35,6 +35,7 @@ import { EMBEDDED_COURSE_LESSONS, isEmbeddedCourseId } from '@/src/lib/embeddedC
 import { parseCourseMetaFromDescription } from '@/src/lib/courseMeta';
 import { downloadCertificatePdf } from '@/src/lib/certificatePdf';
 import { resolveInlineMediaUrl } from '@/src/services/apiService';
+import { useAuthorizedPrivateMediaUrl } from '@/src/services/courseFilesService';
 import {
   claimCompletedCourseCertificate,
   deleteSingleCourseLesson,
@@ -251,6 +252,7 @@ function LessonTypeIcon({ type }: { type: LessonContentType }) {
 
 function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
   const audioRef = useRef<HTMLAudioElement>(null);
+  const { resolvedUrl, loading: resolvingAudio, error: audioAuthError } = useAuthorizedPrivateMediaUrl(src);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -267,7 +269,7 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
     setPlaying(false);
     setCurrent(0);
     setDuration(0);
-  }, [src]);
+  }, [src, resolvedUrl]);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.playbackRate = speed;
@@ -275,7 +277,7 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
 
   const toggle = async () => {
     const el = audioRef.current;
-    if (!el) return;
+    if (!el || !resolvedUrl) return;
     if (el.paused) {
       await el.play().catch(() => {});
     } else {
@@ -290,7 +292,7 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
     >
       <audio
         ref={audioRef}
-        src={src}
+        src={resolvedUrl || undefined}
         preload="metadata"
         controlsList="nodownload noplaybackrate"
         onLoadedMetadata={(e) => {
@@ -380,26 +382,82 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
           <span className="font-mono-tabular">{speed}x</span>
         </button>
       </div>
+      {resolvingAudio && (
+        <p className="mt-2 text-[11px] text-[#847566]">Authorizing private audio stream...</p>
+      )}
+      {audioAuthError && (
+        <p className="mt-2 text-[11px] text-[#A1452C]">{audioAuthError}</p>
+      )}
     </div>
   );
 }
 
+function ProtectedCourseImage({
+  src,
+  alt,
+  className,
+}: {
+  src: string;
+  alt: string;
+  className: string;
+}) {
+  const { resolvedUrl, loading, error } = useAuthorizedPrivateMediaUrl(src);
+  if (loading) {
+    return (
+      <div className="flex h-48 items-center justify-center bg-[#18130F] text-xs text-[#FAF7F2]/80">
+        Authorizing protected image...
+      </div>
+    );
+  }
+  if (error || !resolvedUrl) {
+    return (
+      <div className="flex h-48 items-center justify-center bg-[#18130F] px-4 text-center text-xs text-[#F29D87]">
+        {error || 'Unable to load image.'}
+      </div>
+    );
+  }
+  return (
+    <img
+      src={resolvedUrl}
+      alt={alt}
+      draggable={false}
+      referrerPolicy="no-referrer"
+      onContextMenu={(e) => e.preventDefault()}
+      className={className}
+    />
+  );
+}
+
 function ProtectedDocumentStage({ mediaUrl, filename, title }: { mediaUrl: string; filename: string; title: string }) {
-  const inlineUrl = useMemo(() => resolveInlineMediaUrl(mediaUrl), [mediaUrl]);
+  const isPlainText = /\.(txt|md|csv|json)(\?|#|$)/i.test(`${filename} ${mediaUrl}`);
+  const isPdf = /\.pdf(\?|#|$)/i.test(`${filename} ${mediaUrl}`);
+  const {
+    resolvedUrl: authorizedUrl,
+    loading: authorizingDoc,
+    error: docAuthError,
+    isPrivateRef,
+  } = useAuthorizedPrivateMediaUrl(mediaUrl, {
+    preferStream: isPdf || isPlainText,
+  });
+
+  const inlineUrl = useMemo(() => {
+    if (!authorizedUrl) return '';
+    return isPrivateRef ? authorizedUrl : resolveInlineMediaUrl(authorizedUrl);
+  }, [authorizedUrl, isPrivateRef]);
+
   const isLocalOrProxy =
     inlineUrl.includes('/api/storage/inline') ||
     inlineUrl.includes('/api/storage/asset/') ||
+    inlineUrl.startsWith('blob:') ||
     inlineUrl.startsWith('data:');
 
-  const isPlainText = /\.(txt|md|csv|json)(\?|#|$)/i.test(`${filename} ${mediaUrl}`);
-  const isPdf = /\.pdf(\?|#|$)/i.test(`${filename} ${mediaUrl}`);
   const viewerSrc = useMemo(() => {
-    if (!mediaUrl) return '';
+    if (!inlineUrl) return '';
     if (isLocalOrProxy) {
       return isPdf ? `${inlineUrl}#toolbar=0&navpanes=0&scrollbar=1` : inlineUrl;
     }
-    return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(mediaUrl)}`;
-  }, [mediaUrl, inlineUrl, isLocalOrProxy, isPdf]);
+    return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(inlineUrl)}`;
+  }, [inlineUrl, isLocalOrProxy, isPdf]);
 
   if (!mediaUrl) return null;
 
@@ -421,7 +479,13 @@ function ProtectedDocumentStage({ mediaUrl, filename, title }: { mediaUrl: strin
         </span>
       </div>
 
-      {isPlainText && !isLocalOrProxy ? (
+      {authorizingDoc ? (
+        <div className="flex h-[240px] items-center justify-center bg-[#FAF7F2] text-xs text-[#5E5044]">
+          Authorizing protected document...
+        </div>
+      ) : docAuthError ? (
+        <div className="p-4 text-xs text-[#A1452C]">{docAuthError}</div>
+      ) : isPlainText && !isLocalOrProxy ? (
         <div className="p-4 text-xs text-[#5E5044]">
           Read the complete structured guide in the Lesson Notes section below.
         </div>
@@ -1012,11 +1076,9 @@ export function CourseClassroomModal({
                               onContextMenu={(e) => e.preventDefault()}
                               className="no-media-save relative overflow-hidden rounded-xl border border-[#E2D8C8] bg-[#18130F]"
                             >
-                              <img
+                              <ProtectedCourseImage
                                 src={selectedAsset.url}
                                 alt={selectedAsset.name}
-                                draggable={false}
-                                referrerPolicy="no-referrer"
                                 className="no-media-save max-h-[420px] w-full object-contain"
                               />
                               <div className="pointer-events-none absolute right-3 top-3 inline-flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[10px] font-medium text-[#FAF7F2]">
@@ -1051,12 +1113,9 @@ export function CourseClassroomModal({
                           onDragStart={(e) => e.preventDefault()}
                           className="no-media-save relative overflow-hidden rounded-xl border border-[#E2D8C8] bg-[#18130F]"
                         >
-                          <img
+                          <ProtectedCourseImage
                             src={activeLesson.mediaUrl}
                             alt={`Lesson ${activeLesson.order}: ${activeLesson.title}`}
-                            draggable={false}
-                            referrerPolicy="no-referrer"
-                            onContextMenu={(e) => e.preventDefault()}
                             className="no-media-save max-h-[420px] w-full object-contain"
                           />
                           <div className="pointer-events-none absolute right-3 top-3 inline-flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[10px] font-medium text-[#FAF7F2]">
@@ -1075,11 +1134,9 @@ export function CourseClassroomModal({
                           onContextMenu={(e) => e.preventDefault()}
                           className="no-media-save overflow-hidden rounded-xl border border-[#E2D8C8] bg-[#F3EDE2]"
                         >
-                          <img
+                          <ProtectedCourseImage
                             src={activeLesson.mediaUrl}
                             alt={`${activeLesson.title} — course lesson illustration`}
-                            draggable={false}
-                            referrerPolicy="no-referrer"
                             className="no-media-save max-h-64 w-full object-cover"
                           />
                         </div>

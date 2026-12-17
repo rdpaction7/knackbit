@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react';
 import {
   Award,
   Check,
+  Database,
   Download,
   Eye,
-  Github,
   Lock,
   RefreshCw,
   Search,
@@ -21,7 +21,8 @@ import {
   normalizeCertificatePrefix,
 } from '@/src/lib/certificates';
 import { downloadCertificatePdf } from '@/src/lib/certificatePdf';
-import { syncCertificateToGithubRelease } from '@/src/services/certificateReleaseService';
+import { uploadCertificateImageToSkillswpa } from '@/src/services/courseFilesService';
+import { syncCertificateToSupabase } from '@/src/services/certificateReleaseService';
 import {
   creatorSaveCourseCertificateDefaults,
   creatorUpdateIssuedCertificate,
@@ -220,13 +221,13 @@ export function CourseOwnerCertificateModal({
 
       if (res.releaseSync.synced) {
         showToast(
-          `Saved ${res.certificate.certificateCode} and synced details to GitHub Release (${res.releaseSync.releaseTag}).`,
+          `Saved ${res.certificate.certificateCode} and synced to Supabase.`,
           'success'
         );
       } else {
         showToast(
           res.releaseSync.error
-            ? `Saved in Firestore (${res.certificate.certificateCode}). GitHub Release note: ${res.releaseSync.error}`
+            ? `Saved in Firestore (${res.certificate.certificateCode}). Supabase sync note: ${res.releaseSync.error}`
             : `Updated certificate ${res.certificate.certificateCode}.`,
           'success'
         );
@@ -241,11 +242,36 @@ export function CourseOwnerCertificateModal({
   const handleManualSyncRelease = async (cert: Certificate) => {
     setSyncingCertId(cert.id);
     try {
-      const res = await syncCertificateToGithubRelease(cert);
-      if (res.synced) {
-        showToast(`Saved ${cert.certificateCode}.json to GitHub Release (${res.repo}).`, 'success');
+      const [supaRes, imgRes] = await Promise.allSettled([
+        syncCertificateToSupabase(cert),
+        uploadCertificateImageToSkillswpa(cert, { force: true }),
+      ]);
+      const supaOk = supaRes.status === 'fulfilled' && supaRes.value.synced;
+      const imgOk = imgRes.status === 'fulfilled' && Boolean(imgRes.value?.url);
+      const releaseTag = imgRes.status === 'fulfilled' ? imgRes.value?.releaseTag : '';
+
+      if (supaOk && imgOk) {
+        showToast(
+          `Synced ${cert.certificateCode} to Supabase & Skillswpa Releases${releaseTag ? ` (${releaseTag})` : ''}.`,
+          'success'
+        );
+      } else if (supaOk) {
+        showToast(`Synced ${cert.certificateCode} to Supabase.`, 'success');
+      } else if (imgOk) {
+        showToast(
+          `Archived certificate image for ${cert.certificateCode} to Skillswpa Releases${
+            releaseTag ? ` (${releaseTag})` : ''
+          }.`,
+          'success'
+        );
       } else {
-        showToast(res.error || res.reason || 'GitHub Release sync skipped.', 'info');
+        const supaNote =
+          supaRes.status === 'fulfilled'
+            ? supaRes.value.error || supaRes.value.reason
+            : supaRes.reason instanceof Error
+            ? supaRes.reason.message
+            : '';
+        showToast(supaNote || 'Certificate sync skipped.', 'info');
       }
     } finally {
       setSyncingCertId(null);
@@ -315,7 +341,7 @@ export function CourseOwnerCertificateModal({
             </span>
           </div>
           <span className="text-[11px] text-[#847566]">
-            Issued &amp; updated certificates automatically archive JSON details to GitHub Releases.
+            Issued &amp; updated certificates archive metadata to Supabase and PNG images to Skillswpa Releases.
           </span>
         </div>
 
@@ -507,11 +533,11 @@ export function CourseOwnerCertificateModal({
                               type="button"
                               disabled={syncingCertId === cert.id}
                               onClick={() => void handleManualSyncRelease(cert)}
-                              title="Save this certificate JSON into GitHub Release"
+                              title="Sync this certificate to Supabase via Edge Function"
                               className="inline-flex items-center gap-1 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-2.5 py-1 text-[11px] font-medium text-[#5E5044] hover:text-[#231B15] disabled:opacity-50"
                             >
-                              <Github className="h-3 w-3" />
-                              {syncingCertId === cert.id ? 'Syncing...' : 'Sync Release'}
+                              <Database className="h-3 w-3" />
+                              {syncingCertId === cert.id ? 'Syncing...' : 'Sync Supabase'}
                             </button>
                           </div>
                         </div>

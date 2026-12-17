@@ -5,23 +5,48 @@ import {
   isConfiguredValue,
 } from '@/src/lib/appConfig';
 import { buildCertificateReleasePayload } from '@/src/lib/certificates';
-import type { Certificate } from '@/src/types';
+import {
+  callSupabaseEdgeFunction,
+  callSupabaseRpc,
+  isSupabaseClientConfigured,
+} from '@/src/lib/supabaseConfig';
+import type { Certificate, CertificateLayoutStyle } from '@/src/types';
 
 export interface CertificateReleaseSyncResult {
   ok: boolean;
   synced?: boolean;
   skipped?: boolean;
-  repo?: string;
-  releaseTag?: string;
-  releaseUrl?: string;
-  assetName?: string;
-  assetUrl?: string;
+  storage?: string;
+  certificateCode?: string;
+  verifyUrl?: string;
   reason?: string;
   error?: string;
 }
 
-function toAsciiHeader(value: string): string {
-  return value.replace(/[^\x20-\x7E]/g, '').trim();
+interface SupabaseCertificateRow {
+  certificate_code: string;
+  course_id: string;
+  student_name: string;
+  course_title: string;
+  course_category: string;
+  creator_id?: string;
+  creator_name: string;
+  template_id: string;
+  template_name: string;
+  layout_style: string;
+  title: string;
+  subtitle: string;
+  body_text: string;
+  issuer_name: string;
+  issuer_title: string;
+  accent_color: string;
+  secondary_color: string;
+  show_seal: boolean;
+  show_border: boolean;
+  completion_date: string;
+  revoked: boolean;
+  verify_url?: string;
+  synced_at?: string;
 }
 
 function getCertificateApiUrl(endpointPath: string): string {
@@ -52,172 +77,88 @@ async function readJsonSafely<T>(res: Response): Promise<T | null> {
   }
 }
 
-async function syncCertificateDirectGithubFallback(
-  cert: Certificate,
-  oldCertificateCode?: string
-): Promise<CertificateReleaseSyncResult> {
-  const certCfg = getCertificateStorageConfig();
-  const skillCfg = getSkillSwapConfig();
-  const owner = (
-    (isConfiguredValue(certCfg.githubOwner) ? certCfg.githubOwner : skillCfg.githubUsername) || ''
-  ).trim();
-  const repo = (
-    (isConfiguredValue(certCfg.certificateRepo) ? certCfg.certificateRepo : skillCfg.githubRepoId) || ''
-  ).trim();
-  const pat = isConfiguredValue(skillCfg.githubPatToken) ? toAsciiHeader(skillCfg.githubPatToken) : '';
-  const releaseTag =
-    (isConfiguredValue(certCfg.releaseTag) ? certCfg.releaseTag : 'knackbit-certificates')
-      .trim()
-      .replace(/[^a-zA-Z0-9._-]/g, '-') || 'knackbit-certificates';
-  const releaseName = (
-    isConfiguredValue(certCfg.releaseName) ? certCfg.releaseName : 'KnackBit Verified Certificates'
-  ).trim();
-
-  if (!owner || !repo || !pat) {
-    return {
-      ok: true,
-      synced: false,
-      skipped: true,
-      reason: 'GitHub Release placeholders are not configured.',
-    };
-  }
-
-  const ghHeaders: Record<string, string> = {
-    Authorization: `Bearer ${pat}`,
-    Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
-  };
-
-  interface GithubReleaseInfo {
-    id: number;
-    tag_name: string;
-    html_url?: string;
-    upload_url: string;
-    assets?: Array<{ id: number; name: string }>;
-  }
-
-  let release: GithubReleaseInfo | null = null;
-
-  const lookupRes = await fetch(
-    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
-      repo
-    )}/releases/tags/${encodeURIComponent(releaseTag)}`,
-    { headers: ghHeaders }
-  );
-
-  if (lookupRes.ok) {
-    release = await readJsonSafely<GithubReleaseInfo>(lookupRes);
-  } else if (lookupRes.status === 404) {
-    const releasesUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
-      repo
-    )}/releases`;
-    const createPayload = {
-      tag_name: releaseTag,
-      name: releaseName,
-      body: 'Automated archive of verified KnackBit course completion certificate details (no PII).',
-      draft: false,
-      prerelease: false,
-    };
-    let createRes = await fetch(releasesUrl, {
-      method: 'POST',
-      headers: { ...ghHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify(createPayload),
-    });
-
-    if (createRes.status === 422) {
-      const initRes = await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
-          repo
-        )}/contents/README.md`,
-        {
-          method: 'PUT',
-          headers: { ...ghHeaders, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: 'Initialize KnackBit Certificates Repository',
-            content: btoa('# KnackBit Storage & Verified Certificates\n'),
-          }),
-        }
-      );
-      if (initRes.ok) {
-        createRes = await fetch(releasesUrl, {
-          method: 'POST',
-          headers: { ...ghHeaders, 'Content-Type': 'application/json' },
-          body: JSON.stringify(createPayload),
-        });
-      }
-    }
-
-    if (createRes.ok) {
-      release = await readJsonSafely<GithubReleaseInfo>(createRes);
-    }
-  }
-
-  if (!release?.upload_url) {
-    return {
-      ok: false,
-      synced: false,
-      error: `Could not access or create GitHub Release "${releaseTag}" in ${owner}/${repo}.`,
-    };
-  }
-
-  const payload = buildCertificateReleasePayload(cert);
-  const assetName = `${cert.certificateCode}.json`;
-  const existingAsset = (release.assets || []).find((a) => a.name === assetName);
-  if (existingAsset) {
-    await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
-        repo
-      )}/releases/assets/${existingAsset.id}`,
-      { method: 'DELETE', headers: ghHeaders }
-    ).catch(() => {});
-  }
-  if (oldCertificateCode && oldCertificateCode !== cert.certificateCode) {
-    const oldAsset = (release.assets || []).find((a) => a.name === `${oldCertificateCode}.json`);
-    if (oldAsset) {
-      await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
-          repo
-        )}/releases/assets/${oldAsset.id}`,
-        { method: 'DELETE', headers: ghHeaders }
-      ).catch(() => {});
-    }
-  }
-
-  const uploadBase = release.upload_url.replace(/\{[^}]*\}/g, '');
-  const uploadRes = await fetch(`${uploadBase}?name=${encodeURIComponent(assetName)}`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${pat}`,
-      Accept: 'application/vnd.github+json',
-      'Content-Type': 'application/json; charset=utf-8',
-    },
-    body: JSON.stringify(payload, null, 2),
-  });
-  const uploaded = await readJsonSafely<{ id?: number; name?: string; browser_download_url?: string }>(uploadRes);
-  if (!uploadRes.ok || !uploaded?.id) {
-    return {
-      ok: false,
-      synced: false,
-      error: `Failed to save ${assetName} to GitHub Release (${uploadRes.status}).`,
-    };
-  }
+function mapSupabaseRpcRowToCertificate(row: SupabaseCertificateRow): Certificate {
+  const validLayouts: CertificateLayoutStyle[] = ['classic-editorial', 'royal-crest', 'modern-glass'];
+  const layoutStyle = validLayouts.includes(row.layout_style as CertificateLayoutStyle)
+    ? (row.layout_style as CertificateLayoutStyle)
+    : 'classic-editorial';
 
   return {
-    ok: true,
-    synced: true,
-    repo: `${owner}/${repo}`,
-    releaseTag,
-    releaseUrl:
-      release.html_url ||
-      `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/tag/${encodeURIComponent(
-        releaseTag
-      )}`,
-    assetName: uploaded.name || assetName,
-    assetUrl: uploaded.browser_download_url || '',
+    id: row.certificate_code,
+    certificateCode: row.certificate_code,
+    userId: '',
+    studentName: row.student_name || 'KnackBit Learner',
+    courseId: row.course_id || '',
+    courseTitle: row.course_title || 'KnackBit Course',
+    courseCategory: row.course_category || '',
+    ...(row.creator_id ? { creatorId: row.creator_id } : {}),
+    creatorName: row.creator_name || 'KnackBit Instructor',
+    templateId: row.template_id || '',
+    templateName: row.template_name || 'KnackBit Classic',
+    layoutStyle,
+    title: row.title || 'Certificate of Completion',
+    subtitle: row.subtitle || '',
+    bodyText: row.body_text || '',
+    issuerName: row.issuer_name || 'KnackBit Academy',
+    issuerTitle: row.issuer_title || '',
+    accentColor: row.accent_color || '#8C6239',
+    secondaryColor: row.secondary_color || '#231B15',
+    showSeal: Boolean(row.show_seal),
+    showBorder: Boolean(row.show_border),
+    completionDate: row.completion_date || '',
+    revoked: Boolean(row.revoked),
+    issuedAt: null,
+    updatedAt: null,
   };
 }
 
-export async function syncCertificateToGithubRelease(
+/**
+ * Reads a certificate by unique ID using Supabase RPC (`get_certificate_by_code`),
+ * via the KnackBit API endpoint first and direct client RPC fallback if configured.
+ */
+export async function verifyCertificateViaSupabaseRpc(
+  certificateCode: string
+): Promise<Certificate | null> {
+  const cleanCode = certificateCode.trim();
+  if (!cleanCode) return null;
+
+  try {
+    const res = await fetch(
+      getCertificateApiUrl(`/api/certificates/release?code=${encodeURIComponent(cleanCode)}`)
+    );
+    const data = await readJsonSafely<{
+      ok?: boolean;
+      found?: boolean;
+      certificate?: Certificate | null;
+    }>(res);
+    if (res.ok && data?.found && data.certificate) {
+      return data.certificate;
+    }
+  } catch {
+    // Fall back to direct browser Supabase RPC when VITE_SUPABASE_* is configured
+  }
+
+  if (isSupabaseClientConfigured()) {
+    try {
+      const rpcRes = await callSupabaseRpc<SupabaseCertificateRow[]>('get_certificate_by_code', {
+        p_code: cleanCode,
+      });
+      if (rpcRes.ok && Array.isArray(rpcRes.data) && rpcRes.data[0]) {
+        return mapSupabaseRpcRowToCertificate(rpcRes.data[0]);
+      }
+    } catch {
+      // Allow Firestore fallback in caller
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Writes/updates a certificate record via Supabase Edge Function (`knackbit-sync`),
+ * going through KnackBit's authenticated backend route first and direct Edge Function fallback if needed.
+ */
+export async function syncCertificateToSupabase(
   cert: Certificate,
   oldCertificateCode?: string
 ): Promise<CertificateReleaseSyncResult> {
@@ -227,24 +168,19 @@ export async function syncCertificateToGithubRelease(
       ok: true,
       synced: false,
       skipped: true,
-      reason: 'Sign-in required to sync certificate release.',
+      reason: 'Sign-in required to sync certificate.',
     };
   }
 
   const payload = buildCertificateReleasePayload(cert);
-  const skillCfg = getSkillSwapConfig();
   try {
     const idToken = await user.getIdToken();
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${idToken}`,
-      'Content-Type': 'application/json',
-    };
-    if (isConfiguredValue(skillCfg.githubPatToken)) {
-      headers['x-github-pat'] = toAsciiHeader(skillCfg.githubPatToken);
-    }
     const res = await fetch(getCertificateApiUrl('/api/certificates/release'), {
       method: 'POST',
-      headers,
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
       body: JSON.stringify({
         certificate: payload,
         ...(oldCertificateCode ? { oldCertificateCode } : {}),
@@ -253,29 +189,65 @@ export async function syncCertificateToGithubRelease(
     const data = await readJsonSafely<CertificateReleaseSyncResult>(res);
     if (data) {
       if (res.ok && data.synced) return data;
-      if (res.ok && data.skipped) {
-        return await syncCertificateDirectGithubFallback(cert, oldCertificateCode);
+      if (res.ok && data.skipped && isSupabaseClientConfigured()) {
+        const edgeRes = await callSupabaseEdgeFunction<CertificateReleaseSyncResult>(
+          'knackbit-sync',
+          {
+            action: 'upsert_certificate',
+            certificate: payload,
+            ...(oldCertificateCode ? { oldCertificateCode } : {}),
+          },
+          idToken
+        );
+        if (edgeRes.ok) {
+          return { ok: true, synced: true, storage: 'supabase', ...(edgeRes.data || {}) };
+        }
+        return { ok: false, synced: false, error: edgeRes.error };
       }
       if (!res.ok) {
         return {
           ok: false,
           synced: false,
-          error: data.error || `Certificate release sync failed (${res.status}).`,
+          error: data.error || `Certificate sync failed (${res.status}).`,
         };
       }
       return data;
     }
   } catch {
-    // Fall through to direct GitHub Releases fallback on static hosting
+    // Fall through to direct Supabase Edge Function fallback on static hosting
   }
 
-  try {
-    return await syncCertificateDirectGithubFallback(cert, oldCertificateCode);
-  } catch (err) {
-    return {
-      ok: false,
-      synced: false,
-      error: err instanceof Error ? err.message : 'Unable to sync certificate to GitHub Release.',
-    };
+  if (isSupabaseClientConfigured()) {
+    try {
+      const idToken = await user.getIdToken();
+      const edgeRes = await callSupabaseEdgeFunction<CertificateReleaseSyncResult>(
+        'knackbit-sync',
+        {
+          action: 'upsert_certificate',
+          certificate: payload,
+          ...(oldCertificateCode ? { oldCertificateCode } : {}),
+        },
+        idToken
+      );
+      if (edgeRes.ok) {
+        return { ok: true, synced: true, storage: 'supabase', ...(edgeRes.data || {}) };
+      }
+      return { ok: false, synced: false, error: edgeRes.error };
+    } catch (err) {
+      return {
+        ok: false,
+        synced: false,
+        error: err instanceof Error ? err.message : 'Unable to sync certificate to Supabase Edge Function.',
+      };
+    }
   }
+
+  return {
+    ok: true,
+    synced: false,
+    skipped: true,
+    reason: 'Supabase environment variables are not configured.',
+  };
 }
+
+export const syncCertificateToGithubRelease = syncCertificateToSupabase;
