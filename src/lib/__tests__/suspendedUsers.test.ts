@@ -51,7 +51,7 @@ const archive = buildSuspendedUsersArchive(
   '2026-12-17T06:00:00.000Z'
 );
 
-assert.equal(SUSPENDED_USERS_RELEASE_TAG, 'knackbit-suspended-users');
+assert.equal(SUSPENDED_USERS_RELEASE_TAG, 'skillswap-suspended-users');
 assert.equal(SUSPENDED_USERS_ASSET_NAME, 'suspended-users.json');
 assert.equal(archive.count, 2);
 assert.deepEqual(

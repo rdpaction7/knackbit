@@ -1,5 +1,5 @@
 -- =============================================================================
--- KnackBit Supabase Schema & RPC Functions (Read via RPC, Write via Edge Function)
+-- SkillSwap Supabase Schema & RPC Functions (Read via RPC, Write via Edge Function)
 -- Run this SQL inside your Supabase Dashboard -> SQL Editor.
 -- =============================================================================
 

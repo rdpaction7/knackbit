@@ -22,14 +22,14 @@ export const SML_STARTER_TEMPLATES: SmlStarterTemplate[] = [
   },
   {
     id: 'popup_launch',
-    name: 'KnackBit Release Spotlight (Popup)',
+    name: 'SkillSwap Release Spotlight (Popup)',
     slotHint: 'popup',
-    title: 'KnackBit 2.0 Announcement',
+    title: 'SkillSwap 2.0 Announcement',
     description: 'Rich structured modal popup with accent badge, headline, prose, and action buttons.',
     source: `container(padding=16, radius=12) {
   badge("NEW", color="#4E5D42")
   spacer(size=8)
-  heading("KnackBit Atelier Season Is Live", level=2)
+  heading("SkillSwap Atelier Season Is Live", level=2)
   paragraph("Swap design, coding, craft, and language mentorship with verified community creators — and claim daily SkillCoin streaks.")
   divider()
   row(gap=10) {
@@ -42,13 +42,13 @@ export const SML_STARTER_TEMPLATES: SmlStarterTemplate[] = [
     id: 'media_banner_image',
     name: 'Banner With Official Artwork',
     slotHint: 'popup',
-    title: 'KnackBit Community Workshop',
+    title: 'SkillSwap Community Workshop',
     description: 'Showcases an HTTPS or static app image safely with fallback protection.',
     source: `container(padding=14, radius=12) {
   badge("WORKSHOP", color="#8C6239")
   spacer(size=8)
   heading("Learn Together Across Disciplines", level=2)
-  image("/assets/knackbit-logo.png", width="120px", alt="KnackBit Official Logo", caption="KnackBit · Learn Together")
+  image("/favicon.png", width="120px", alt="SkillSwap Official Logo", caption="SkillSwap · Learn Together")
   paragraph("Pair with peers in live 1-on-1 swaps or browse curated studio lessons.")
   button("Start a Skill Swap", url="/swaps", variant="primary")
 }`,
@@ -63,7 +63,7 @@ export const SML_STARTER_TEMPLATES: SmlStarterTemplate[] = [
   alertBadge("VIDEO PREVIEW", color="#8C6239")
   spacer(size=8)
   heading("Platform Tour & Course Highlights", level=3)
-  video("https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4", controls=true, autoplay=false, title="KnackBit Feature Walkthrough")
+  video("https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4", controls=true, autoplay=false, title="SkillSwap Feature Walkthrough")
   paragraph("Watch the quick showcase above, then jump directly into any approved workshop.")
   button("Explore Courses", url="/courses")
 }`,

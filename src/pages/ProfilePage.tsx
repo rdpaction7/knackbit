@@ -112,7 +112,7 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
     return (
       <div className="mx-auto w-full max-w-4xl min-w-0 space-y-6 px-4 py-10 pb-24 sm:px-6 sm:py-14 sm:pb-12">
         <div className="rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-10 text-center">
-          <h1 className="font-serif-display text-3xl font-semibold text-[#231B15]">Your KnackBit Profile</h1>
+          <h1 className="font-serif-display text-3xl font-semibold text-[#231B15]">Your SkillSwap Profile</h1>
           <p className="mt-2 text-sm text-[#5E5044]">
             Sign in to customize your profile, persist your offered and wanted skills across devices, and manage notifications.
           </p>
@@ -166,7 +166,7 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
         <div className="flex items-center gap-4">
           <img
             src={avatarUrl || GENERATED_IMAGES.designCraft}
-            alt={displayName ? `${displayName} — KnackBit member avatar` : 'KnackBit member profile photo'}
+            alt={displayName ? `${displayName} — SkillSwap member avatar` : 'SkillSwap member profile photo'}
             width={64}
             height={64}
             decoding="async"
@@ -469,7 +469,7 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
               No certificates earned yet
             </p>
             <p className="mx-auto mt-1 max-w-md text-xs text-[#5E5044]">
-              Open any course classroom, complete every lesson in the curriculum, and your verified KnackBit certificate will appear here automatically.
+              Open any course classroom, complete every lesson in the curriculum, and your verified SkillSwap certificate will appear here automatically.
             </p>
             {courseProgressList.filter((p) => p.completed && !p.certificateId).length > 0 && (
               <p className="mt-3 text-xs font-medium text-[#8C6239]">

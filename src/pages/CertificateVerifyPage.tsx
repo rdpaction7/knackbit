@@ -155,10 +155,10 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
           <span>Public Credential Verification</span>
         </div>
         <h1 className="mt-3 font-serif-display text-3xl font-semibold text-[#231B15] sm:text-4xl">
-          Verify a KnackBit Certificate
+          Verify a SkillSwap Certificate
         </h1>
         <p className="mt-1.5 max-w-2xl text-sm text-[#5E5044]">
-          Enter a unique KnackBit Certificate ID (for example <span className="font-mono-tabular font-semibold text-[#231B15]">KB-7K4M9P2Q8X</span>) or paste a verification URL to confirm authenticity.
+          Enter a unique SkillSwap Certificate ID (for example <span className="font-mono-tabular font-semibold text-[#231B15]">SS-7K4M9P2Q8X</span>) or paste a verification URL to confirm authenticity.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-2.5 sm:flex-row">
@@ -168,7 +168,7 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
               type="text"
               value={inputCode}
               onChange={(e) => setInputCode(e.target.value)}
-              placeholder="Enter Certificate ID (e.g. KB-7K4M9P2Q8X) or paste verify link"
+              placeholder="Enter Certificate ID (e.g. SS-7K4M9P2Q8X) or paste verify link"
               aria-label="Certificate ID"
               className="font-mono-tabular min-h-[46px] w-full rounded-xl border border-[#E2D8C8] bg-[#FFFDF9] pl-10 pr-4 text-sm text-[#231B15] placeholder:text-[#847566] focus:border-[#8C6239] focus:outline-none"
             />
@@ -186,7 +186,7 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
       {/* Results Area */}
       {loading ? (
         <div className="mt-8 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-10 text-center text-sm text-[#5E5044]">
-          Checking KnackBit credential registry...
+          Checking SkillSwap credential registry...
         </div>
       ) : errorMsg ? (
         <div className="mt-8 rounded-2xl border border-[#C86D51]/40 bg-[#FDF3EF] p-6 text-center">
@@ -203,7 +203,7 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
             Certificate Not Found
           </h2>
           <p className="mx-auto mt-1.5 max-w-md text-sm text-[#7B321C]/85">
-            No certificate matching <span className="font-mono-tabular font-semibold">{searchedCode}</span> exists in the KnackBit ledger. Double-check the ID for typos.
+            No certificate matching <span className="font-mono-tabular font-semibold">{searchedCode}</span> exists in the SkillSwap ledger. Double-check the ID for typos.
           </p>
         </div>
       ) : certificate ? (
@@ -229,7 +229,7 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
                 >
                   {certificate.revoked
                     ? 'This Certificate Has Been Revoked'
-                    : 'Verified Authentic KnackBit Certificate'}
+                    : 'Verified Authentic SkillSwap Certificate'}
                 </h2>
                 <p
                   className={`mt-1 text-xs ${
@@ -282,7 +282,7 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
             Ready to Verify Any Credential
           </h2>
           <p className="mx-auto mt-1.5 max-w-md text-sm text-[#5E5044]">
-            Completed a course on KnackBit? Open your Profile dashboard to view your earned certificates or browse courses to earn one.
+            Completed a course on SkillSwap? Open your Profile dashboard to view your earned certificates or browse courses to earn one.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2.5">
             <button

@@ -33,7 +33,7 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
     setDownloadingApk(true);
     try {
       await downloadSkillSwapApk();
-      showToast('Starting KnackBit Android APK download...', 'success');
+      showToast('Starting SkillSwap Android APK download...', 'success');
     } catch {
       showToast('Unable to start APK download right now.', 'error');
     } finally {
@@ -56,7 +56,7 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
           Appearance &amp; Settings
         </h2>
         <p className="mt-1 text-xs text-[#5E5044]">
-          Choose the classic KnackBit layout (default) or switch to Liquid Glass.
+          Choose the classic SkillSwap layout (default) or switch to Liquid Glass.
         </p>
       </div>
 
@@ -148,7 +148,7 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
               <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#8C6239]" />
               <div className="min-w-0">
                 <p className="text-sm font-medium text-[#231B15]">Privacy &amp; Terms</p>
-                <p className="mt-0.5 text-xs text-[#5E5044]">Policies for knackbit.is-a.dev.</p>
+                <p className="mt-0.5 text-xs text-[#5E5044]">Policies for skillswap.is-a.dev.</p>
               </div>
             </div>
 
@@ -178,7 +178,7 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
               <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#8C6239]" />
               <div className="min-w-0">
                 <p className="text-sm font-medium text-[#231B15]">Android App (APK)</p>
-                <p className="mt-0.5 text-xs text-[#5E5044]">Direct APK download from KnackBit.</p>
+                <p className="mt-0.5 text-xs text-[#5E5044]">Direct APK download from SkillSwap.</p>
               </div>
             </div>
 

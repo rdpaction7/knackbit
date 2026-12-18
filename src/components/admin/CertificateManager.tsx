@@ -89,13 +89,13 @@ function makeDraftFromTemplate(tpl: CertificateTemplate): TemplateDraft {
 function makeBlankDraft(): TemplateDraft {
   return {
     id: '',
-    name: 'New KnackBit Template',
+    name: 'New SkillSwap Template',
     layoutStyle: 'classic-editorial',
     title: 'Certificate of Completion',
-    subtitle: 'Official KnackBit Credential',
+    subtitle: 'Official SkillSwap Credential',
     bodyText:
       'This certifies that the learner named below has successfully completed all required lessons and studio coursework in',
-    issuerName: 'KnackBit Academy',
+    issuerName: 'SkillSwap Academy',
     issuerTitle: 'Peer-to-Peer Skill & Course Studio',
     accentColor: '#8C6239',
     secondaryColor: '#231B15',
@@ -383,7 +383,7 @@ export function CertificateManager({ adminUid, liveCourses }: CertificateManager
 
               {templates.length === 0 ? (
                 <p className="py-5 text-xs text-[#5E5044]">
-                  No custom templates saved to Firestore yet. KnackBit uses the built-in studio templates automatically until you save one below.
+                  No custom templates saved to Firestore yet. SkillSwap uses the built-in studio templates automatically until you save one below.
                 </p>
               ) : (
                 <div className="mt-3 space-y-2.5">

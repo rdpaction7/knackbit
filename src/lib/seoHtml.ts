@@ -29,15 +29,15 @@ function buildRouteNoscriptHtml(page: AppPage, title: string, description: strin
           <a href="${SITE_ORIGIN}/terms">Terms of Service</a>
         </nav>`;
 
-  let heading = 'Knackbit – Learn, Create &amp; Share Skills';
+  let heading = 'SkillSwap – Learn, Create &amp; Share Skills';
   if (page === 'courses') {
-    heading = 'KnackBit Course Marketplace — Free &amp; SkillCoin Classes';
+    heading = 'SkillSwap Course Marketplace — Free &amp; SkillCoin Classes';
   } else if (page === 'discover') {
-    heading = 'Discover Skills &amp; Mentors on KnackBit';
+    heading = 'Discover Skills &amp; Mentors on SkillSwap';
   } else if (page === 'privacy') {
-    heading = 'KnackBit Privacy Policy';
+    heading = 'SkillSwap Privacy Policy';
   } else if (page === 'terms') {
-    heading = 'KnackBit Terms of Service';
+    heading = 'SkillSwap Terms of Service';
   }
 
   return `<noscript>
@@ -101,8 +101,8 @@ export function injectRouteSeoIntoHtml(html: string, reqPath: string, reqUrl = r
       `<meta name="twitter:image:alt" content="${escapeHtmlAttr(seo.ogImageAlt)}" />`
     )
     .replace(
-      /<script id="knackbit-ld-json" type="application\/ld\+json">[\s\S]*?<\/script>/i,
-      `<script id="knackbit-ld-json" type="application/ld+json">${ldJson}</script>`
+      /<script id="skillswap-ld-json" type="application\/ld\+json">[\s\S]*?<\/script>/i,
+      `<script id="skillswap-ld-json" type="application/ld+json">${ldJson}</script>`
     );
 
   if (seo.indexable) {

@@ -1,7 +1,7 @@
 import { OWNER_EMAIL } from './constants';
 
-export const SUSPENDED_USERS_RELEASE_TAG = 'knackbit-suspended-users';
-export const SUSPENDED_USERS_RELEASE_NAME = 'KnackBit Suspended Accounts';
+export const SUSPENDED_USERS_RELEASE_TAG = 'skillswap-suspended-users';
+export const SUSPENDED_USERS_RELEASE_NAME = 'SkillSwap Suspended Accounts';
 export const SUSPENDED_USERS_ASSET_NAME = 'suspended-users.json';
 
 export interface SuspendedUserRecord {

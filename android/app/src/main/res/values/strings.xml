@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">KnackBit</string>
-    <string name="title_activity_main">KnackBit</string>
+    <string name="app_name">SkillSwap</string>
+    <string name="title_activity_main">SkillSwap</string>
     <string name="package_name">com.webapp.skillswap</string>
     <string name="custom_url_scheme">com.webapp.skillswap</string>
 </resources>

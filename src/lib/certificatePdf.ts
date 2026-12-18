@@ -104,7 +104,7 @@ function drawSeal(
   ctx.fillStyle = '#FFFDF9';
   ctx.textAlign = 'center';
   ctx.font = '700 20px Georgia, serif';
-  ctx.fillText('KNACKBIT', cx, cy - 10);
+  ctx.fillText('SKILLSWAP', cx, cy - 10);
   ctx.font = '600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   ctx.fillText(revoked ? 'REVOKED' : 'VERIFIED', cx, cy + 16);
   ctx.font = '500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -183,7 +183,7 @@ export async function renderCertificateToCanvas(cert: Certificate): Promise<HTML
     }
   }
 
-  // 3. Brand Header (KnackBit Logo + Wordmark)
+  // 3. Brand Header (SkillSwap Logo + Wordmark)
   const logoImg = await loadLogoImage();
   const brandY = 175;
   ctx.save();
@@ -207,13 +207,13 @@ export async function renderCertificateToCanvas(cert: Certificate): Promise<HTML
     ctx.fillStyle = '#FFFDF9';
     ctx.font = '700 28px Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText('K', W / 2 - 128, brandY - 2);
+    ctx.fillText('S', W / 2 - 128, brandY - 2);
   }
 
   ctx.textAlign = 'left';
   ctx.fillStyle = secondary;
   ctx.font = '700 48px Georgia, serif';
-  ctx.fillText('KnackBit', W / 2 - 76, brandY + 4);
+  ctx.fillText('SkillSwap', W / 2 - 76, brandY + 4);
   ctx.restore();
 
   // 4. Subtitle & Main Certificate Title
@@ -325,7 +325,7 @@ export async function renderCertificateToCanvas(cert: Certificate): Promise<HTML
   ctx.textAlign = 'right';
   ctx.fillStyle = secondary;
   ctx.font = 'italic 700 34px Georgia, serif';
-  ctx.fillText(cert.issuerName || 'KnackBit Academy', W - 170, footerLineY - 22);
+  ctx.fillText(cert.issuerName || 'SkillSwap Academy', W - 170, footerLineY - 22);
 
   ctx.strokeStyle = '#C9B9A3';
   ctx.lineWidth = 2;
@@ -336,7 +336,7 @@ export async function renderCertificateToCanvas(cert: Certificate): Promise<HTML
 
   ctx.fillStyle = '#5E5044';
   ctx.font = '600 20px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  ctx.fillText((cert.issuerTitle || 'Verified KnackBit Credential').toUpperCase(), W - 170, footerLineY + 34);
+  ctx.fillText((cert.issuerTitle || 'Verified SkillSwap Credential').toUpperCase(), W - 170, footerLineY + 34);
 
   ctx.fillStyle = '#6E5F50';
   ctx.font = '500 20px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -368,7 +368,7 @@ function buildSafeCertificateBasename(cert: Certificate): string {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 48) || 'course';
-  return `knackbit-${safeCourse}-${cert.certificateCode}`;
+  return `skillswap-${safeCourse}-${cert.certificateCode}`;
 }
 
 export async function renderCertificatePngBlob(cert: Certificate): Promise<Blob> {
@@ -409,10 +409,10 @@ export async function downloadCertificatePdf(cert: Certificate): Promise<void> {
   });
 
   pdf.setProperties({
-    title: `${cert.courseTitle} — KnackBit Certificate (${cert.certificateCode})`,
+    title: `${cert.courseTitle} — SkillSwap Certificate (${cert.certificateCode})`,
     subject: `Course Completion Certificate for ${cert.studentName}`,
-    author: cert.issuerName || 'KnackBit',
-    creator: 'KnackBit Certificate Engine',
+    author: cert.issuerName || 'SkillSwap',
+    creator: 'SkillSwap Certificate Engine',
   });
 
   pdf.addImage(dataUrl, 'PNG', 0, 0, 297, 210, undefined, 'FAST');

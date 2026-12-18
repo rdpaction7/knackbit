@@ -101,17 +101,17 @@ export function NativeGoogleAuthBridge() {
       <div className="lg-modal w-full max-w-md p-7 text-center sm:p-8">
         <img
           src="/favicon.png"
-          alt="KnackBit Logo"
+          alt="SkillSwap Logo"
           width={64}
           height={64}
           decoding="async"
           className="mx-auto h-16 w-16 rounded-2xl border border-[#E2D8C8] object-cover shadow-sm"
         />
         <h1 className="mt-4 font-serif-display text-2xl font-semibold text-[#231B15]">
-          Sign in to KnackBit
+          Sign in to SkillSwap
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-[#5E5044]">
-          Choose one of your Google accounts to continue in the KnackBit Android app.
+          Choose one of your Google accounts to continue in the SkillSwap Android app.
         </p>
 
         {errorMsg && (
@@ -126,7 +126,7 @@ export function NativeGoogleAuthBridge() {
               href={returnUrl}
               className="inline-flex w-full items-center justify-center rounded-full bg-[#231B15] px-4 py-3 text-sm font-medium text-[#FAF7F2] transition-colors hover:bg-[#3A2E25]"
             >
-              Open KnackBit App
+              Open SkillSwap App
             </a>
             <p className="text-xs text-[#847566]">
               Signed in! Tap above if you were not returned to the app automatically.

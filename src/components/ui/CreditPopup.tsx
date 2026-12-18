@@ -55,7 +55,7 @@ export function CreditPopup({ open, onClose }: CreditPopupProps) {
             </div>
 
             <p className="mt-4 text-xs font-medium uppercase tracking-[0.18em] text-[#8C6239]">
-              KnackBit Credits
+              SkillSwap Credits
             </p>
 
             <h2
@@ -68,7 +68,7 @@ export function CreditPopup({ open, onClose }: CreditPopupProps) {
             <div className="mx-auto mt-3.5 h-px w-16 bg-[#E2D8C8]" />
 
             <p className="mt-3 text-sm text-[#5E5044]">
-              Thank you for visiting KnackBit!
+              Thank you for visiting SkillSwap!
             </p>
 
             <button

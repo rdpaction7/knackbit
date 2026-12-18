@@ -90,8 +90,14 @@ export function isSafeHttpsUrl(raw: string): boolean {
 
 export function isSafeMediaUrl(raw: string): boolean {
   const trimmed = raw.trim();
-  // Permit first-party static assets inside public/assets/
-  if (trimmed.startsWith('/assets/') && !trimmed.includes('..')) {
+  // Permit first-party static assets inside public/assets/ and root brand assets
+  if (
+    (trimmed.startsWith('/assets/') ||
+      trimmed === '/favicon.png' ||
+      trimmed.startsWith('/favicon') ||
+      trimmed === '/apple-touch-icon.png') &&
+    !trimmed.includes('..')
+  ) {
     return true;
   }
   return isSafeHttpsUrl(trimmed);

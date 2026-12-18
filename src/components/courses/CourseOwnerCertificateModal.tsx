@@ -331,11 +331,11 @@ export function CourseOwnerCertificateModal({
               Course Certificate Status:{' '}
               {certificatesEnabled ? (
                 <span className="inline-flex items-center gap-1 font-semibold text-[#324028]">
-                  <ShieldCheck className="h-3.5 w-3.5" /> Enabled by KnackBit Admin
+                  <ShieldCheck className="h-3.5 w-3.5" /> Enabled by SkillSwap Admin
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 font-semibold text-[#A1452C]">
-                  <ShieldAlert className="h-3.5 w-3.5" /> Disabled by KnackBit Admin
+                  <ShieldAlert className="h-3.5 w-3.5" /> Disabled by SkillSwap Admin
                 </span>
               )}
             </span>

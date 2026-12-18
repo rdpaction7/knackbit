@@ -15,7 +15,7 @@ const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-knackbit-edge-secret, x-firebase-token',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-skillswap-edge-secret, x-knackbit-edge-secret, x-firebase-token',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
@@ -87,7 +87,11 @@ Deno.serve(async (req: Request) => {
   }
 
   const expectedEdgeSecret = (Deno.env.get('FUNCTION_EDGE_SECRET') || Deno.env.get('SUPABASE_EDGE_SECRET') || '').trim();
-  const providedEdgeSecret = (req.headers.get('x-knackbit-edge-secret') || '').trim();
+  const providedEdgeSecret = (
+    req.headers.get('x-skillswap-edge-secret') ||
+    req.headers.get('x-knackbit-edge-secret') ||
+    ''
+  ).trim();
   const trustedServerCall = Boolean(expectedEdgeSecret && constantTimeEqual(providedEdgeSecret, expectedEdgeSecret));
 
   let body: Record<string, unknown>;
@@ -216,8 +220,8 @@ Deno.serve(async (req: Request) => {
       certificate_code: certificateCode,
       course_id: courseId,
       user_id: userId,
-      student_name: String(cert.studentName || 'KnackBit Learner').slice(0, 120),
-      course_title: String(cert.courseTitle || 'KnackBit Course').slice(0, 160),
+      student_name: String(cert.studentName || 'SkillSwap Learner').slice(0, 120),
+      course_title: String(cert.courseTitle || 'SkillSwap Course').slice(0, 160),
       course_category: String(cert.courseCategory || '').slice(0, 100),
       creator_id: String(cert.creatorId || '').slice(0, 128),
       creator_name: String(cert.creatorName || '').slice(0, 120),
@@ -235,7 +239,7 @@ Deno.serve(async (req: Request) => {
       show_border: Boolean(cert.showBorder),
       completion_date: String(cert.completionDate || '').slice(0, 32),
       revoked: Boolean(cert.revoked),
-      verify_url: `https://knackbit.is-a.dev/verify/${encodeURIComponent(certificateCode)}`,
+      verify_url: `https://skillswap.is-a.dev/verify/${encodeURIComponent(certificateCode)}`,
       synced_at: new Date().toISOString(),
     };
 

@@ -56,7 +56,7 @@ export function LandingPage({
     setDownloadingApk(true);
     try {
       await downloadSkillSwapApk();
-      showToast('Starting KnackBit Android APK download...', 'success');
+      showToast('Starting SkillSwap Android APK download...', 'success');
     } catch {
       showToast('Could not start APK download. Please try again.', 'error');
     } finally {
@@ -78,13 +78,13 @@ export function LandingPage({
         >
           <div>
             <p className="text-xs font-medium tracking-wide text-[#8C6239]">
-              KnackBit · Skill Exchange · Curated Courses · Peer Studio
+              SkillSwap · Skill Exchange · Curated Courses · Peer Studio
             </p>
             <h1 className="font-serif-display mt-4 text-balance text-4xl font-semibold leading-[1.1] tracking-tight text-[#231B15] sm:text-5xl">
               Trade what you know. Publish what you build.
             </h1>
             <p className="mt-4 max-w-lg text-base leading-relaxed text-[#5E5044]">
-              KnackBit helps learners and creators swap skills directly at zero cost, explore open courses, and earn SkillCoins.
+              SkillSwap helps learners and creators swap skills directly at zero cost, explore open courses, and earn SkillCoins.
             </p>
           </div>
 
@@ -162,7 +162,7 @@ export function LandingPage({
           >
             <img
               src={GENERATED_IMAGES.heroAtelier}
-              alt="Creators and learners collaborating around a sunlit travertine table in the KnackBit studio"
+              alt="Creators and learners collaborating around a sunlit travertine table in the SkillSwap studio"
               width={1200}
               height={670}
               referrerPolicy="no-referrer"
@@ -238,7 +238,7 @@ export function LandingPage({
               >
                 <img
                   src={course.thumbnailUrl || GENERATED_IMAGES.designCraft}
-                  alt={`${course.title} — ${course.category} course on KnackBit`}
+                  alt={`${course.title} — ${course.category} course on SkillSwap`}
                   width={960}
                   height={717}
                   referrerPolicy="no-referrer"
@@ -351,7 +351,7 @@ export function LandingPage({
                 <div className="flex items-center gap-3.5">
                   <img
                     src={m.avatarUrl}
-                    alt={`${m.displayName}, ${m.location || 'KnackBit'} mentor`}
+                    alt={`${m.displayName}, ${m.location || 'SkillSwap'} mentor`}
                     width={44}
                     height={44}
                     referrerPolicy="no-referrer"

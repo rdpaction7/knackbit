@@ -81,7 +81,7 @@ const CertificateVerifyPage = lazy(() =>
 function PageFallback() {
   return (
     <div className="mx-auto max-w-7xl px-4 py-16 text-center text-sm text-[#5E5044]">
-      Loading KnackBit view...
+      Loading SkillSwap view...
     </div>
   );
 }
@@ -98,14 +98,14 @@ export const SKILLSWAP_CONFIG_PLACEHOLDERS = {
 
 registerSkillSwapConfig(SKILLSWAP_CONFIG_PLACEHOLDERS);
 
-// KnackBit Dual-Repo GitHub Releases Storage configuration:
+// SkillSwap Dual-Repo GitHub Releases Storage configuration:
 // - Public assets (course thumbnails, member avatars, certificate PNG images) are saved inside
-//   `thumbnailsRepo` ('Skillswpa') GitHub Releases (`knackbit-thumbnails`, `knackbit-avatars`, `knackbit-certificates`)
+//   `thumbnailsRepo` ('Skillswpa') GitHub Releases (`skillswap-thumbnails`, `skillswap-avatars`, `skillswap-certificates`)
 // - Private course materials (videos, audio, PDFs, ZIPs) are saved inside `privateCourseRepo` ('course')
 //   GitHub Releases (`course-<id>`) behind Firebase + purchase verification
 // - Both repositories automatically roll over to a new `-v2`, `-v3`, ... release once 1,000 assets are reached
 // - Configure the actual GitHub PAT secret (with access to both repos) as `GITHUB_SECRET_TOKEN` in Vercel
-export const KNACKBIT_PRIVATE_COURSE_PLACEHOLDERS = {
+export const SKILLSWAP_PRIVATE_COURSE_PLACEHOLDERS = {
   githubOwner: 'rdpaction7',
   thumbnailsRepo: 'Skillswpa',
   thumbnailsBranch: 'main',
@@ -119,21 +119,21 @@ export const KNACKBIT_PRIVATE_COURSE_PLACEHOLDERS = {
   firestoreDatabaseId: 'ai-studio-remixuntitled-0d0760a3-b643-46f1-8338-81d53b6611b0',
 } as const;
 
-registerPrivateCourseConfig(KNACKBIT_PRIVATE_COURSE_PLACEHOLDERS);
+registerPrivateCourseConfig(SKILLSWAP_PRIVATE_COURSE_PLACEHOLDERS);
 
-// KnackBit Certificate metadata & Suspended Users sync runs via Supabase RPC (reads) + Edge Function (writes),
-// while rendered certificate PNG images are archived to `Skillswpa` GitHub Releases (`knackbit-certificates`):
-export const KNACKBIT_CERTIFICATE_PLACEHOLDERS = {
+// SkillSwap Certificate metadata & Suspended Users sync runs via Supabase RPC (reads) + Edge Function (writes),
+// while rendered certificate PNG images are archived to `Skillswpa` GitHub Releases (`skillswap-certificates`):
+export const SKILLSWAP_CERTIFICATE_PLACEHOLDERS = {
   githubOwner: 'rdpaction7',
   certificateRepo: 'Skillswpa',
-  releaseTag: 'knackbit-certificates',
-  releaseName: 'KnackBit Verified Certificates',
+  releaseTag: 'skillswap-certificates',
+  releaseName: 'SkillSwap Verified Certificates',
   vercelApiBaseUrl: '',
   vercelTokenEnvName: 'GITHUB_SECRET_TOKEN',
   githubPatPlaceholder: 'YOUR_GITHUB_SECRET_TOKEN',
 } as const;
 
-registerCertificateStorageConfig(KNACKBIT_CERTIFICATE_PLACEHOLDERS);
+registerCertificateStorageConfig(SKILLSWAP_CERTIFICATE_PLACEHOLDERS);
 
 function SkillSwapShell() {
   const {

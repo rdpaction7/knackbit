@@ -34,7 +34,7 @@ export function EmailVerificationModal() {
       }
       await refreshUserData();
       if (user.emailVerified) {
-        showToast('Email successfully verified! Welcome to KnackBit.', 'success');
+        showToast('Email successfully verified! Welcome to SkillSwap.', 'success');
       } else {
         showToast('Email not verified yet. Please click the link in the email we sent you.', 'info');
       }

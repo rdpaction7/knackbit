@@ -121,11 +121,11 @@ function CertificateInnerContent({
 }) {
   return (
     <div className="relative z-10 flex flex-col items-center">
-      {/* KnackBit Branding Header */}
+      {/* SkillSwap Branding Header */}
       <div className="inline-flex items-center gap-2.5">
         <img
           src="/favicon.png"
-          alt="KnackBit crest"
+          alt="SkillSwap crest"
           width={compact ? 26 : 34}
           height={compact ? 26 : 34}
           style={{ borderColor: accent }}
@@ -137,7 +137,7 @@ function CertificateInnerContent({
             compact ? 'text-base sm:text-lg' : 'text-lg sm:text-2xl'
           }`}
         >
-          KnackBit
+          SkillSwap
         </span>
       </div>
 
@@ -253,7 +253,7 @@ function CertificateInnerContent({
             {certificate.issuerTitle}
           </p>
           <p className="mt-1 truncate text-[10px] text-[#847566]">
-            Verify: knackbit.is-a.dev/verify/{certificate.certificateCode}
+            Verify: skillswap.is-a.dev/verify/{certificate.certificateCode}
           </p>
         </div>
       </div>

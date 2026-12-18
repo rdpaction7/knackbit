@@ -322,7 +322,7 @@ export function CourseFilesManager({
               <span>Private Course Files &amp; Downloads</span>
             </p>
             <p className="mt-0.5 text-[11px] leading-relaxed text-[#5E5044]">
-              Sign in with your KnackBit account to verify course access and download course ZIPs, PDFs, or videos.
+              Sign in with your SkillSwap account to verify course access and download course ZIPs, PDFs, or videos.
             </p>
           </div>
           {onOpenAuth && (

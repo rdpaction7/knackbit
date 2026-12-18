@@ -701,7 +701,7 @@ export function CourseClassroomModal({
       const result = await markLessonCompletedAndMaybeIssueCertificate({
         course,
         userId,
-        studentName: studentName || viewerLabel || 'KnackBit Learner',
+        studentName: studentName || viewerLabel || 'SkillSwap Learner',
         lessonId: lesson.id,
         totalLessons: totalLessonsCount,
         markCompleted: nextCompleted,
@@ -735,7 +735,7 @@ export function CourseClassroomModal({
       const cert = await claimCompletedCourseCertificate({
         course,
         userId,
-        studentName: studentName || viewerLabel || 'KnackBit Learner',
+        studentName: studentName || viewerLabel || 'SkillSwap Learner',
       });
       if (cert) {
         setEarnedCert(cert);
@@ -1021,7 +1021,7 @@ export function CourseClassroomModal({
                         Lesson {activeLesson.order} is Locked
                       </h4>
                       <p className="mt-1 max-w-md text-sm text-[#5E5044]">
-                        Enroll in this course to stream Lesson {activeLesson.order} and all study guides directly inside KnackBit.
+                        Enroll in this course to stream Lesson {activeLesson.order} and all study guides directly inside SkillSwap.
                       </p>
                       {course.status === 'approved' && (
                         <button
@@ -1391,7 +1391,7 @@ export function CourseClassroomModal({
                     </div>
                   ) : !userId || isDemo ? (
                     <p className="mt-1 leading-relaxed text-[#5E5044]">
-                      Sign in and complete all {lessons.length} lesson{lessons.length === 1 ? '' : 's'} to earn your verified KnackBit certificate.
+                      Sign in and complete all {lessons.length} lesson{lessons.length === 1 ? '' : 's'} to earn your verified SkillSwap certificate.
                     </p>
                   ) : (
                     <p className="mt-1 leading-relaxed text-[#5E5044]">
@@ -1408,7 +1408,7 @@ export function CourseClassroomModal({
                   <span>Protected In-Website Learning</span>
                 </div>
                 <p className="mt-1 leading-relaxed">
-                  All course videos, guides, and visual plates stream directly inside KnackBit without file downloads.
+                  All course videos, guides, and visual plates stream directly inside SkillSwap without file downloads.
                 </p>
               </div>
             </aside>

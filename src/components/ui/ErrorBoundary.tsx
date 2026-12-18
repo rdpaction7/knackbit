@@ -28,7 +28,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
               onClick={() => window.location.reload()}
               className="mt-6 rounded-lg bg-[#231B15] px-4 py-2 text-sm font-medium text-white hover:bg-[#3A2E25]"
             >
-              Reload KnackBit
+              Reload SkillSwap
             </button>
           </div>
         </div>

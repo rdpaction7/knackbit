@@ -644,7 +644,7 @@ export function AdminConsolePage() {
               <div className="flex items-center justify-between border-b border-white/10 pb-3">
                 <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#D8CBB8]">
                   <Terminal className="h-4 w-4 shrink-0 text-[#C69C6D]" />
-                  <span className="truncate">KnackBit Admin Terminal</span>
+                  <span className="truncate">SkillSwap Admin Terminal</span>
                 </div>
                 <button
                   type="button"

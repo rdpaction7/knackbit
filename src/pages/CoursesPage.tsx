@@ -343,7 +343,7 @@ export function CoursesPage({
             Course Marketplace
           </h1>
           <p className="mt-1 text-sm text-[#5E5044]">
-            Free open courses and creator-published classes on KnackBit (1–50 SkillCoins), or{' '}
+            Free open courses and creator-published classes on SkillSwap (1–50 SkillCoins), or{' '}
             <a
               href="/discover"
               onClick={(e) => navigateSpaLink(e, '/discover')}
@@ -876,7 +876,7 @@ export function CoursesPage({
           isPlatformOwner={isOwner}
           isDemo={isDemo}
           userId={user?.uid || null}
-          studentName={profile?.displayName || user?.displayName || user?.email?.split('@')[0] || 'KnackBit Learner'}
+          studentName={profile?.displayName || user?.displayName || user?.email?.split('@')[0] || 'SkillSwap Learner'}
           viewerLabel={profile?.username || profile?.displayName || user?.email?.split('@')[0] || 'member'}
           walletBalance={wallet?.balance ?? 0}
           onClose={() => {
@@ -1452,7 +1452,7 @@ function CourseCreatorModal({
           </div>
         )}
         <p className="mt-1 pr-6 text-xs leading-relaxed text-[#5E5044]">
-          Build structured lessons (Lesson 1, Lesson 2, ...) that stream directly inside KnackBit with protected playback—no file downloads needed.
+          Build structured lessons (Lesson 1, Lesson 2, ...) that stream directly inside SkillSwap with protected playback—no file downloads needed.
         </p>
 
         {requiresChangeApproval && (
@@ -1468,7 +1468,7 @@ function CourseCreatorModal({
 
         {storageReady === false && (
           <div className="mt-3 rounded-lg border border-[#8C6239]/30 bg-[#F3EDE2] px-3.5 py-2.5 text-xs text-[#5E5044]">
-            KnackBit Cloud Media Storage is currently initializing. You can write text lessons now or retry media uploads shortly.
+            SkillSwap Cloud Media Storage is currently initializing. You can write text lessons now or retry media uploads shortly.
           </div>
         )}
 
@@ -1569,7 +1569,7 @@ function CourseCreatorModal({
                 <div className="flex min-w-0 items-center gap-3">
                   <img
                     src={thumbnailUrl || GENERATED_IMAGES.designCraft}
-                    alt={title ? `Course cover preview for ${title}` : 'Course cover image preview on KnackBit'}
+                    alt={title ? `Course cover preview for ${title}` : 'Course cover image preview on SkillSwap'}
                     referrerPolicy="no-referrer"
                     className="h-14 w-20 shrink-0 rounded-md border border-[#E2D8C8] bg-[#F3EDE2] object-cover"
                   />
@@ -1674,7 +1674,7 @@ function CourseCreatorModal({
                   Course Lessons ({lessons.length})
                 </p>
                 <p className="text-[11px] text-[#5E5044]">
-                  Add Lesson 1, Lesson 2, and beyond. Everything renders natively inside your KnackBit classroom.
+                  Add Lesson 1, Lesson 2, and beyond. Everything renders natively inside your SkillSwap classroom.
                 </p>
               </div>
               <button

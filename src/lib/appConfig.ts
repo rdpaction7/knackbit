@@ -55,8 +55,8 @@ export interface CertificateStorageConfig {
 let activeCertificateConfig: CertificateStorageConfig = {
   githubOwner: 'YOUR_GITHUB_OWNER',
   certificateRepo: 'YOUR_CERTIFICATE_REPO',
-  releaseTag: 'knackbit-certificates',
-  releaseName: 'KnackBit Verified Certificates',
+  releaseTag: 'skillswap-certificates',
+  releaseName: 'SkillSwap Verified Certificates',
   vercelApiBaseUrl: '',
   vercelTokenEnvName: 'GITHUB_SECRET_TOKEN',
   githubPatPlaceholder: 'YOUR_GITHUB_SECRET_TOKEN',

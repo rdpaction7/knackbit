@@ -51,7 +51,7 @@ export function SuspendedAccountScreen({
         </h1>
 
         <p className="mt-3 text-sm leading-relaxed text-[#5E5044]">
-          Access to KnackBit has been suspended for{' '}
+          Access to SkillSwap has been suspended for{' '}
           <span className="font-medium text-[#231B15]">{resolvedName}</span> ({resolvedEmail}).
           While suspended, browsing, messaging, enrollments, course uploads, rewards, and profile actions are disabled.
         </p>

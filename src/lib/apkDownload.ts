@@ -122,7 +122,7 @@ function triggerInvisibleIframeDownload(url: string): void {
  */
 export async function downloadSkillSwapApk(): Promise<{ proxied: true }> {
   const proxyUrl = resolveApkProxyUrl();
-  const requestUrl = `${proxyUrl}?file=knackbit.apk`;
+  const requestUrl = `${proxyUrl}?file=skillswap.apk`;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 6000);
   try {
@@ -135,7 +135,7 @@ export async function downloadSkillSwapApk(): Promise<{ proxied: true }> {
     const ct = (probe.headers.get('content-type') || '').toLowerCase();
 
     if (!probe.ok || ct.includes('text/html')) {
-      throw new Error('KnackBit Android APK package is temporarily unavailable.');
+      throw new Error('SkillSwap Android APK package is temporarily unavailable.');
     }
 
     triggerInvisibleIframeDownload(requestUrl);

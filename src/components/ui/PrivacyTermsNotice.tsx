@@ -27,7 +27,7 @@ export function PrivacyTermsNotice({
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs leading-relaxed text-[#5E5044]">
-              Welcome to <span className="font-medium text-[#231B15]">knackbit.is-a.dev</span>. Review our Privacy Policy and Terms of Service before getting started.
+              Welcome to <span className="font-medium text-[#231B15]">skillswap.is-a.dev</span>. Review our Privacy Policy and Terms of Service before getting started.
             </p>
 
             <div className="flex shrink-0 items-center gap-2">

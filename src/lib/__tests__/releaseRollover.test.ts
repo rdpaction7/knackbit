@@ -16,40 +16,40 @@ function makeAssets(count: number): Array<{ id: number; name: string }> {
 }
 
 assert.equal(MAX_GITHUB_RELEASE_ASSETS, 1000);
-assert.equal(parseReleaseBucketNumber('knackbit-thumbnails', 'knackbit-thumbnails'), 1);
-assert.equal(parseReleaseBucketNumber('knackbit-thumbnails-v2', 'knackbit-thumbnails'), 2);
-assert.equal(parseReleaseBucketNumber('knackbit-thumbnails-v14', 'knackbit-thumbnails'), 14);
-assert.equal(parseReleaseBucketNumber('other-release-v2', 'knackbit-thumbnails'), null);
+assert.equal(parseReleaseBucketNumber('skillswap-thumbnails', 'skillswap-thumbnails'), 1);
+assert.equal(parseReleaseBucketNumber('skillswap-thumbnails-v2', 'skillswap-thumbnails'), 2);
+assert.equal(parseReleaseBucketNumber('skillswap-thumbnails-v14', 'skillswap-thumbnails'), 14);
+assert.equal(parseReleaseBucketNumber('other-release-v2', 'skillswap-thumbnails'), null);
 assert.equal(buildRolloverTagName('course-abc', 1), 'course-abc');
 assert.equal(buildRolloverTagName('course-abc', 2), 'course-abc-v2');
 
 // 1. Empty releases list creates baseTag
-const emptyDecision = selectReleaseOrNextTag([], 'knackbit-thumbnails');
+const emptyDecision = selectReleaseOrNextTag([], 'skillswap-thumbnails');
 assert.equal(emptyDecision.action, 'create');
 if (emptyDecision.action === 'create') {
-  assert.equal(emptyDecision.targetTag, 'knackbit-thumbnails');
+  assert.equal(emptyDecision.targetTag, 'skillswap-thumbnails');
   assert.equal(emptyDecision.bucketNumber, 1);
 }
 
 // 2. Release with 999 items is still reused for the 1000th item
 const underLimit: ReleaseSummaryLike[] = [
-  { id: 10, tag_name: 'knackbit-thumbnails', draft: false, assets: makeAssets(999) },
+  { id: 10, tag_name: 'skillswap-thumbnails', draft: false, assets: makeAssets(999) },
 ];
-const reuseDecision = selectReleaseOrNextTag(underLimit, 'knackbit-thumbnails');
+const reuseDecision = selectReleaseOrNextTag(underLimit, 'skillswap-thumbnails');
 assert.equal(reuseDecision.action, 'reuse');
 if (reuseDecision.action === 'reuse') {
-  assert.equal(reuseDecision.release.tag_name, 'knackbit-thumbnails');
+  assert.equal(reuseDecision.release.tag_name, 'skillswap-thumbnails');
   assert.equal(reuseDecision.currentAssetCount, 999);
 }
 
 // 3. Release hitting 1000 items auto-creates -v2
 const atLimit: ReleaseSummaryLike[] = [
-  { id: 10, tag_name: 'knackbit-thumbnails', draft: false, assets: makeAssets(1000) },
+  { id: 10, tag_name: 'skillswap-thumbnails', draft: false, assets: makeAssets(1000) },
 ];
-const rolloverDecision = selectReleaseOrNextTag(atLimit, 'knackbit-thumbnails');
+const rolloverDecision = selectReleaseOrNextTag(atLimit, 'skillswap-thumbnails');
 assert.equal(rolloverDecision.action, 'create');
 if (rolloverDecision.action === 'create') {
-  assert.equal(rolloverDecision.targetTag, 'knackbit-thumbnails-v2');
+  assert.equal(rolloverDecision.targetTag, 'skillswap-thumbnails-v2');
   assert.equal(rolloverDecision.bucketNumber, 2);
 }
 

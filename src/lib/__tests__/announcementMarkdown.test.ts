@@ -88,7 +88,7 @@ test('getPageFromPathname & getPathnameForPage handle /privacy and /terms cleanl
   assert.ok(LEGAL_NOTICE_STORAGE_KEY.length > 0);
 
   const legalPageSrc = fs.readFileSync(path.resolve('src/pages/LegalPage.tsx'), 'utf8');
-  assert.ok(legalPageSrc.includes('knackbit.is-a.dev'));
+  assert.ok(legalPageSrc.includes('skillswap.is-a.dev'));
 });
 
 test('parseMarkdownBlocks parses headings, lists, blockquotes, code blocks, and inline formatting', () => {

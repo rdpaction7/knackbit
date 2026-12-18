@@ -38,10 +38,10 @@ function syncCanonical(href: string | null) {
 
 function syncStructuredData(page: AppPage) {
   if (typeof document === 'undefined') return;
-  let script = document.getElementById('knackbit-ld-json') as HTMLScriptElement | null;
+  let script = document.getElementById('skillswap-ld-json') as HTMLScriptElement | null;
   if (!script) {
     script = document.createElement('script');
-    script.id = 'knackbit-ld-json';
+    script.id = 'skillswap-ld-json';
     script.type = 'application/ld+json';
     document.head.appendChild(script);
   }

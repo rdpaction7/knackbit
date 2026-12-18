@@ -5984,7 +5984,7 @@ export const EMBEDDED_COURSE_LESSONS: Record<string, CourseLesson[]> = Object.fr
       altMediaUrl: '',
       filename: '',
       durationLabel: '10 min practice',
-      notes: `Hands-On Assignment:\n${seed.exercisePrompt}\n\nSelf-Critique Checklist:\n[ ] Did you apply "${seed.steps[0]}"?\n[ ] Does your output satisfy the reference parameters (${seed.plateMetrics.slice(0, 2).join(', ')})?\n[ ] Have you reviewed clarity and structure before trading feedback on KnackBit Discover?`,
+      notes: `Hands-On Assignment:\n${seed.exercisePrompt}\n\nSelf-Critique Checklist:\n[ ] Did you apply "${seed.steps[0]}"?\n[ ] Does your output satisfy the reference parameters (${seed.plateMetrics.slice(0, 2).join(', ')})?\n[ ] Have you reviewed clarity and structure before trading feedback on SkillSwap Discover?`,
       isFreePreview: true,
       assets: [
         {

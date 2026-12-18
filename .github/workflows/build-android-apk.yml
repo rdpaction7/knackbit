@@ -1,4 +1,4 @@
-name: Build KnackBit Android APK
+name: Build SkillSwap Android APK
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional GitHub Release tag to upload knackbit.apk (e.g. V200). Leave blank to upload as a workflow artifact only.'
+        description: 'Optional GitHub Release tag to upload skillswap.apk (e.g. V200). Leave blank to upload as a workflow artifact only.'
         required: false
         default: ''
 
@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build KnackBit Android APK
+    name: Build SkillSwap Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -92,37 +92,37 @@ jobs:
               echo "Release APK not found under app/build/outputs/apk/release"
               exit 1
             fi
-            cp "$APK_CANDIDATE" ../knackbit.apk
+            cp "$APK_CANDIDATE" ../skillswap.apk
             rm -f app/release-keystore.jks
           else
             echo "No release keystore secrets configured; building installable Debug APK..."
             ./gradlew assembleDebug --no-daemon
-            cp app/build/outputs/apk/debug/app-debug.apk ../knackbit.apk
+            cp app/build/outputs/apk/debug/app-debug.apk ../skillswap.apk
           fi
 
       - name: Print APK Signing SHA-1 & Package Info
         run: |
-          echo "### KnackBit Android APK Build" >> "$GITHUB_STEP_SUMMARY"
-          echo "- App Name: \`KnackBit\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "### SkillSwap Android APK Build" >> "$GITHUB_STEP_SUMMARY"
+          echo "- App Name: \`SkillSwap\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Package ID: \`com.webapp.skillswap\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Add the SHA-1 below to Firebase / Google Cloud Android OAuth client for native Google Account Picker:" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          keytool -printcert -jarfile knackbit.apk | grep -E "SHA1:|SHA256:" >> "$GITHUB_STEP_SUMMARY" || true
+          keytool -printcert -jarfile skillswap.apk | grep -E "SHA1:|SHA256:" >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          ls -lh knackbit.apk
+          ls -lh skillswap.apk
 
-      - name: Upload knackbit.apk Workflow Artifact
+      - name: Upload skillswap.apk Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: knackbit-apk
-          path: knackbit.apk
+          name: skillswap-apk
+          path: skillswap.apk
           retention-days: 30
 
-      - name: Publish KnackBit APK to GitHub Release (on tag push or manual release_tag)
+      - name: Publish SkillSwap APK to GitHub Release (on tag push or manual release_tag)
         if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.release_tag != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}
-          files: knackbit.apk
+          files: skillswap.apk
           overwrite_files: true
           generate_release_notes: true

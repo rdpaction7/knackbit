@@ -87,19 +87,19 @@ function mapSupabaseRpcRowToCertificate(row: SupabaseCertificateRow): Certificat
     id: row.certificate_code,
     certificateCode: row.certificate_code,
     userId: '',
-    studentName: row.student_name || 'KnackBit Learner',
+    studentName: row.student_name || 'SkillSwap Learner',
     courseId: row.course_id || '',
-    courseTitle: row.course_title || 'KnackBit Course',
+    courseTitle: row.course_title || 'SkillSwap Course',
     courseCategory: row.course_category || '',
     ...(row.creator_id ? { creatorId: row.creator_id } : {}),
-    creatorName: row.creator_name || 'KnackBit Instructor',
+    creatorName: row.creator_name || 'SkillSwap Instructor',
     templateId: row.template_id || '',
-    templateName: row.template_name || 'KnackBit Classic',
+    templateName: row.template_name || 'SkillSwap Classic',
     layoutStyle,
     title: row.title || 'Certificate of Completion',
     subtitle: row.subtitle || '',
     bodyText: row.body_text || '',
-    issuerName: row.issuer_name || 'KnackBit Academy',
+    issuerName: row.issuer_name || 'SkillSwap Academy',
     issuerTitle: row.issuer_title || '',
     accentColor: row.accent_color || '#8C6239',
     secondaryColor: row.secondary_color || '#231B15',
@@ -114,7 +114,7 @@ function mapSupabaseRpcRowToCertificate(row: SupabaseCertificateRow): Certificat
 
 /**
  * Reads a certificate by unique ID using Supabase RPC (`get_certificate_by_code`),
- * via the KnackBit API endpoint first and direct client RPC fallback if configured.
+ * via the SkillSwap API endpoint first and direct client RPC fallback if configured.
  */
 export async function verifyCertificateViaSupabaseRpc(
   certificateCode: string
@@ -156,7 +156,7 @@ export async function verifyCertificateViaSupabaseRpc(
 
 /**
  * Writes/updates a certificate record via Supabase Edge Function (`knackbit-sync`),
- * going through KnackBit's authenticated backend route first and direct Edge Function fallback if needed.
+ * going through SkillSwap's authenticated backend route first and direct Edge Function fallback if needed.
  */
 export async function syncCertificateToSupabase(
   cert: Certificate,

@@ -78,7 +78,7 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
             Free Peer Skill Swaps
           </h1>
           <p className="mt-2 text-sm text-[#5E5044]">
-            Sign in with your KnackBit account to send, accept, and coordinate direct skill exchanges at 0 SkillCoins.
+            Sign in with your SkillSwap account to send, accept, and coordinate direct skill exchanges at 0 SkillCoins.
           </p>
           <button
             type="button"

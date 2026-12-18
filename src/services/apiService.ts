@@ -332,7 +332,7 @@ function uploadViaBackendApi(
 
     xhr.onerror = () => {
       stopTimer();
-      reject(new Error('Network error while uploading file to KnackBit Storage.'));
+      reject(new Error('Network error while uploading file to SkillSwap Storage.'));
     };
     xhr.send(file);
   });

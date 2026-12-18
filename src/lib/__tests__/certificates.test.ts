@@ -17,11 +17,11 @@ import { getSeoForPath, isPrivateNoindexPath } from '../seoMeta.ts';
 // 1. Certificate code generation, custom prefix & format checks
 for (let i = 0; i < 20; i += 1) {
   const code = generateCertificateCode();
-  assert.ok(code.startsWith('KB-'), `Expected KB- prefix, got ${code}`);
+  assert.ok(code.startsWith('SS-'), `Expected SS- prefix, got ${code}`);
   assert.equal(isValidCertificateIdFormat(code), true, `Expected valid ID format for ${code}`);
 }
 assert.equal(normalizeCertificatePrefix('  typo!  '), 'TYPO');
-assert.equal(normalizeCertificatePrefix('x'), 'KB');
+assert.equal(normalizeCertificatePrefix('x'), 'SS');
 const customCode = generateCertificateCode('TYPO');
 assert.ok(customCode.startsWith('TYPO-'), `Expected TYPO- prefix, got ${customCode}`);
 assert.equal(isValidCertificateIdFormat(customCode), true);
@@ -29,24 +29,24 @@ assert.equal(isValidCertificateIdFormat('short'), false);
 assert.equal(isValidCertificateIdFormat('bad/code'), false);
 
 // 2. Input & URL normalization for verification lookup
-assert.equal(normalizeCertificateCodeInput('  KB-9X7K2M4P1Q  '), 'KB-9X7K2M4P1Q');
+assert.equal(normalizeCertificateCodeInput('  SS-9X7K2M4P1Q  '), 'SS-9X7K2M4P1Q');
 assert.equal(
-  normalizeCertificateCodeInput('https://knackbit.is-a.dev/verify/KB-9X7K2M4P1Q'),
-  'KB-9X7K2M4P1Q'
+  normalizeCertificateCodeInput('https://skillswap.is-a.dev/verify/SS-9X7K2M4P1Q'),
+  'SS-9X7K2M4P1Q'
 );
 assert.equal(
-  normalizeCertificateCodeInput('/verify?id=KB-9X7K2M4P1Q'),
-  'KB-9X7K2M4P1Q'
+  normalizeCertificateCodeInput('/verify?id=SS-9X7K2M4P1Q'),
+  'SS-9X7K2M4P1Q'
 );
 
 // 3. Routing & SEO verification constraints
 assert.equal(getPageFromPathname('/verify'), 'verify');
-assert.equal(getPageFromPathname('/verify/KB-ABCD1234EF'), 'verify');
-assert.equal(getVerifyCodeFromPath('/verify/KB-ABCD1234EF'), 'KB-ABCD1234EF');
-assert.equal(getVerifyCodeFromPath('/verify', '?id=KB-XYZ999'), 'KB-XYZ999');
+assert.equal(getPageFromPathname('/verify/SS-ABCD1234EF'), 'verify');
+assert.equal(getVerifyCodeFromPath('/verify/SS-ABCD1234EF'), 'SS-ABCD1234EF');
+assert.equal(getVerifyCodeFromPath('/verify', '?id=SS-XYZ999'), 'SS-XYZ999');
 assert.equal(isPrivateNoindexPath('/verify'), true);
-assert.equal(isPrivateNoindexPath('/verify/KB-ABCD1234EF'), true);
-assert.equal(getSeoForPath('/verify/KB-ABCD1234EF').indexable, false);
+assert.equal(isPrivateNoindexPath('/verify/SS-ABCD1234EF'), true);
+assert.equal(getSeoForPath('/verify/SS-ABCD1234EF').indexable, false);
 
 // 4. Strict completion gate
 assert.equal(isCourseProgressComplete([], 3), false);
@@ -84,7 +84,7 @@ assert.equal(releasePayload.certificateCode, 'TYPO-12345678');
 assert.equal(releasePayload.courseTitle, 'Editorial Grid Systems');
 assert.equal(releasePayload.courseCategory, 'Design');
 assert.equal(releasePayload.creatorId, 'creator_1');
-assert.equal(releasePayload.verifyUrl, 'https://knackbit.is-a.dev/verify/TYPO-12345678');
+assert.equal(releasePayload.verifyUrl, 'https://skillswap.is-a.dev/verify/TYPO-12345678');
 assert.equal('email' in releasePayload, false);
 
 console.log('certificates.test.ts: all assertions passed');

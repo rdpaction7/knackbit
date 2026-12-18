@@ -100,14 +100,14 @@ export function TopNav({
           >
             <img
               src="/favicon.png"
-              alt="KnackBit Logo"
+              alt="SkillSwap Logo"
               width={32}
               height={32}
               decoding="async"
               className="h-8 w-8 shrink-0 rounded-lg border border-[#E2D8C8] object-cover"
             />
             <span className="font-serif-display text-xl font-semibold tracking-tight text-[#231B15]">
-              KnackBit
+              SkillSwap
             </span>
           </a>
 
@@ -208,7 +208,7 @@ export function TopNav({
                 onClick={onOpenAuth}
                 className="whitespace-nowrap rounded-lg bg-[#231B15] px-4 py-1.5 text-sm font-medium text-[#FAF7F2] transition-colors hover:bg-[#3A2E25]"
               >
-                Join KnackBit
+                Join SkillSwap
               </button>
             )}
           </div>
@@ -239,14 +239,14 @@ export function TopNav({
         >
           <img
             src="/favicon.png"
-            alt="KnackBit Logo"
+            alt="SkillSwap Logo"
             width={34}
             height={34}
             decoding="async"
             className="h-8 w-8 shrink-0 rounded-full border border-white/60 object-cover shadow-xs"
           />
           <span className="font-serif-display text-lg font-semibold tracking-tight text-[#231B15] sm:text-xl">
-            KnackBit
+            SkillSwap
           </span>
         </a>
 
@@ -383,7 +383,7 @@ export function TopNav({
               onClick={onOpenAuth}
               className="shrink-0 whitespace-nowrap rounded-full bg-[#231B15] px-4 py-1.5 text-sm font-medium text-[#FAF7F2] transition-colors hover:bg-[#3A2E25] focus-visible:outline-2 focus-visible:outline-[#0066D6]"
             >
-              Join KnackBit
+              Join SkillSwap
             </button>
           )}
         </div>

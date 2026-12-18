@@ -2203,9 +2203,9 @@ async function startServer() {
 
     const createPayload = {
       tag_name: tagName,
-      name: idx <= 1 ? `KnackBit Storage (${baseTag})` : `KnackBit Storage (${baseTag}) · Part ${idx}`,
+      name: idx <= 1 ? `SkillSwap Storage (${baseTag})` : `SkillSwap Storage (${baseTag}) · Part ${idx}`,
       body: JSON.stringify({
-        managedBy: 'knackbit',
+        managedBy: 'skillswap',
         baseTag,
         bucketNumber: idx,
         maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
@@ -2236,8 +2236,8 @@ async function startServer() {
           method: 'PUT',
           headers,
           body: JSON.stringify({
-            message: 'Initialize KnackBit storage repository',
-            content: Buffer.from(`# KnackBit Storage (${cfg.repo})\n`).toString('base64'),
+            message: 'Initialize SkillSwap storage repository',
+            content: Buffer.from(`# SkillSwap Storage (${cfg.repo})\n`).toString('base64'),
           }),
         }
       );
@@ -2265,7 +2265,7 @@ async function startServer() {
     return parsed as unknown as GithubReleaseInfo;
   }
 
-  async function findOrRolloverRelease(cfg: StorageConfig, baseTag = 'knackbit-media'): Promise<GithubReleaseInfo> {
+  async function findOrRolloverRelease(cfg: StorageConfig, baseTag = 'skillswap-media'): Promise<GithubReleaseInfo> {
     const ghHeaders = {
       Authorization: `Bearer ${cfg.token}`,
       Accept: 'application/vnd.github+json',
@@ -2333,12 +2333,12 @@ async function startServer() {
 
     const baseTag =
       publicKindHeader === 'certificate'
-        ? 'knackbit-certificates'
+        ? 'skillswap-certificates'
         : publicKindHeader === 'avatar'
-        ? 'knackbit-avatars'
+        ? 'skillswap-avatars'
         : isPublicImage
-        ? 'knackbit-thumbnails'
-        : 'knackbit-private-media';
+        ? 'skillswap-thumbnails'
+        : 'skillswap-private-media';
 
     const cfg = resolveStorageConfig(req, isPublicImage ? 'public' : 'private');
     if (!cfg) {
@@ -2968,29 +2968,29 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // First-Party Android APK Proxy (Masks external host in browser URL bar)
   // ---------------------------------------------------------------------------
-  const KNACKBIT_APK_SOURCE_URL =
+  const SKILLSWAP_APK_SOURCE_URL =
     'https://github.com/rdpaction7/Skillswpa/releases/download/V200/knackbit.apk';
 
   const handleApkDownload = async (req: Request, res: Response) => {
     if (req.method === 'HEAD') {
       try {
-        let probe = await fetch(KNACKBIT_APK_SOURCE_URL, {
+        let probe = await fetch(SKILLSWAP_APK_SOURCE_URL, {
           method: 'HEAD',
           redirect: 'follow',
-          headers: { 'User-Agent': 'KnackBit-App-Downloader' },
+          headers: { 'User-Agent': 'SkillSwap-App-Downloader' },
         });
         if (probe.status === 405 || probe.status === 501) {
-          probe = await fetch(KNACKBIT_APK_SOURCE_URL, {
+          probe = await fetch(SKILLSWAP_APK_SOURCE_URL, {
             method: 'GET',
             redirect: 'follow',
-            headers: { 'User-Agent': 'KnackBit-App-Downloader', Range: 'bytes=0-0' },
+            headers: { 'User-Agent': 'SkillSwap-App-Downloader', Range: 'bytes=0-0' },
           });
         }
         if (!probe.ok) {
           return res.status(502).end();
         }
         res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-        res.setHeader('Content-Disposition', 'attachment; filename="knackbit.apk"');
+        res.setHeader('Content-Disposition', 'attachment; filename="skillswap.apk"');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         const len = probe.headers.get('content-length');
@@ -3002,20 +3002,20 @@ async function startServer() {
     }
 
     res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-    res.setHeader('Content-Disposition', 'attachment; filename="knackbit.apk"');
+    res.setHeader('Content-Disposition', 'attachment; filename="skillswap.apk"');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
 
     try {
-      const upstreamRes = await fetch(KNACKBIT_APK_SOURCE_URL, {
+      const upstreamRes = await fetch(SKILLSWAP_APK_SOURCE_URL, {
         method: 'GET',
         redirect: 'follow',
         headers: {
-          'User-Agent': 'KnackBit-App-Downloader',
+          'User-Agent': 'SkillSwap-App-Downloader',
         },
       });
       if (!upstreamRes.ok || !upstreamRes.body) {
-        return res.status(502).send('KnackBit APK is temporarily unavailable.');
+        return res.status(502).send('SkillSwap APK is temporarily unavailable.');
       }
       const contentLength = upstreamRes.headers.get('content-length');
       if (contentLength) {
@@ -3033,7 +3033,7 @@ async function startServer() {
       });
       return nodeStream.pipe(res);
     } catch {
-      return res.status(502).send('Unable to reach KnackBit APK download server.');
+      return res.status(502).send('Unable to reach SkillSwap APK download server.');
     }
   };
 

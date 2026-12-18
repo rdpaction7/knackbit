@@ -31,7 +31,7 @@ export function LegalPage({
           className="inline-flex items-center gap-1.5 text-sm font-medium text-[#5E5044] transition-colors hover:text-[#231B15]"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to KnackBit
+          Back to SkillSwap
         </a>
 
         <div
@@ -70,7 +70,7 @@ export function LegalPage({
 
       <header className="mt-8 border-b border-[#E2D8C8] pb-6">
         <p className="text-xs text-[#847566]">
-          <span>knackbit.is-a.dev</span>
+          <span>skillswap.is-a.dev</span>
           <span aria-hidden="true"> · </span>
           <span>Updated November 2026</span>
         </p>
@@ -79,8 +79,8 @@ export function LegalPage({
         </h1>
         <p className="mt-2.5 text-sm leading-relaxed text-[#5E5044]">
           {isPrivacy
-            ? 'How KnackBit collects, uses, and protects your information on knackbit.is-a.dev and the Android app.'
-            : 'Simple rules for learning, swapping skills, publishing courses, and using SkillCoins on knackbit.is-a.dev.'}
+            ? 'How SkillSwap collects, uses, and protects your information on skillswap.is-a.dev and the Android app.'
+            : 'Simple rules for learning, swapping skills, publishing courses, and using SkillCoins on skillswap.is-a.dev.'}
         </p>
       </header>
 
@@ -91,7 +91,7 @@ export function LegalPage({
               1. Information We Collect
             </h2>
             <p className="mt-2">
-              When you sign in or create an account on <span className="font-medium text-[#231B15]">knackbit.is-a.dev</span>, we store your display name, email address, username, optional bio/location, avatar image, skills offered and wanted, course enrollments, swap requests, and direct messages with swap partners.
+              When you sign in or create an account on <span className="font-medium text-[#231B15]">skillswap.is-a.dev</span>, we store your display name, email address, username, optional bio/location, avatar image, skills offered and wanted, course enrollments, swap requests, and direct messages with swap partners.
             </p>
           </section>
 
@@ -122,7 +122,7 @@ export function LegalPage({
               4. Infrastructure &amp; Third-Party Services
             </h2>
             <p className="mt-2">
-              KnackBit uses Google Firebase (Authentication and Cloud Firestore) for real-time database persistence and access rules, along with hosted media storage for course materials and avatars.
+              SkillSwap uses Google Firebase (Authentication and Cloud Firestore) for real-time database persistence and access rules, along with hosted media storage for course materials and avatars.
             </p>
           </section>
 
@@ -132,7 +132,7 @@ export function LegalPage({
             </h2>
             <p className="mt-2">
               You can update your profile details anytime from your Profile page or adjust visual preferences in Settings. To request account or data removal, contact a platform administrator through your profile support channels on{' '}
-              <span className="font-medium text-[#231B15]">knackbit.is-a.dev</span>.
+              <span className="font-medium text-[#231B15]">skillswap.is-a.dev</span>.
             </p>
           </section>
         </article>
@@ -143,7 +143,7 @@ export function LegalPage({
               1. Acceptance of Terms
             </h2>
             <p className="mt-2">
-              By accessing <span className="font-medium text-[#231B15]">knackbit.is-a.dev</span> or installing the KnackBit Android APK, you agree to these Terms of Service and our{' '}
+              By accessing <span className="font-medium text-[#231B15]">skillswap.is-a.dev</span> or installing the SkillSwap Android APK, you agree to these Terms of Service and our{' '}
               <a
                 href="/privacy"
                 onClick={(e) => {
@@ -176,7 +176,7 @@ export function LegalPage({
               3. Published Courses &amp; Ownership
             </h2>
             <p className="mt-2">
-              Creators retain ownership of the original lessons and materials they publish. By uploading a course, you grant KnackBit permission to display and stream it to enrolled users on the platform. Submitted courses may be reviewed by moderators before appearing publicly.
+              Creators retain ownership of the original lessons and materials they publish. By uploading a course, you grant SkillSwap permission to display and stream it to enrolled users on the platform. Submitted courses may be reviewed by moderators before appearing publicly.
             </p>
           </section>
 
@@ -185,7 +185,7 @@ export function LegalPage({
               4. SkillCoins Economy
             </h2>
             <p className="mt-2">
-              SkillCoins (SC) are virtual in-app learning credits used solely within KnackBit to unlock community courses and reward participation. SkillCoins have no monetary or cash value and cannot be exchanged for legal tender. Administrators may reverse or adjust balances in cases of abuse or technical error.
+              SkillCoins (SC) are virtual in-app learning credits used solely within SkillSwap to unlock community courses and reward participation. SkillCoins have no monetary or cash value and cannot be exchanged for legal tender. Administrators may reverse or adjust balances in cases of abuse or technical error.
             </p>
           </section>
 
@@ -194,8 +194,8 @@ export function LegalPage({
               5. Moderation &amp; Availability
             </h2>
             <p className="mt-2">
-              KnackBit is provided on an &ldquo;as is&rdquo; basis. Accounts or courses that violate these terms may be suspended or removed. Updates to these terms take effect when posted at{' '}
-              <span className="font-medium text-[#231B15]">knackbit.is-a.dev/terms</span>.
+              SkillSwap is provided on an &ldquo;as is&rdquo; basis. Accounts or courses that violate these terms may be suspended or removed. Updates to these terms take effect when posted at{' '}
+              <span className="font-medium text-[#231B15]">skillswap.is-a.dev/terms</span>.
             </p>
           </section>
         </article>

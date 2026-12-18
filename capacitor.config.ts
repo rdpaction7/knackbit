@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.webapp.skillswap',
-  appName: 'KnackBit',
+  appName: 'SkillSwap',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

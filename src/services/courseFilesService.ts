@@ -80,7 +80,7 @@ function getCourseFilesUrl(endpointPath: string): string {
 async function getFirebaseAuthToken(forceRefresh = false): Promise<string> {
   const user = auth?.currentUser;
   if (!user) {
-    throw new CourseFilesApiError(401, 'Please sign in with your KnackBit account first.', 'UNAUTHENTICATED');
+    throw new CourseFilesApiError(401, 'Please sign in with your SkillSwap account first.', 'UNAUTHENTICATED');
   }
   let token = await user.getIdToken(forceRefresh);
   if (!forceRefresh && user.emailVerified) {
@@ -509,7 +509,7 @@ export function useAuthorizedPrivateMediaUrl(
       setResolvedUrl('');
       setLoading(false);
       setUnauthenticated(true);
-      setError('Sign in with your KnackBit account to stream this protected course file.');
+      setError('Sign in with your SkillSwap account to stream this protected course file.');
       return;
     }
 

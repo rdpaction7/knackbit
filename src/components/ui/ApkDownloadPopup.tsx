@@ -31,7 +31,7 @@ export function ApkDownloadPopup({ open, onClose }: ApkDownloadPopupProps) {
     setDownloading(true);
     try {
       await downloadSkillSwapApk();
-      showToast('Starting KnackBit Android APK download...', 'success');
+      showToast('Starting SkillSwap Android APK download...', 'success');
       onClose();
     } catch {
       showToast('Could not start APK download. Please try again from Settings.', 'error');
@@ -76,7 +76,7 @@ export function ApkDownloadPopup({ open, onClose }: ApkDownloadPopupProps) {
             <div className="flex items-center gap-3.5 pr-8">
               <img
                 src="/favicon.png"
-                alt="KnackBit App Logo"
+                alt="SkillSwap App Logo"
                 width={48}
                 height={48}
                 decoding="async"
@@ -90,19 +90,19 @@ export function ApkDownloadPopup({ open, onClose }: ApkDownloadPopupProps) {
                   id="apk-popup-title"
                   className="font-serif-display text-xl font-semibold text-[#231B15]"
                 >
-                  Download KnackBit APK
+                  Download SkillSwap APK
                 </h2>
               </div>
             </div>
 
             <p className="mt-4 text-sm leading-relaxed text-[#5E5044]">
-              Install the official KnackBit Android app for instant peer messages, course notifications, and faster access to your SkillCoins wallet.
+              Install the official SkillSwap Android app for instant peer messages, course notifications, and faster access to your SkillCoins wallet.
             </p>
 
             <div className="mt-4 flex items-center gap-2 rounded-2xl border border-[#E2D8C8] bg-[#FAF7F2] px-3.5 py-2.5 text-xs text-[#5E5044]">
               <ShieldCheck className="h-4 w-4 shrink-0 text-[#4E5D42]" />
               <span>
-                Direct download (<span className="font-mono-tabular font-medium text-[#231B15]">knackbit.apk</span>) · You stay on KnackBit
+                Direct download (<span className="font-mono-tabular font-medium text-[#231B15]">skillswap.apk</span>) · You stay on SkillSwap
               </span>
             </div>
 

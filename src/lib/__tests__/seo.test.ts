@@ -46,28 +46,28 @@ test('index.html contains a single valid consolidated JSON-LD @graph with Organi
   assert.equal(new Set(ids).size, ids.length, 'No duplicate @id entries');
 
   const org = parsed['@graph'][0];
-  assert.equal(org.name, 'Knackbit');
+  assert.equal(org.name, 'SkillSwap');
   assert.equal(org.url, `${SITE_ORIGIN}/`);
   assert.equal('address' in org, false);
   assert.equal('sameAs' in org, false);
   assert.equal('aggregateRating' in org, false);
 
   const website = parsed['@graph'][1];
-  assert.equal(website.name, 'Knackbit');
-  assert.equal(website.alternateName, 'Knackbit');
+  assert.equal(website.name, 'SkillSwap');
+  assert.equal(website.alternateName, 'SkillSwap');
   assert.equal(website.url, `${SITE_ORIGIN}/`);
 
   const webpage = parsed['@graph'][2];
   assert.equal(webpage.url, `${SITE_ORIGIN}/`);
-  assert.equal(webpage.name, 'Knackbit – Learn, Create & Share Skills');
+  assert.equal(webpage.name, 'SkillSwap – Learn, Create & Share Skills');
 
-  assert.ok(html.includes('<title>Knackbit – Learn, Create &amp; Share Skills</title>'));
+  assert.ok(html.includes('<title>SkillSwap – Learn, Create &amp; Share Skills</title>'));
   assert.ok(
     html.includes(
-      '<meta name="description" content="Knackbit is a platform to discover skills, explore courses and learn from others." />'
+      '<meta name="description" content="SkillSwap is a platform to discover skills, explore courses and learn from others." />'
     )
   );
-  assert.ok(html.includes('<link rel="canonical" href="https://knackbit.is-a.dev/" />'));
+  assert.ok(html.includes('<link rel="canonical" href="https://skillswap.is-a.dev/" />'));
   assert.ok(html.includes('<link rel="icon" type="image/png" href="/favicon.png" />'));
 });
 
@@ -103,8 +103,8 @@ test('injectRouteSeoIntoHtml rewrites canonical, OG, Twitter, robots, and JSON-L
   const baseHtml = fs.readFileSync(path.resolve('index.html'), 'utf-8');
 
   const coursesHtml = injectRouteSeoIntoHtml(baseHtml, '/courses', '/courses');
-  assert.ok(coursesHtml.includes('<link rel="canonical" href="https://knackbit.is-a.dev/courses" />'));
-  assert.ok(coursesHtml.includes('<meta property="og:url" content="https://knackbit.is-a.dev/courses" />'));
+  assert.ok(coursesHtml.includes('<link rel="canonical" href="https://skillswap.is-a.dev/courses" />'));
+  assert.ok(coursesHtml.includes('<meta property="og:url" content="https://skillswap.is-a.dev/courses" />'));
   assert.ok(coursesHtml.includes('"@type":"ItemList"'));
 
   const adminHtml = injectRouteSeoIntoHtml(baseHtml, '/admin', '/admin');

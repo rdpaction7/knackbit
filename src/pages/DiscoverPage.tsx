@@ -218,7 +218,7 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
             Discover Skills &amp; Mentors
           </h1>
           <p className="mt-1 text-sm text-[#5E5044]">
-            Propose free peer-to-peer skill swaps on KnackBit—no SkillCoins required—or{' '}
+            Propose free peer-to-peer skill swaps on SkillSwap—no SkillCoins required—or{' '}
             <a
               href="/courses"
               onClick={(e) => navigateSpaLink(e, '/courses')}

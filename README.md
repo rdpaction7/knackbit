@@ -1,8 +1,8 @@
-# KnackBit
+# SkillSwap
 
-**Official URL:** [https://knackbit.is-a.dev/](https://knackbit.is-a.dev/)
+**Official URL:** [https://skillswap.is-a.dev/](https://skillswap.is-a.dev/)
 
-KnackBit is a peer-to-peer skill exchange community and online course marketplace where members trade skills directly at zero cost, browse 100+ free open courses, publish structured classes, earn SkillCoins, and collaborate via direct messaging.
+SkillSwap is a peer-to-peer skill exchange community and online course marketplace where members trade skills directly at zero cost, browse 100+ free open courses, publish structured classes, earn SkillCoins, and collaborate via direct messaging.
 
 ## Architecture Overview
 
@@ -29,7 +29,7 @@ npm install
 ### 2. Firebase Console Configuration
 1. Open the Firebase Console for project `skillswap-80174`.
 2. Go to **Authentication → Sign-in method** and enable **Email/Password** and **Google**.
-3. Under **Authentication → Settings → Authorized domains**, ensure `knackbit.is-a.dev` and your deployment preview domains are listed.
+3. Under **Authentication → Settings → Authorized domains**, ensure `skillswap.is-a.dev` and your deployment preview domains are listed.
 4. Deploy Firestore rules and indexes when updating security rules:
    ```bash
    firebase deploy --only firestore:rules,firestore:indexes
@@ -45,7 +45,7 @@ Copy `.env.example` to `.env` for local backend usage and configure secrets in V
 - `FIREBASE_SERVICE_ACCOUNT_KEY`: Optional Firebase Admin service account JSON string for elevated Admin SDK queries.
 - `ADMIN_ALLOWLIST_EMAILS`: Comma-separated admin emails.
 - `GEMINI_API_KEY`: Optional Gemini API key if enabling server-side AI endpoints.
-- `APP_URL`: Deployed origin URL (e.g. `https://knackbit.is-a.dev`).
+- `APP_URL`: Deployed origin URL (e.g. `https://skillswap.is-a.dev`).
 
 ## Commands
 
@@ -67,4 +67,4 @@ Copy `.env.example` to `.env` for local backend usage and configure secrets in V
 - [ ] Configure `GITHUB_SECRET_TOKEN`, repository environment variables, and Supabase RPC/Edge Function secrets in Vercel.
 - [ ] Verify authorized domains and sign-in providers in Firebase Authentication Console.
 - [ ] Confirm `firestore.rules` and `firestore.indexes.json` are deployed.
-- [ ] Verify `/robots.txt`, `/sitemap.xml`, and `/zohoverify/verifyforzoho.html` resolve directly on `https://knackbit.is-a.dev/`.
+- [ ] Verify `/robots.txt`, `/sitemap.xml`, and `/zohoverify/verifyforzoho.html` resolve directly on `https://skillswap.is-a.dev/`.

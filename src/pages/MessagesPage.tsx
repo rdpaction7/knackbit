@@ -75,7 +75,7 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
         <div className="rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-10">
           <h1 className="font-serif-display text-3xl font-semibold text-[#231B15]">Direct Messages</h1>
           <p className="mt-2 text-sm text-[#5E5044]">
-            Sign in with your KnackBit account for private, real-time, participant-only messaging (always 0 SkillCoins).
+            Sign in with your SkillSwap account for private, real-time, participant-only messaging (always 0 SkillCoins).
           </p>
           <button
             type="button"

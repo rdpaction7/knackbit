@@ -3554,7 +3554,7 @@ export async function adminSaveCertificateTemplate(
             'This certifies that the learner named below has successfully completed all required lessons in',
           320
         ) || 'This certifies that the learner named below has successfully completed all required lessons in',
-      issuerName: clampStr(input.issuerName || 'KnackBit Academy', 80) || 'KnackBit Academy',
+      issuerName: clampStr(input.issuerName || 'SkillSwap Academy', 80) || 'SkillSwap Academy',
       issuerTitle:
         clampStr(input.issuerTitle || 'Verified Skill & Course Studio', 80) ||
         'Verified Skill & Course Studio',
@@ -3850,7 +3850,7 @@ export async function creatorSaveCourseCertificateDefaults(
   if (course.creatorId !== creatorUid) {
     throw new Error('Only the course creator can customize this course’s certificate metadata.');
   }
-  const cleanTitle = clampStr(input.courseTitle || course.title, 140) || 'KnackBit Course';
+  const cleanTitle = clampStr(input.courseTitle || course.title, 140) || 'SkillSwap Course';
   const cleanCategory = clampStr(input.courseCategory || course.category, 80) || 'General';
   const cleanPrefix = normalizeCertificatePrefix(input.certificateIdPrefix);
   const ref = doc(firestore, 'courseCertificateSettings', course.id);
@@ -4125,21 +4125,21 @@ export async function markLessonCompletedAndMaybeIssueCertificate(params: {
         const certRef = doc(firestore, 'certificates', issuedCertId);
         const cleanCreatorId = clampStr(course.creatorId || '', 128).replace(/[^a-zA-Z0-9_-]/g, '');
         const effectiveTitle =
-          clampStr(setting?.courseTitle || course.title || 'KnackBit Course', 140) || 'KnackBit Course';
+          clampStr(setting?.courseTitle || course.title || 'SkillSwap Course', 140) || 'SkillSwap Course';
         const effectiveCategory =
           clampStr(setting?.courseCategory || course.category || 'Skill Course', 80) || 'Skill Course';
         tx.set(certRef, {
           id: issuedCertId,
           certificateCode: issuedCertId,
           userId,
-          studentName: clampStr(studentName || 'KnackBit Learner', 80) || 'KnackBit Learner',
+          studentName: clampStr(studentName || 'SkillSwap Learner', 80) || 'SkillSwap Learner',
           courseId: course.id,
           courseTitle: effectiveTitle,
           courseCategory: effectiveCategory,
           ...(cleanCreatorId ? { creatorId: cleanCreatorId } : {}),
-          creatorName: clampStr(course.creatorName || 'KnackBit Instructor', 80) || 'KnackBit Instructor',
+          creatorName: clampStr(course.creatorName || 'SkillSwap Instructor', 80) || 'SkillSwap Instructor',
           templateId: tpl.id,
-          templateName: clampStr(tpl.name || 'KnackBit Classic', 80) || 'KnackBit Classic',
+          templateName: clampStr(tpl.name || 'SkillSwap Classic', 80) || 'SkillSwap Classic',
           layoutStyle: tpl.layoutStyle,
           title: clampStr(tpl.title || 'Certificate of Completion', 100) || 'Certificate of Completion',
           subtitle: clampStr(tpl.subtitle || '', 140),
@@ -4150,7 +4150,7 @@ export async function markLessonCompletedAndMaybeIssueCertificate(params: {
               320
             ) ||
             'This certifies that the learner named below has successfully completed all required lessons in',
-          issuerName: clampStr(tpl.issuerName || 'KnackBit Academy', 80) || 'KnackBit Academy',
+          issuerName: clampStr(tpl.issuerName || 'SkillSwap Academy', 80) || 'SkillSwap Academy',
           issuerTitle:
             clampStr(tpl.issuerTitle || 'Verified Skill & Course Studio', 80) ||
             'Verified Skill & Course Studio',
@@ -4251,7 +4251,7 @@ export async function claimCompletedCourseCertificate(params: {
       const tpl = customTemplate || resolveEffectiveTemplate(activeTemplates, setting?.templateId);
       const cleanCreatorId = clampStr(course.creatorId || '', 128).replace(/[^a-zA-Z0-9_-]/g, '');
       const effectiveTitle =
-        clampStr(setting?.courseTitle || course.title || 'KnackBit Course', 140) || 'KnackBit Course';
+        clampStr(setting?.courseTitle || course.title || 'SkillSwap Course', 140) || 'SkillSwap Course';
       const effectiveCategory =
         clampStr(setting?.courseCategory || course.category || 'Skill Course', 80) || 'Skill Course';
 
@@ -4264,14 +4264,14 @@ export async function claimCompletedCourseCertificate(params: {
         id: certId,
         certificateCode: certId,
         userId,
-        studentName: clampStr(studentName || 'KnackBit Learner', 80) || 'KnackBit Learner',
+        studentName: clampStr(studentName || 'SkillSwap Learner', 80) || 'SkillSwap Learner',
         courseId: course.id,
         courseTitle: effectiveTitle,
         courseCategory: effectiveCategory,
         ...(cleanCreatorId ? { creatorId: cleanCreatorId } : {}),
-        creatorName: clampStr(course.creatorName || 'KnackBit Instructor', 80) || 'KnackBit Instructor',
+        creatorName: clampStr(course.creatorName || 'SkillSwap Instructor', 80) || 'SkillSwap Instructor',
         templateId: tpl.id,
-        templateName: clampStr(tpl.name || 'KnackBit Classic', 80) || 'KnackBit Classic',
+        templateName: clampStr(tpl.name || 'SkillSwap Classic', 80) || 'SkillSwap Classic',
         layoutStyle: tpl.layoutStyle,
         title: clampStr(tpl.title || 'Certificate of Completion', 100) || 'Certificate of Completion',
         subtitle: clampStr(tpl.subtitle || '', 140),
@@ -4282,7 +4282,7 @@ export async function claimCompletedCourseCertificate(params: {
             320
           ) ||
           'This certifies that the learner named below has successfully completed all required lessons in',
-        issuerName: clampStr(tpl.issuerName || 'KnackBit Academy', 80) || 'KnackBit Academy',
+        issuerName: clampStr(tpl.issuerName || 'SkillSwap Academy', 80) || 'SkillSwap Academy',
         issuerTitle:
           clampStr(tpl.issuerTitle || 'Verified Skill & Course Studio', 80) ||
           'Verified Skill & Course Studio',

@@ -161,7 +161,7 @@ function readAppTsxPrivatePlaceholders(): {
     try {
       if (!fs.existsSync(p)) continue;
       const src = fs.readFileSync(p, 'utf-8');
-      const blockMatch = src.match(/KNACKBIT_PRIVATE_COURSE_PLACEHOLDERS\s*=\s*\{([\s\S]*?)\}/);
+      const blockMatch = src.match(/(?:SKILLSWAP|KNACKBIT)_PRIVATE_COURSE_PLACEHOLDERS\s*=\s*\{([\s\S]*?)\}/);
       const legacyMatch = src.match(/SKILLSWAP_CONFIG_PLACEHOLDERS\s*=\s*\{([\s\S]*?)\}/);
       const block = blockMatch ? blockMatch[1] : '';
       const legacyBlock = legacyMatch ? legacyMatch[1] : '';
@@ -389,6 +389,8 @@ function buildCorsHeaders(req: Request): Headers {
       const parsed = new URL(origin);
       const hostname = parsed.hostname.toLowerCase();
       if (
+        origin === 'https://skillswap.is-a.dev' ||
+        origin === 'https://www.skillswap.is-a.dev' ||
         origin === 'https://knackbit.is-a.dev' ||
         origin === 'https://www.knackbit.is-a.dev' ||
         origin === 'http://localhost:3000' ||
@@ -739,7 +741,7 @@ function ghHeaders(token: string, extra: Record<string, string> = {}): Record<st
     Authorization: `Bearer ${token}`,
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'KnackBit-Course-Storage',
+    'User-Agent': 'SkillSwap-Course-Storage',
     ...extra,
   };
 }
@@ -874,8 +876,8 @@ async function createReleaseInRepo(
         method: 'PUT',
         headers: ghHeaders(cfg.token, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
-          message: `Initialize KnackBit storage in ${repoName}`,
-          content: Buffer.from(`# KnackBit Storage (${repoName})\n`).toString('base64'),
+          message: `Initialize SkillSwap storage in ${repoName}`,
+          content: Buffer.from(`# SkillSwap Storage (${repoName})\n`).toString('base64'),
         }),
       }
     );
@@ -957,7 +959,7 @@ async function ensureActiveCourseReleaseForUpload(
     repoName: cfg.privateCourseRepo,
     baseTag,
     releaseTitleBase,
-    releaseBody: { courseId, creatorId: creatorUid, managedBy: 'knackbit' },
+    releaseBody: { courseId, creatorId: creatorUid, managedBy: 'skillswap' },
   });
 }
 
@@ -1136,7 +1138,7 @@ async function uploadAssetToRelease(
       Authorization: `Bearer ${cfg.token}`,
       Accept: 'application/vnd.github+json',
       'Content-Type': inferMimeType(filename, contentType),
-      'User-Agent': 'KnackBit-Course-Storage',
+      'User-Agent': 'SkillSwap-Course-Storage',
     },
     body: new Uint8Array(bytes),
   });
@@ -1422,7 +1424,7 @@ export async function handleCourseFilesUpload(req: Request): Promise<Response> {
       repoName: cfg.privateCourseRepo,
       baseTag,
       releaseTitleBase,
-      releaseBody: { courseId, creatorId: caller.uid, managedBy: 'knackbit' },
+      releaseBody: { courseId, creatorId: caller.uid, managedBy: 'skillswap' },
       initialRelease: activeRelease,
       filename,
       contentType,
@@ -1487,7 +1489,7 @@ export async function handleCourseFilesReplace(req: Request): Promise<Response> 
       repoName: cfg.privateCourseRepo,
       baseTag,
       releaseTitleBase,
-      releaseBody: { courseId, creatorId: caller.uid, managedBy: 'knackbit' },
+      releaseBody: { courseId, creatorId: caller.uid, managedBy: 'skillswap' },
       initialRelease: activeRelease,
       filename,
       contentType,
@@ -1639,7 +1641,7 @@ export async function handleCourseFilesDownload(req: Request): Promise<Response>
       headers: {
         Authorization: `Bearer ${cfg.token}`,
         Accept: 'application/octet-stream',
-        'User-Agent': 'KnackBit-Course-Storage',
+        'User-Agent': 'SkillSwap-Course-Storage',
       },
     });
 
@@ -1710,8 +1712,8 @@ export async function handleCourseThumbnailUpload(req: Request): Promise<Respons
       throw new HttpError(400, 'Public images must be PNG, JPG, or WEBP files.');
     }
 
-    let baseTag = 'knackbit-thumbnails';
-    let releaseTitleBase = 'KnackBit Course Thumbnails';
+    let baseTag = 'skillswap-thumbnails';
+    let releaseTitleBase = 'SkillSwap Course Thumbnails';
     let exactPrefix = `${SAFE_ID_RE.test(courseId) ? courseId : 'course'}_${Date.now()}_${crypto
       .randomBytes(3)
       .toString('hex')}_`;
@@ -1739,13 +1741,13 @@ export async function handleCourseThumbnailUpload(req: Request): Promise<Respons
         throw new HttpError(403, 'You do not have permission to archive this certificate image.');
       }
 
-      baseTag = 'knackbit-certificates';
-      releaseTitleBase = 'KnackBit Certificate Images';
+      baseTag = 'skillswap-certificates';
+      releaseTitleBase = 'SkillSwap Certificate Images';
       exactPrefix = '';
       uploadFilename = `cert_${certificateCode}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}${ext}`;
     } else if (kind === 'avatar') {
-      baseTag = 'knackbit-avatars';
-      releaseTitleBase = 'KnackBit Member Avatars';
+      baseTag = 'skillswap-avatars';
+      releaseTitleBase = 'SkillSwap Member Avatars';
       const safeUid = caller.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'member';
       exactPrefix = `avatar_${safeUid}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}_`;
     }
@@ -1758,7 +1760,7 @@ export async function handleCourseThumbnailUpload(req: Request): Promise<Respons
       releaseBody: {
         kind,
         visibility: 'public',
-        managedBy: 'knackbit',
+        managedBy: 'skillswap',
         maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
       },
     });
@@ -1771,7 +1773,7 @@ export async function handleCourseThumbnailUpload(req: Request): Promise<Respons
       releaseBody: {
         kind,
         visibility: 'public',
-        managedBy: 'knackbit',
+        managedBy: 'skillswap',
         maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
       },
       initialRelease: activeRelease,
@@ -1852,7 +1854,7 @@ function mapSupabaseCertificateRow(row: SupabaseCertificateRow) {
     title: row.title || 'Certificate of Completion',
     subtitle: row.subtitle || '',
     bodyText: row.body_text || '',
-    issuerName: row.issuer_name || 'KnackBit Academy',
+    issuerName: row.issuer_name || 'SkillSwap Academy',
     issuerTitle: row.issuer_title || '',
     accentColor: row.accent_color || '#8C6239',
     secondaryColor: row.secondary_color || '#231B15',
@@ -1860,7 +1862,7 @@ function mapSupabaseCertificateRow(row: SupabaseCertificateRow) {
     showBorder: Boolean(row.show_border),
     completionDate: row.completion_date || '',
     revoked: Boolean(row.revoked),
-    verifyUrl: row.verify_url || `https://knackbit.is-a.dev/verify/${encodeURIComponent(row.certificate_code)}`,
+    verifyUrl: row.verify_url || `https://skillswap.is-a.dev/verify/${encodeURIComponent(row.certificate_code)}`,
     issuedAt: row.synced_at || null,
     updatedAt: row.synced_at || null,
   };
@@ -1972,7 +1974,7 @@ export async function handleCertificateReleaseSync(req: Request): Promise<Respon
       showBorder: Boolean(certDoc.showBorder),
       completionDate: String(certDoc.completionDate || ''),
       revoked: Boolean(certDoc.revoked),
-      verifyUrl: `https://knackbit.is-a.dev/verify/${encodeURIComponent(certificateCode)}`,
+      verifyUrl: `https://skillswap.is-a.dev/verify/${encodeURIComponent(certificateCode)}`,
       syncedAt: new Date().toISOString(),
     };
 

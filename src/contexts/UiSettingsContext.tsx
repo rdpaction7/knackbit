@@ -3,10 +3,13 @@ import { MotionConfig } from 'motion/react';
 
 export type UiTheme = 'classic' | 'glass-light' | 'glass-dark';
 
-const THEME_STORAGE_KEY = 'knackbit_ui_theme';
-const LAST_GLASS_STORAGE_KEY = 'knackbit_last_glass_theme';
+const THEME_STORAGE_KEY = 'skillswap_ui_theme';
+const LAST_GLASS_STORAGE_KEY = 'skillswap_last_glass_theme';
 const LOW_ANIM_STORAGE_KEY = 'skillswap_low_animations';
-const REDUCE_TRANSPARENCY_STORAGE_KEY = 'knackbit_reduce_transparency';
+const REDUCE_TRANSPARENCY_STORAGE_KEY = 'skillswap_reduce_transparency';
+const LEGACY_THEME_STORAGE_KEY = 'knackbit_ui_theme';
+const LEGACY_LAST_GLASS_STORAGE_KEY = 'knackbit_last_glass_theme';
+const LEGACY_REDUCE_TRANSPARENCY_STORAGE_KEY = 'knackbit_reduce_transparency';
 
 interface UiSettingsContextValue {
   theme: UiTheme;
@@ -40,7 +43,10 @@ function normalizeStoredTheme(raw: string | null): UiTheme {
 
 function readInitialTheme(): UiTheme {
   try {
-    return normalizeStoredTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
+    return normalizeStoredTheme(
+      window.localStorage.getItem(THEME_STORAGE_KEY) ||
+        window.localStorage.getItem(LEGACY_THEME_STORAGE_KEY)
+    );
   } catch {
     return 'classic';
   }
@@ -48,7 +54,9 @@ function readInitialTheme(): UiTheme {
 
 function readLastGlassTheme(): 'glass-light' | 'glass-dark' {
   try {
-    const raw = window.localStorage.getItem(LAST_GLASS_STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(LAST_GLASS_STORAGE_KEY) ||
+      window.localStorage.getItem(LEGACY_LAST_GLASS_STORAGE_KEY);
     return raw === 'glass-dark' ? 'glass-dark' : 'glass-light';
   } catch {
     return 'glass-light';
@@ -65,7 +73,10 @@ function readInitialLowAnimations(): boolean {
 
 function readInitialReduceTransparency(): boolean {
   try {
-    return window.localStorage.getItem(REDUCE_TRANSPARENCY_STORAGE_KEY) === 'true';
+    const val =
+      window.localStorage.getItem(REDUCE_TRANSPARENCY_STORAGE_KEY) ??
+      window.localStorage.getItem(LEGACY_REDUCE_TRANSPARENCY_STORAGE_KEY);
+    return val === 'true';
   } catch {
     return false;
   }

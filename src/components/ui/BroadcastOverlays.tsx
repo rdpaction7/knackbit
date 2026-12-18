@@ -142,7 +142,7 @@ export function BroadcastPopupModal({
                   id="skillswap-broadcast-popup-title"
                   className="mt-0.5 font-serif-display text-xl font-semibold leading-snug text-[#231B15] sm:text-2xl"
                 >
-                  {broadcast.title || 'KnackBit Announcement'}
+                  {broadcast.title || 'SkillSwap Announcement'}
                 </h2>
               </div>
             </div>

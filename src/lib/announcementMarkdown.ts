@@ -32,7 +32,7 @@ export const MARKDOWN_ANNOUNCEMENT_TEMPLATES: MarkdownAnnouncementTemplate[] = [
     slotHint: 'header',
     title: 'Weekend Spotlight',
     markdown:
-      '**New KnackBit Courses Live!** Earn **+5 SkillCoins** on your next peer review — [Browse Courses](/courses)',
+      '**New SkillSwap Courses Live!** Earn **+5 SkillCoins** on your next peer review — [Browse Courses](/courses)',
   },
   {
     id: 'community-update-popup',
@@ -40,7 +40,7 @@ export const MARKDOWN_ANNOUNCEMENT_TEMPLATES: MarkdownAnnouncementTemplate[] = [
     slotHint: 'popup',
     title: 'Spring Skill Exchange Update',
     markdown: [
-      '### Welcome to this week’s KnackBit Highlights',
+      '### Welcome to this week’s SkillSwap Highlights',
       '',
       'We have rolled out faster peer skill matching and fresh community-vetted lessons across design, coding, and languages.',
       '',
