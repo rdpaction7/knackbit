@@ -5,6 +5,7 @@ export interface SkillSwapConfig {
   githubRepoId: string;
   renderServerUrl?: string;
   renderUploaderUrl?: string;
+  cloudflareWorkerUrl?: string;
 }
 
 export interface PrivateCourseStorageConfig {
@@ -26,6 +27,9 @@ let activeConfig: SkillSwapConfig = {
   githubUsername: 'YOUR_GITHUB_USERNAME',
   firebaseToken: 'YOUR_FIREBASE_TOKEN',
   githubRepoId: 'YOUR_GITHUB_REPO_ID',
+  renderServerUrl: '',
+  renderUploaderUrl: '',
+  cloudflareWorkerUrl: '',
 };
 
 let activePrivateCourseConfig: PrivateCourseStorageConfig = {

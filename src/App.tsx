@@ -94,6 +94,7 @@ export const SKILLSWAP_CONFIG_PLACEHOLDERS = {
   githubRepoId: 'Skillswpa',
   renderServerUrl: '',
   renderUploaderUrl: '',
+  cloudflareWorkerUrl: '',
 } as const;
 
 registerSkillSwapConfig(SKILLSWAP_CONFIG_PLACEHOLDERS);

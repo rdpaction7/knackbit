@@ -1603,7 +1603,7 @@ function CourseCreatorModal({
                   <p className="mt-0.5 truncate text-[11px] text-[#5E5044]">
                     {previewVideoUrl
                       ? previewVideoName || 'Intro video uploaded'
-                      : 'Plays inside protected Lesson Player with quality & speed controls'}
+                      : 'Plays inside protected Lesson Player with quality & speed controls (max 4.5 MB on Vercel · 100 MB via Node backend)'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 sm:shrink-0">

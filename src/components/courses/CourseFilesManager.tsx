@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -24,6 +24,7 @@ import {
   authorizeCourseFileDownload,
   CourseFilesApiError,
   deletePrivateCourseFile,
+  getUploadSizeLimitInfo,
   listPrivateCourseFiles,
   replacePrivateCourseFile,
   uploadPrivateCourseFile,
@@ -173,6 +174,7 @@ export function CourseFilesManager({
 
   const effectiveCanManage = canManage || serverCanManage;
   const effectiveCanDownload = effectiveCanManage || (canDownload && serverCanDownload);
+  const sizeLimitInfo = useMemo(() => getUploadSizeLimitInfo(), []);
 
   const handleUploadNewFile = async (file: File) => {
     setErrorMsg(null);
@@ -362,7 +364,7 @@ export function CourseFilesManager({
           </div>
           <p className="mt-0.5 text-[11px] text-[#5E5044]">
             {mode === 'creator'
-              ? 'Stored in your private GitHub Releases vault. Public listings stay visible while files stay protected behind purchase verification.'
+              ? `Stored in your private GitHub Releases vault (${sizeLimitInfo.isCustomServer ? '100 MB max' : '4.5 MB max on Vercel · up to 100 MB via Node backend'}). Public listings stay visible while files stay protected behind purchase verification.`
               : effectiveCanDownload
               ? 'Verified access — preview or download protected course ZIPs, PDFs, and videos.'
               : 'Course files are protected. Purchase or enroll in this course to unlock downloads.'}

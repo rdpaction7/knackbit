@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/src/lib/firebase';
-import { getPrivateCourseConfig, isConfiguredValue } from '@/src/lib/appConfig';
+import { getPrivateCourseConfig, getSkillSwapConfig, isConfiguredValue } from '@/src/lib/appConfig';
 import { renderCertificatePngBlob } from '@/src/lib/certificatePdf';
 import type { Certificate } from '@/src/types';
 
@@ -74,7 +74,34 @@ function getCourseFilesUrl(endpointPath: string): string {
       return `${base}${endpointPath}`;
     }
   }
+  const skillCfg = getSkillSwapConfig();
+  if (isConfiguredValue(skillCfg.cloudflareWorkerUrl)) {
+    const base = skillCfg.cloudflareWorkerUrl.trim().replace(/\/+$/, '');
+    if (/^https?:\/\//i.test(base)) {
+      return `${base}${endpointPath}`;
+    }
+  }
+  if (isConfiguredValue(skillCfg.renderServerUrl)) {
+    const base = skillCfg.renderServerUrl.trim().replace(/\/+$/, '');
+    if (/^https?:\/\//i.test(base)) {
+      return `${base}${endpointPath}`;
+    }
+  }
   return endpointPath;
+}
+
+export function getUploadSizeLimitInfo(): { maxBytes: number; maxMb: number; isCustomServer: boolean } {
+  const cfg = getPrivateCourseConfig();
+  const skillCfg = getSkillSwapConfig();
+  const isCustomServer =
+    (isConfiguredValue(cfg.vercelApiBaseUrl) && /^https?:\/\//i.test(cfg.vercelApiBaseUrl.trim())) ||
+    (isConfiguredValue(skillCfg.cloudflareWorkerUrl) && /^https?:\/\//i.test(skillCfg.cloudflareWorkerUrl.trim())) ||
+    (isConfiguredValue(skillCfg.renderServerUrl) && /^https?:\/\//i.test(skillCfg.renderServerUrl.trim()));
+
+  if (isCustomServer) {
+    return { maxBytes: 100 * 1024 * 1024, maxMb: 100, isCustomServer: true };
+  }
+  return { maxBytes: 4.4 * 1024 * 1024, maxMb: 4.5, isCustomServer: false };
 }
 
 async function getFirebaseAuthToken(forceRefresh = false): Promise<string> {
@@ -228,6 +255,14 @@ export async function uploadPrivateCourseFile(
   courseTitle = '',
   onProgress?: (pct: number) => void
 ): Promise<CoursePrivateFileSummary> {
+  const { maxBytes, isCustomServer } = getUploadSizeLimitInfo();
+  if (file.size > maxBytes) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    const limitMsg = isCustomServer
+      ? `File size (${sizeMb} MB) exceeds the 100 MB backend limit.`
+      : `File size (${sizeMb} MB) exceeds Vercel's 4.5 MB serverless limit. To upload up to 100 MB files, configure renderServerUrl in App.tsx or compress/split the file under 4.5 MB.`;
+    throw new CourseFilesApiError(413, limitMsg, 'PAYLOAD_TOO_LARGE');
+  }
   const token = await getFirebaseAuthToken();
   const data = await sendXhrBinary({
     url: getCourseFilesUrl('/api/course-files/upload'),
@@ -250,6 +285,14 @@ export async function replacePrivateCourseFile(
   file: File,
   onProgress?: (pct: number) => void
 ): Promise<CoursePrivateFileSummary> {
+  const { maxBytes, isCustomServer } = getUploadSizeLimitInfo();
+  if (file.size > maxBytes) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    const limitMsg = isCustomServer
+      ? `File size (${sizeMb} MB) exceeds the 100 MB backend limit.`
+      : `File size (${sizeMb} MB) exceeds Vercel's 4.5 MB serverless limit. To upload up to 100 MB files, configure renderServerUrl in App.tsx or compress/split the file under 4.5 MB.`;
+    throw new CourseFilesApiError(413, limitMsg, 'PAYLOAD_TOO_LARGE');
+  }
   const token = await getFirebaseAuthToken();
   const data = await sendXhrBinary({
     url: getCourseFilesUrl('/api/course-files/replace'),
@@ -343,6 +386,14 @@ export async function uploadPublicImageToSkillswpa(
     onProgress?: (pct: number) => void;
   }
 ): Promise<PublicImageUploadResult> {
+  const { maxBytes, isCustomServer } = getUploadSizeLimitInfo();
+  if (file.size > maxBytes) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    const limitMsg = isCustomServer
+      ? `Image size (${sizeMb} MB) exceeds the 100 MB backend limit.`
+      : `Image size (${sizeMb} MB) exceeds Vercel's 4.5 MB serverless limit. Please compress the image under 4.5 MB.`;
+    throw new CourseFilesApiError(413, limitMsg, 'PAYLOAD_TOO_LARGE');
+  }
   const token = await getFirebaseAuthToken();
   const inferredExt =
     file.type === 'image/jpeg'
