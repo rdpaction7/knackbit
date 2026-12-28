@@ -114,7 +114,11 @@ export function BroadcastPopupModal({
               isRich ? 'max-w-xl text-left' : 'max-w-md text-center'
             }`}
           >
-            <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#0A84FF]/80 via-[#8C6239] to-[#34D399]/80" />
+            <div className="absolute inset-x-0 top-0 flex h-1 overflow-hidden">
+              <span className="h-full w-[52%] bg-[#004D40]" />
+              <span className="h-full w-[30%] bg-[#00D68F]" />
+              <span className="h-full w-[18%] bg-[#FF5A36]" />
+            </div>
 
             <button
               type="button"

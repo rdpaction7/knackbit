@@ -359,9 +359,28 @@ export interface Certificate {
   secondaryColor: string;
   showSeal: boolean;
   showBorder: boolean;
+  completedAt?: string;
   completionDate: string;
   revoked: boolean;
   issuedAt: unknown;
   updatedAt: unknown;
 }
 
+export type SkillVerificationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface SkillDemoVerification {
+  uid: string;
+  displayName: string;
+  username: string;
+  claimedSkills: string[];
+  demoNotes: string;
+  videoUrl: string;
+  videoFilename: string;
+  videoAssetId: string;
+  releaseTag: string;
+  status: SkillVerificationStatus;
+  reviewNote: string;
+  reviewedBy: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}

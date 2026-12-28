@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#FAF7F2" />
+    <meta name="theme-color" content="#004D40" />
     <meta name="application-name" content="SkillSwap" />
     <meta name="apple-mobile-web-app-title" content="SkillSwap" />
     <meta name="google-site-verification" content="E7YW-mmpG5ednDFPo3_7NMiLoA1rTlQormMI-Q0MOJ8" />
@@ -39,26 +39,22 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <script id="skillswap-ld-json" type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://skillswap.is-a.dev/#organization","name":"SkillSwap","url":"https://skillswap.is-a.dev/","logo":{"@type":"ImageObject","@id":"https://skillswap.is-a.dev/#logo","url":"https://skillswap.is-a.dev/favicon.png","contentUrl":"https://skillswap.is-a.dev/favicon.png","width":512,"height":512,"caption":"SkillSwap"},"image":"https://skillswap.is-a.dev/assets/og-skillswap.jpg","description":"SkillSwap is a platform to discover skills, explore courses and learn from others."},{"@type":"WebSite","@id":"https://skillswap.is-a.dev/#website","name":"SkillSwap","alternateName":"SkillSwap","url":"https://skillswap.is-a.dev/","description":"SkillSwap is a platform to discover skills, explore courses and learn from others.","inLanguage":"en","publisher":{"@id":"https://skillswap.is-a.dev/#organization"},"potentialAction":{"@type":"SearchAction","target":{"@type":"EntryPoint","urlTemplate":"https://skillswap.is-a.dev/courses?q={search_term_string}"},"query-input":"required name=search_term_string"}},{"@type":"WebPage","@id":"https://skillswap.is-a.dev/#webpage","url":"https://skillswap.is-a.dev/","name":"SkillSwap – Learn, Create & Share Skills","description":"SkillSwap is a platform to discover skills, explore courses and learn from others.","inLanguage":"en","isPartOf":{"@id":"https://skillswap.is-a.dev/#website"},"about":{"@id":"https://skillswap.is-a.dev/#organization"},"primaryImageOfPage":{"@type":"ImageObject","url":"https://skillswap.is-a.dev/assets/og-skillswap.jpg"}}]}</script>
     <script>
       (function () {
         try {
-          var t = localStorage.getItem('skillswap_ui_theme') || localStorage.getItem('knackbit_ui_theme');
-          document.documentElement.dataset.theme =
-            t === 'glass-dark' ? 'glass-dark' : t === 'glass-light' ? 'glass-light' : 'classic';
+          document.documentElement.dataset.theme = 'classic';
           var lm = localStorage.getItem('skillswap_low_animations');
           if (lm === 'true') document.documentElement.dataset.lowMotion = 'true';
-          var rt = localStorage.getItem('skillswap_reduce_transparency') || localStorage.getItem('knackbit_reduce_transparency');
-          if (rt === 'true') document.documentElement.dataset.reduceTransparency = 'true';
         } catch (e) {}
       })();
     </script>
   </head>
-  <body class="antialiased selection:bg-[#0A84FF]/20">
+  <body class="antialiased selection:bg-[#00D68F]/35 selection:text-[#00332A]">
     <div id="root"></div>
     <noscript>
-      <main style="max-width:720px;margin:40px auto;padding:20px;font-family:sans-serif;color:#231B15;">
+      <main style="max-width:720px;margin:40px auto;padding:20px;font-family:'Bricolage Grotesque','Plus Jakarta Sans',sans-serif;color:#0A1F1B;">
         <h1>SkillSwap – Learn, Create &amp; Share Skills</h1>
         <p>SkillSwap is a platform to discover skills, explore courses and learn from others.</p>
         <nav>

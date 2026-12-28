@@ -62,7 +62,11 @@ export function ApkDownloadPopup({ open, onClose }: ApkDownloadPopupProps) {
             onClick={(e) => e.stopPropagation()}
             className="lg-modal relative w-full max-w-md overflow-hidden p-6 sm:p-7"
           >
-            <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#0A84FF]/80 via-[#8C6239] to-[#34D399]/80" />
+            <div className="absolute inset-x-0 top-0 flex h-1 overflow-hidden">
+              <span className="h-full w-[52%] bg-[#004D40]" />
+              <span className="h-full w-[30%] bg-[#00D68F]" />
+              <span className="h-full w-[18%] bg-[#FF5A36]" />
+            </div>
 
             <button
               type="button"

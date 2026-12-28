@@ -69,22 +69,20 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
 
   if (!user || isDemo) {
     return (
-      <div className="mx-auto max-w-4xl px-4 py-14 text-center sm:px-6">
-        <div className="rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-8 sm:p-10">
-          <h1 className="font-serif-display text-3xl font-semibold text-[#231B15]">
-            SkillCoin Wallet &amp; Daily Streaks
-          </h1>
-          <p className="mt-2 text-sm text-[#5E5044]">
-            Sign in to claim your 10 SkillCoin welcome bonus, track daily check-in streaks, and inspect your transaction ledger.
-          </p>
-          <button
-            type="button"
-            onClick={onOpenAuth}
-            className="mt-6 rounded-lg bg-[#231B15] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#3A2E25]"
-          >
-            Sign In to View Wallet
-          </button>
-        </div>
+      <div className="mx-auto max-w-4xl px-4 py-16 text-center sm:px-6 sm:py-24">
+        <h1 className="text-4xl font-semibold tracking-[-0.03em] text-[#231B15] sm:text-5xl">
+          SkillCoin Wallet
+        </h1>
+        <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[#5E5044]">
+          Sign in to claim your 10 SkillCoin welcome bonus, track daily check-in streaks, and inspect your transaction ledger.
+        </p>
+        <button
+          type="button"
+          onClick={onOpenAuth}
+          className="mt-7 rounded-full bg-[#231B15] px-7 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90"
+        >
+          Sign In to View Wallet
+        </button>
       </div>
     );
   }
@@ -92,7 +90,6 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
   const todayKey = getUtcDateKey();
   const claimedToday = streak?.lastClaimDate === todayKey;
 
-  // Build 14-day UTC streak history strip
   const last14Days = Array.from({ length: 14 }, (_, i) => {
     const d = new Date();
     d.setUTCDate(d.getUTCDate() - (13 - i));
@@ -141,159 +138,157 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 pb-24 sm:px-6 sm:py-8 sm:pb-8 lg:px-8">
-      <div className="border-b border-[#E2D8C8] pb-5 sm:pb-6">
-        <h1 className="font-serif-display text-2xl font-semibold text-[#231B15] sm:text-3xl">
-          Wallet &amp; Daily Rewards
-        </h1>
-        <p className="mt-1 text-sm text-[#5E5044]">
-          SkillCoins are reserved exclusively for purchasing paid courses (1–50 SC). Swaps and messages stay free.
-        </p>
-      </div>
-
-      {/* Summary Row */}
-      <div className="mt-5 grid grid-cols-1 gap-4 sm:mt-6 sm:grid-cols-3 sm:gap-5">
-        <div className="rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-5 sm:p-6">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#847566]">Available Balance</span>
-            <Coins className="h-4 w-4 text-[#8C6239]" />
-          </div>
-          <p className="font-mono-tabular mt-2.5 text-3xl font-semibold text-[#231B15] sm:mt-3 sm:text-4xl">
-            {wallet?.balance ?? 0} <span className="text-base font-normal text-[#8C6239] sm:text-lg">SC</span>
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-10 pb-28 sm:px-6 sm:py-14 sm:pb-20 lg:px-8">
+      {/* Monumental Balance Masthead directly on canvas */}
+      <header className="flex flex-col justify-between gap-6 border-b border-[#E2D8C8] pb-10 sm:flex-row sm:items-end">
+        <div>
+          <p className="text-xs font-medium text-[#847566]">Available Balance</p>
+          <p className="font-mono-tabular mt-2 text-5xl font-semibold tracking-[-0.04em] text-[#231B15] sm:text-7xl">
+            {wallet?.balance ?? 0}{' '}
+            <span className="text-2xl font-normal tracking-normal text-[#8C6239] sm:text-3xl">SC</span>
           </p>
-          <p className="font-mono-tabular mt-1.5 text-xs text-[#5E5044]">
-            Earned {wallet?.totalEarned ?? 0} · Spent {wallet?.totalSpent ?? 0}
+          <p className="mt-3 max-w-lg text-sm text-[#5E5044]">
+            SkillCoins are reserved strictly for paid courses (1–50 SC). Direct swaps and messages are always free.
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-5 sm:p-6">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#847566]">Daily Streak (UTC)</span>
-            <Flame className="h-4 w-4 text-[#8C6239]" />
+        <button
+          type="button"
+          disabled={claiming || claimedToday}
+          onClick={handleDailyCheckIn}
+          className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#231B15] px-7 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:bg-[#E2D8C8] disabled:text-[#5E5044] sm:w-auto"
+        >
+          {claimedToday
+            ? 'Checked In Today'
+            : claiming
+            ? 'Checking in...'
+            : `Claim Daily +${SKILLCOIN_RULES.DAILY_STREAK_REWARD} SC`}
+        </button>
+      </header>
+
+      {/* Open Hairline 3-Col Summary Strip */}
+      <section className="grid grid-cols-1 divide-y divide-[#E2D8C8] border-b border-[#E2D8C8] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <div className="py-6 sm:pr-8">
+          <div className="flex items-center gap-2 text-xs text-[#847566]">
+            <Coins className="h-3.5 w-3.5 text-[#8C6239]" />
+            <span>Lifetime Flow</span>
           </div>
-          <p className="font-mono-tabular mt-2.5 text-3xl font-semibold text-[#231B15] sm:mt-3 sm:text-4xl">
-            {streak?.currentStreak ?? 0}{' '}
-            <span className="text-sm font-normal text-[#5E5044] sm:text-base">days</span>
+          <p className="font-mono-tabular mt-2 text-2xl font-semibold tracking-tight text-[#231B15]">
+            {wallet?.totalEarned ?? 0}{' '}
+            <span className="text-sm font-normal text-[#847566]">earned</span>
           </p>
-          <p className="font-mono-tabular mt-1.5 text-xs text-[#5E5044]">
+          <p className="font-mono-tabular mt-0.5 text-xs text-[#5E5044]">
+            {wallet?.totalSpent ?? 0} SC spent on courses
+          </p>
+        </div>
+
+        <div className="py-6 sm:px-8">
+          <div className="flex items-center gap-2 text-xs text-[#847566]">
+            <Flame className="h-3.5 w-3.5 text-[#8C6239]" />
+            <span>Daily Streak (UTC)</span>
+          </div>
+          <p className="font-mono-tabular mt-2 text-2xl font-semibold tracking-tight text-[#231B15]">
+            {streak?.currentStreak ?? 0}{' '}
+            <span className="text-sm font-normal text-[#847566]">days</span>
+          </p>
+          <p className="font-mono-tabular mt-0.5 text-xs text-[#5E5044]">
             Longest: {streak?.longestStreak ?? 0} days · +{SKILLCOIN_RULES.DAILY_STREAK_REWARD} SC/day
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-5 sm:p-6">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#847566]">League &amp; Standing</span>
-            <Calendar className="h-4 w-4 text-[#4E5D42]" />
+        <div className="py-6 sm:pl-8">
+          <div className="flex items-center gap-2 text-xs text-[#847566]">
+            <Calendar className="h-3.5 w-3.5 text-[#4E5D42]" />
+            <span>League &amp; Standing</span>
           </div>
-          <p className="font-serif-display mt-2.5 text-2xl font-semibold text-[#231B15] sm:mt-3 sm:text-3xl">
+          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-[#231B15]">
             {profile?.league || 'Bronze'}
           </p>
-          <p className="font-mono-tabular mt-1.5 text-xs text-[#5E5044]">
+          <p className="font-mono-tabular mt-0.5 text-xs text-[#5E5044]">
             {profile?.xp ?? 0} XP · {profile?.swapsCompleted ?? 0} completed swaps
           </p>
         </div>
-      </div>
+      </section>
 
-      {/* Daily Check-In + Rewarded Ad Verification */}
-      <div className="mt-6 grid gap-5 sm:mt-8 sm:gap-6 lg:grid-cols-12">
-        <section className="rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-5 sm:p-6 lg:col-span-7">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <h2 className="font-serif-display text-xl font-semibold text-[#231B15]">
-                Daily Check-In Calendar
-              </h2>
-              <p className="mt-1 text-xs leading-relaxed text-[#5E5044]">
-                UTC day key: <span className="font-mono-tabular font-medium text-[#231B15]">{todayKey}</span> · Miss a day and streak resets to 1 on next check-in.
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={claiming || claimedToday}
-              onClick={handleDailyCheckIn}
-              className="inline-flex min-h-[42px] w-full shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-[#231B15] px-4 py-2 text-xs font-medium text-white hover:bg-[#3A2E25] disabled:bg-[#E2D8C8] disabled:text-[#5E5044] sm:w-auto"
-            >
-              {claimedToday
-                ? 'Claimed Today'
-                : claiming
-                ? 'Checking in...'
-                : `Claim +${SKILLCOIN_RULES.DAILY_STREAK_REWARD} SC`}
-            </button>
-          </div>
+      {/* Open 14-Day Check-In Strip */}
+      <section className="border-b border-[#E2D8C8] py-10">
+        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-baseline">
+          <h2 className="text-xl font-semibold tracking-[-0.02em] text-[#231B15]">
+            14-Day Check-In Rhythm
+          </h2>
+          <p className="font-mono-tabular text-xs text-[#847566]">UTC day · {todayKey}</p>
+        </div>
 
-          <div className="mt-5 grid grid-cols-4 gap-2.5 sm:grid-cols-7">
-            {last14Days.map((day) => {
-              const hit = claimSet.has(day);
-              const isToday = day === todayKey;
-              return (
-                <div
-                  key={day}
-                  className={`flex min-w-0 flex-col items-center justify-center rounded-xl border px-1.5 py-2.5 text-center ${
-                    hit
-                      ? 'border-[#4E5D42]/40 bg-[#F2F5EE] text-[#324028]'
-                      : isToday
-                      ? 'border-[#8C6239] bg-[#FAF7F2] text-[#231B15]'
-                      : 'border-[#E2D8C8] bg-[#FAF7F2]/50 text-[#847566]'
-                  }`}
-                >
-                  <span className="font-mono-tabular whitespace-nowrap text-xs font-semibold">
-                    {day.slice(5)}
-                  </span>
-                  <span className="mt-1 whitespace-nowrap text-[11px] leading-none">
-                    {hit ? 'Claimed' : isToday ? 'Today' : '—'}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="flex flex-col justify-between rounded-2xl border border-[#E2D8C8] bg-[#F3EDE2]/60 p-5 sm:p-6 lg:col-span-5">
-          <div>
-            <p className="text-xs font-medium text-[#8C6239]">Optional Add-On · SSV Required</p>
-            <h2 className="mt-1 font-serif-display text-xl font-semibold text-[#231B15]">
-              Rewarded Ad Verification
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-[#5E5044]">
-              Rewarded video ads require a verified server-side callback (SSV) from an ad provider before SkillCoins can be credited. Clicking below checks verification status—no coins are forged on the client.
-            </p>
-          </div>
-
-          <div className="mt-5">
-            {adStatusMsg && (
-              <div className="mb-3 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] p-3 text-xs leading-relaxed text-[#5E5044]">
-                {adStatusMsg}
+        <div className="mt-6 grid grid-cols-7 gap-2 sm:grid-cols-14">
+          {last14Days.map((day) => {
+            const hit = claimSet.has(day);
+            const isToday = day === todayKey;
+            return (
+              <div
+                key={day}
+                title={`${day}${hit ? ' — Claimed' : isToday ? ' — Today' : ''}`}
+                className={`flex min-w-0 flex-col items-center justify-center rounded-xl py-3 text-center transition-colors ${
+                  hit
+                    ? 'bg-[#F2F5EE] text-[#324028]'
+                    : isToday
+                    ? 'bg-[#F3EDE2] text-[#231B15] ring-1 ring-[#8C6239]'
+                    : 'bg-[#FAF7F2] text-[#847566]'
+                }`}
+              >
+                <span className="font-mono-tabular text-[11px] font-semibold leading-none">
+                  {day.slice(8)}
+                </span>
+                <span className="mt-1.5 text-[10px] leading-none opacity-80">
+                  {hit ? '✓' : isToday ? '•' : '—'}
+                </span>
               </div>
-            )}
-            <button
-              type="button"
-              disabled={checkingAd}
-              onClick={handleRewardedAdCheck}
-              className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-4 py-2 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2] disabled:opacity-60 sm:w-auto"
-            >
-              <PlayCircle className="h-4 w-4 text-[#8C6239]" />
-              {checkingAd ? 'Checking SSV status...' : 'Check Ad Provider Status'}
-            </button>
-          </div>
-        </section>
-      </div>
+            );
+          })}
+        </div>
+      </section>
 
-      {/* Wallet Ledger / Transaction History */}
-      <section className="mt-6 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-5 sm:mt-8 sm:p-6">
-        <h2 className="font-serif-display text-xl font-semibold text-[#231B15]">
+      {/* Quiet Optional Rewarded Ad Verification Row */}
+      <section className="flex flex-col justify-between gap-5 border-b border-[#E2D8C8] py-8 sm:flex-row sm:items-center">
+        <div className="max-w-xl">
+          <p className="text-xs font-medium text-[#8C6239]">Optional · Server-Side Verified</p>
+          <h2 className="mt-1 text-base font-semibold text-[#231B15]">Rewarded Ad Verification</h2>
+          <p className="mt-1 text-xs leading-relaxed text-[#5E5044]">
+            Video ad credits require a verified server-side callback (SSV) from an ad provider before SkillCoins are granted.
+          </p>
+          {adStatusMsg && (
+            <p className="mt-2.5 text-xs font-medium text-[#5E5044]">{adStatusMsg}</p>
+          )}
+        </div>
+
+        <button
+          type="button"
+          disabled={checkingAd}
+          onClick={handleRewardedAdCheck}
+          className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2] disabled:opacity-60"
+        >
+          <PlayCircle className="h-3.5 w-3.5 text-[#8C6239]" />
+          {checkingAd ? 'Checking...' : 'Check Ad Status'}
+        </button>
+      </section>
+
+      {/* Open Hairline Transaction Ledger */}
+      <section className="pt-10">
+        <h2 className="text-xl font-semibold tracking-[-0.02em] text-[#231B15]">
           Transaction Ledger
         </h2>
+
         {loadingTx ? (
-          <p className="mt-4 text-xs text-[#847566]">Loading transaction history...</p>
+          <p className="mt-5 text-sm text-[#847566]">Loading transaction history...</p>
         ) : transactions.length === 0 ? (
-          <p className="mt-4 text-sm text-[#5E5044]">No wallet transactions recorded yet.</p>
+          <p className="mt-5 text-sm text-[#5E5044]">No wallet transactions recorded yet.</p>
         ) : (
           <>
-            {/* Mobile Stacked Cards (avoids table clipping & narrow word wrap) */}
-            <div className="mt-4 divide-y divide-[#E2D8C8]/70 sm:hidden">
+            {/* Mobile Stacked Rows */}
+            <div className="mt-4 divide-y divide-[#E2D8C8]/75 sm:hidden">
               {transactions.map((tx) => (
-                <div key={tx.id} className="space-y-1.5 py-3.5 first:pt-1 last:pb-1">
+                <div key={tx.id} className="space-y-1 py-4">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs font-semibold text-[#8C6239]">
+                    <span className="text-xs font-medium text-[#8C6239]">
                       {formatTransactionType(tx.type)}
                     </span>
                     <span
@@ -304,7 +299,7 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
                       {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} SC
                     </span>
                   </div>
-                  <p className="text-sm leading-snug text-[#231B15]">{tx.reason}</p>
+                  <p className="text-sm text-[#231B15]">{tx.reason}</p>
                   <p className="font-mono-tabular text-xs text-[#847566]">
                     Balance after: {tx.balanceAfter} SC
                   </p>
@@ -312,32 +307,32 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
               ))}
             </div>
 
-            {/* Desktop Table */}
-            <div className="mt-4 hidden overflow-x-auto sm:block">
+            {/* Desktop Tabular Ledger */}
+            <div className="mt-5 hidden overflow-x-auto sm:block">
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-[#E2D8C8] text-xs text-[#847566]">
-                    <th className="whitespace-nowrap py-2.5 pr-4 font-medium">Type</th>
-                    <th className="py-2.5 pr-4 font-medium">Details</th>
-                    <th className="whitespace-nowrap py-2.5 pr-4 text-right font-medium">Amount</th>
-                    <th className="whitespace-nowrap py-2.5 text-right font-medium">Balance After</th>
+                    <th className="whitespace-nowrap py-3 pr-4 font-medium">Type</th>
+                    <th className="py-3 pr-4 font-medium">Details</th>
+                    <th className="whitespace-nowrap py-3 pr-4 text-right font-medium">Amount</th>
+                    <th className="whitespace-nowrap py-3 text-right font-medium">Balance</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2D8C8]/60">
+                <tbody className="divide-y divide-[#E2D8C8]/70">
                   {transactions.map((tx) => (
                     <tr key={tx.id}>
-                      <td className="whitespace-nowrap py-3 pr-4 text-xs font-medium text-[#5E5044]">
+                      <td className="whitespace-nowrap py-4 pr-4 text-xs font-medium text-[#5E5044]">
                         {formatTransactionType(tx.type)}
                       </td>
-                      <td className="py-3 pr-4 text-sm text-[#231B15]">{tx.reason}</td>
+                      <td className="py-4 pr-4 text-sm text-[#231B15]">{tx.reason}</td>
                       <td
-                        className={`font-mono-tabular whitespace-nowrap py-3 pr-4 text-right text-sm font-semibold ${
+                        className={`font-mono-tabular whitespace-nowrap py-4 pr-4 text-right text-sm font-semibold ${
                           tx.amount >= 0 ? 'text-[#4E5D42]' : 'text-[#A1452C]'
                         }`}
                       >
                         {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} SC
                       </td>
-                      <td className="font-mono-tabular whitespace-nowrap py-3 text-right text-sm text-[#231B15]">
+                      <td className="font-mono-tabular whitespace-nowrap py-4 text-right text-sm text-[#231B15]">
                         {tx.balanceAfter} SC
                       </td>
                     </tr>

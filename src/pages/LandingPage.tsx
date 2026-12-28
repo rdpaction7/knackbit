@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, ArrowUpRight } from 'lucide-react';
 import { downloadSkillSwapApk, isInsideAndroidAppWrapper } from '@/src/lib/apkDownload';
 import { useToast } from '@/src/components/ui/Toast';
 import { GENERATED_IMAGES, SHOWCASE_PROFILES } from '@/src/lib/constants';
 import { EMBEDDED_COURSES } from '@/src/lib/embeddedCourses';
-import { useUiSettings } from '@/src/contexts/UiSettingsContext';
-import { useLiquidGlassSheen } from '@/src/components/ui/LiquidGlassPrimitives';
+import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
+import { SkillSwapMark, SkillSwapRibbon } from '@/src/components/ui/BrandMark';
 import type { AppPage } from '@/src/components/layout/TopNav';
 import type { Course } from '@/src/types';
 
@@ -29,16 +29,9 @@ export function LandingPage({
   isSignedIn,
 }: LandingPageProps) {
   const { showToast } = useToast();
-  const { isClassicUi, lowAnimations, reduceTransparency } = useUiSettings();
-  const { sheenProps: heroSheenProps } = useLiquidGlassSheen<HTMLDivElement>(
-    isClassicUi || lowAnimations || reduceTransparency
-  );
-  const { sheenProps: mentorSheenProps } = useLiquidGlassSheen<HTMLDivElement>(
-    isClassicUi || lowAnimations || reduceTransparency
-  );
-
   const [downloadingApk, setDownloadingApk] = useState(false);
   const insideAndroidApp = useMemo(() => isInsideAndroidAppWrapper(), []);
+
   const featured = useMemo(() => {
     const approvedCourses = courses.filter((c) => c.status === 'approved');
     const combined = [
@@ -47,6 +40,9 @@ export function LandingPage({
     ];
     return combined.slice(0, 4);
   }, [courses]);
+
+  const spotlight = featured[0];
+  const secondaryCourses = featured.slice(1, 4);
 
   const handleDownloadApk = async () => {
     if (onOpenApkPopup) {
@@ -65,147 +61,36 @@ export function LandingPage({
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
-      {/* Hero Split — Multi-Layer Optical Liquid Glass */}
-      <section className="grid items-stretch gap-6 lg:grid-cols-12 lg:gap-8">
-        <div
-          {...heroSheenProps}
-          className={`flex flex-col justify-between p-7 sm:p-10 lg:col-span-6 ${
-            isClassicUi
-              ? 'rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9]'
-              : 'lg-glass lg-sheen rounded-[30px]'
-          }`}
+    <div className="w-full">
+      {/* Chapter 1: Unmistakable SkillSwap Hero (Pine · Mint · Coral on Studio White) */}
+      <section className="mx-auto max-w-6xl px-5 pb-14 pt-14 text-center sm:px-8 sm:pt-20 lg:pt-24">
+        <div className="flex justify-center">
+          <SkillSwapMark size={48} tone="light" />
+        </div>
+
+        <h1
+          className="font-brand-display mx-auto mt-6 max-w-4xl text-balance font-extrabold leading-[1.01] tracking-[-0.045em] text-[#231B15]"
+          style={{ fontSize: 'clamp(2.85rem, 6.6vw, 5.25rem)' }}
         >
-          <div>
-            <p className="text-xs font-medium tracking-wide text-[#8C6239]">
-              SkillSwap · Skill Exchange · Curated Courses · Peer Studio
-            </p>
-            <h1 className="font-serif-display mt-4 text-balance text-4xl font-semibold leading-[1.1] tracking-tight text-[#231B15] sm:text-5xl">
-              Trade what you know. Publish what you build.
-            </h1>
-            <p className="mt-4 max-w-lg text-base leading-relaxed text-[#5E5044]">
-              SkillSwap helps learners and creators swap skills directly at zero cost, explore open courses, and earn SkillCoins.
-            </p>
-          </div>
+          Learn directly from people who{' '}
+          <span className="relative inline-block text-[var(--brand-pine)]">
+            build
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-1 left-0 right-0 flex h-[6px] overflow-hidden rounded-full sm:-bottom-1.5 sm:h-[7px]"
+            >
+              <span className="h-full w-[62%] bg-[#00D68F]" />
+              <span className="h-full w-[38%] bg-[#FF5A36]" />
+            </span>
+          </span>{' '}
+          the craft.
+        </h1>
 
-          <div className="mt-8 space-y-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <a
-                href="/courses"
-                onClick={(e) => {
-                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                    e.preventDefault();
-                    onNavigate('courses');
-                  }
-                }}
-                className={`inline-flex items-center gap-2 whitespace-nowrap bg-[#231B15] px-6 py-2.5 text-sm font-medium text-[#FAF7F2] transition-all duration-200 hover:bg-[#3A2E25] ${
-                  isClassicUi ? 'rounded-lg' : 'rounded-full hover:scale-[1.02]'
-                }`}
-              >
-                Browse Courses
-                <ArrowRight className="h-4 w-4" />
-              </a>
-              <a
-                href="/discover"
-                onClick={(e) => {
-                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                    e.preventDefault();
-                    onNavigate('discover');
-                  }
-                }}
-                className={`inline-flex items-center gap-2 whitespace-nowrap border border-[#E2D8C8] bg-[#FAF7F2] px-6 py-2.5 text-sm font-medium text-[#231B15] transition-all duration-200 hover:bg-[#F3EDE2] ${
-                  isClassicUi ? 'rounded-lg' : 'rounded-full'
-                }`}
-              >
-                Explore Skills
-              </a>
-            </div>
+        <p className="mx-auto mt-7 max-w-xl text-balance text-[17px] leading-relaxed text-[#5E5044]">
+          Swap verified skills at zero cost, follow focused creator courses, and earn SkillCoins along the way.
+        </p>
 
-            {(!isSignedIn || !insideAndroidApp) && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-[#5E5044]">
-                {!isSignedIn && (
-                  <button
-                    type="button"
-                    onClick={onEnterDemo}
-                    className="underline decoration-[#E2D8C8] underline-offset-4 hover:text-[#231B15]"
-                  >
-                    Try Demo Explorer
-                  </button>
-                )}
-                {!insideAndroidApp && (
-                  <button
-                    type="button"
-                    disabled={downloadingApk}
-                    onClick={() => void handleDownloadApk()}
-                    className="text-[#8C6239] underline decoration-[#8C6239]/40 underline-offset-4 hover:text-[#231B15] disabled:opacity-60"
-                  >
-                    {downloadingApk ? 'Preparing APK...' : 'Get Android App'}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Concentric Outer Frame */}
-        <div
-          className={`overflow-hidden lg:col-span-6 ${
-            isClassicUi
-              ? 'rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-2'
-              : 'lg-glass rounded-[30px] p-2.5'
-          }`}
-        >
-          <div
-            className={`h-full min-h-[280px] overflow-hidden bg-[#F3EDE2] ${
-              isClassicUi ? 'rounded-xl' : 'rounded-[22px]'
-            }`}
-          >
-            <img
-              src={GENERATED_IMAGES.heroAtelier}
-              alt="Creators and learners collaborating around a sunlit travertine table in the SkillSwap studio"
-              width={1200}
-              height={670}
-              referrerPolicy="no-referrer"
-              fetchPriority="high"
-              decoding="async"
-              className="h-full min-h-[280px] w-full object-cover"
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* Clean Metrics Bar */}
-      <section
-        className={`mt-8 grid grid-cols-2 gap-6 px-6 py-5 sm:grid-cols-4 sm:px-8 ${
-          isClassicUi
-            ? 'rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9]'
-            : 'lg-glass rounded-[26px]'
-        }`}
-      >
-        <div>
-          <p className="font-mono-tabular text-2xl font-semibold text-[#231B15]">0 SC</p>
-          <p className="mt-1 text-xs text-[#5E5044]">Free swaps &amp; messages</p>
-        </div>
-        <div>
-          <p className="font-mono-tabular text-2xl font-semibold text-[#231B15]">1–50 SC</p>
-          <p className="mt-1 text-xs text-[#5E5044]">Course pricing &amp; open lessons</p>
-        </div>
-        <div>
-          <p className="font-mono-tabular text-2xl font-semibold text-[#231B15]">+10 SC</p>
-          <p className="mt-1 text-xs text-[#5E5044]">Welcome bonus on signup</p>
-        </div>
-        <div>
-          <p className="font-mono-tabular text-2xl font-semibold text-[#231B15]">1 / 50</p>
-          <p className="mt-1 text-xs text-[#5E5044]">SkillCoin per 50 unique views</p>
-        </div>
-      </section>
-
-      {/* Featured Courses */}
-      <section className="mt-14">
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E2D8C8] pb-4">
-          <h2 className="font-serif-display text-2xl font-semibold text-[#231B15] sm:text-3xl">
-            Featured Courses
-          </h2>
+        <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
           <a
             href="/courses"
             onClick={(e) => {
@@ -214,173 +99,393 @@ export function LandingPage({
                 onNavigate('courses');
               }
             }}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-4 py-1.5 text-xs font-medium text-[#8C6239] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]"
+            className="inline-flex min-h-[48px] items-center gap-2 whitespace-nowrap rounded-full bg-[#231B15] px-8 py-3 text-sm font-semibold text-[#FAF7F2] transition-opacity hover:opacity-90"
           >
-            View all
-            <ArrowRight className="h-3.5 w-3.5" />
+            Browse Courses
+            <ArrowRight className="h-4 w-4" />
+          </a>
+          <a
+            href="/discover"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                onNavigate('discover');
+              }
+            }}
+            className="inline-flex min-h-[48px] items-center gap-1 whitespace-nowrap rounded-full border border-[#C86D51]/45 px-6 py-3 text-sm font-semibold text-[#A1452C] transition-colors hover:bg-[#FDF3EF]"
+          >
+            Explore mentors
+            <ArrowUpRight className="h-4 w-4" />
           </a>
         </div>
 
-        <div className="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          {featured.map((course) => (
+        {/* Expansive Widescreen Hero Visual with Signature Tricolor Anchor Bar */}
+        <div className="mx-auto mt-14 max-w-5xl overflow-hidden rounded-[26px] border border-[#E2D8C8] bg-[#F3EDE2]">
+          <img
+            src={GENERATED_IMAGES.heroAtelier}
+            alt="Creators and learners collaborating around a sunlit studio table on SkillSwap"
+            width={1200}
+            height={670}
+            referrerPolicy="no-referrer"
+            fetchPriority="high"
+            decoding="async"
+            className="aspect-[16/9] w-full object-cover"
+          />
+          <SkillSwapRibbon className="h-[6px]" />
+        </div>
+
+        {(!isSignedIn || !insideAndroidApp) && (
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-medium text-[#847566]">
+            {!isSignedIn && (
+              <button
+                type="button"
+                onClick={onEnterDemo}
+                className="transition-colors hover:text-[#231B15]"
+              >
+                Preview in demo mode
+              </button>
+            )}
+            {!insideAndroidApp && (
+              <button
+                type="button"
+                disabled={downloadingApk}
+                onClick={() => void handleDownloadApk()}
+                className="transition-colors hover:text-[#231B15] disabled:opacity-60"
+              >
+                {downloadingApk ? 'Preparing Android APK...' : 'Download Android App'}
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Chapter 2: Signature Color-Coded Proof Strip */}
+      <section className="mx-auto max-w-6xl px-5 sm:px-8">
+        <div className="grid grid-cols-2 gap-y-6 border-y border-[#E2D8C8] py-9 sm:grid-cols-4 sm:gap-x-8">
+          <div>
+            <p className="font-mono-tabular text-3xl font-bold tracking-tight text-[var(--brand-pine)]">
+              0 SC
+            </p>
+            <p className="mt-1 text-xs text-[#5E5044]">Direct skill swaps &amp; messages</p>
+          </div>
+          <div>
+            <p className="font-mono-tabular text-3xl font-bold tracking-tight text-[var(--brand-mint-ink)]">
+              1–50 SC
+            </p>
+            <p className="mt-1 text-xs text-[#5E5044]">Creator course pricing</p>
+          </div>
+          <div>
+            <p className="font-mono-tabular text-3xl font-bold tracking-tight text-[var(--brand-coral-ink)]">
+              100%
+            </p>
+            <p className="mt-1 text-xs text-[#5E5044]">Demo-reviewed mentors</p>
+          </div>
+          <div>
+            <p className="font-mono-tabular text-3xl font-bold tracking-tight text-[#231B15]">
+              1 / 50
+            </p>
+            <p className="mt-1 text-xs text-[#5E5044]">SkillCoin per 50 unique views</p>
+          </div>
+        </div>
+      </section>
+
+      {/* Chapter 3: Asymmetric Featured Courses Showcase */}
+      <section className="mx-auto max-w-6xl px-5 py-20 sm:px-8 sm:py-28">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold text-[var(--brand-mint-ink)]">Curriculum</p>
+            <h2 className="font-brand-display mt-1.5 text-3xl font-extrabold tracking-[-0.035em] text-[#231B15] sm:text-4xl">
+              Featured courses.
+            </h2>
+          </div>
+          <a
+            href="/courses"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                onNavigate('courses');
+              }
+            }}
+            className="inline-flex items-center gap-1 whitespace-nowrap text-sm font-semibold text-[var(--brand-pine)] transition-colors hover:text-[var(--brand-coral-ink)]"
+          >
+            View catalog
+            <ArrowRight className="h-4 w-4" />
+          </a>
+        </div>
+
+        {/* Spotlight Course Row */}
+        {spotlight && (
+          <button
+            type="button"
+            onClick={() => onSelectCourse(spotlight)}
+            className="group mt-10 grid w-full items-center gap-8 text-left lg:grid-cols-12 lg:gap-12"
+          >
+            <div className="overflow-hidden rounded-3xl bg-[#F3EDE2] lg:col-span-7">
+              <img
+                src={spotlight.thumbnailUrl || GENERATED_IMAGES.designCraft}
+                alt={spotlight.title}
+                width={960}
+                height={600}
+                referrerPolicy="no-referrer"
+                decoding="async"
+                className="aspect-[16/10] w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+              />
+            </div>
+
+            <div className="lg:col-span-5">
+              <p className="text-xs font-medium text-[#847566]">
+                <span className="text-[var(--brand-coral-ink)]">{spotlight.category}</span>
+                <span aria-hidden="true"> · </span>
+                <span>{spotlight.level}</span>
+              </p>
+              <h3 className="font-brand-display mt-3 text-balance text-2xl font-bold leading-tight tracking-[-0.03em] text-[#231B15] transition-colors group-hover:text-[var(--brand-pine)] sm:text-3xl">
+                {spotlight.title}
+              </h3>
+              <p className="mt-3 line-clamp-3 text-[15px] leading-relaxed text-[#5E5044]">
+                {spotlight.description}
+              </p>
+              <div className="mt-6 flex items-center gap-3 text-sm">
+                <MemberAvatar
+                  name={spotlight.creatorName}
+                  seed={spotlight.creatorId}
+                  size={28}
+                  interactive={false}
+                />
+                <span className="font-medium text-[#231B15]">{spotlight.creatorName}</span>
+                <span aria-hidden="true" className="text-[#847566]">·</span>
+                <span
+                  className={`font-mono-tabular font-semibold ${
+                    spotlight.price === 0
+                      ? 'text-[var(--brand-mint-ink)]'
+                      : 'text-[var(--brand-pine)]'
+                  }`}
+                >
+                  {spotlight.price === 0 ? 'Free' : `${spotlight.price} SC`}
+                </span>
+              </div>
+            </div>
+          </button>
+        )}
+
+        {/* Secondary Borderless Media Tiles */}
+        <div className="mt-14 grid grid-cols-1 gap-x-8 gap-y-12 border-t border-[#E2D8C8] pt-12 sm:grid-cols-3">
+          {secondaryCourses.map((course) => (
             <button
               key={course.id}
               type="button"
               onClick={() => onSelectCourse(course)}
-              className={`group flex flex-col overflow-hidden border border-[#E2D8C8] bg-[#FFFDF9] text-left transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-[#0066D6] ${
-                isClassicUi ? 'rounded-2xl' : 'rounded-[26px] p-2'
-              }`}
+              className="group flex flex-col text-left"
             >
-              <div
-                className={`aspect-[4/3] w-full overflow-hidden bg-[#F3EDE2] ${
-                  isClassicUi ? '' : 'rounded-[18px]'
-                }`}
-              >
+              <div className="aspect-[16/10] w-full overflow-hidden rounded-2xl bg-[#F3EDE2]">
                 <img
                   src={course.thumbnailUrl || GENERATED_IMAGES.designCraft}
-                  alt={`${course.title} — ${course.category} course on SkillSwap`}
-                  width={960}
-                  height={717}
+                  alt={course.title}
+                  width={640}
+                  height={400}
                   referrerPolicy="no-referrer"
                   loading="lazy"
                   decoding="async"
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                  className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]"
                 />
               </div>
-              <div className="flex flex-1 flex-col justify-between p-3.5">
-                <div>
-                  <p className="text-xs text-[#847566]">
-                    <span>{course.category}</span>
-                    <span aria-hidden="true"> · </span>
-                    <span>{course.level}</span>
-                  </p>
-                  <h3 className="mt-1.5 line-clamp-2 font-serif-display text-lg font-semibold leading-snug text-[#231B15]">
-                    {course.title}
-                  </h3>
-                  <p className="mt-1 text-xs text-[#5E5044]">By {course.creatorName}</p>
-                </div>
-                <div className="mt-4 flex items-center justify-between border-t border-[#E2D8C8]/70 pt-3 text-xs">
-                  <span className="font-mono-tabular font-semibold text-[#8C6239]">
-                    {course.price === 0 ? 'Free' : `${course.price} SC`}
-                  </span>
-                  <span className="font-mono-tabular text-[#847566]">
-                    {course.enrollmentsCount} enrolled
-                  </span>
-                </div>
+              <p className="mt-4 text-xs text-[#847566]">
+                <span>{course.category}</span>
+                <span aria-hidden="true"> · </span>
+                <span>{course.level}</span>
+              </p>
+              <h3 className="font-brand-display mt-1.5 line-clamp-2 text-lg font-bold leading-snug tracking-tight text-[#231B15] transition-colors group-hover:text-[var(--brand-pine)]">
+                {course.title}
+              </h3>
+              <div className="mt-3 flex items-center justify-between text-xs text-[#5E5044]">
+                <span className="inline-flex items-center gap-2">
+                  <MemberAvatar
+                    name={course.creatorName}
+                    seed={course.creatorId}
+                    size={20}
+                    interactive={false}
+                  />
+                  <span>{course.creatorName}</span>
+                </span>
+                <span
+                  className={`font-mono-tabular font-semibold ${
+                    course.price === 0
+                      ? 'text-[var(--brand-mint-ink)]'
+                      : 'text-[var(--brand-coral-ink)]'
+                  }`}
+                >
+                  {course.price === 0 ? 'Free' : `${course.price} SC`}
+                </span>
               </div>
             </button>
           ))}
         </div>
       </section>
 
-      {/* How Skill Swapping Works + Community Mentors */}
-      <section className="mt-16 grid gap-8 lg:grid-cols-12">
-        <div
-          className={`p-7 lg:col-span-5 ${
-            isClassicUi
-              ? 'rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9]'
-              : 'lg-glass rounded-[30px]'
-          }`}
-        >
-          <h2 className="font-serif-display text-2xl font-semibold text-[#231B15] sm:text-3xl">
-            How It Works
-          </h2>
-          <div className="mt-6 space-y-5 border-t border-[#E2D8C8] pt-5">
+      {/* Chapter 4: Full-Bleed Signature Deep Pine Brand Chapter */}
+      <section className="brand-dark-chapter w-full py-24 sm:py-28">
+        <div className="mx-auto max-w-6xl px-5 sm:px-8">
+          <div className="flex flex-col items-start justify-between gap-8 md:flex-row md:items-end">
+            <div className="max-w-2xl">
+              <p className="text-xs font-semibold text-[#00D68F]">How SkillSwap works</p>
+              <h2
+                className="font-brand-display mt-3 text-balance font-extrabold leading-[1.05] tracking-[-0.04em] text-white"
+                style={{ fontSize: 'clamp(2.15rem, 4.6vw, 3.5rem)' }}
+              >
+                Proof of craft before anyone teaches.
+              </h2>
+            </div>
+            <SkillSwapMark size={64} tone="dark" className="opacity-95" />
+          </div>
+
+          <div className="brand-dark-rule mt-16 grid grid-cols-1 gap-10 border-t pt-12 md:grid-cols-3 md:gap-12">
             <div>
-              <h3 className="text-sm font-semibold text-[#231B15]">01. List Your Skills</h3>
-              <p className="mt-1 text-sm text-[#5E5044]">
-                Share what you teach and what you want to learn.
+              <p className="font-mono-tabular text-sm font-semibold text-[#00D68F]">01</p>
+              <h3 className="font-brand-display mt-4 text-xl font-bold tracking-tight text-white">
+                Verify with a short demo
+              </h3>
+              <p className="brand-dark-muted mt-3 text-[15px] leading-relaxed">
+                Every SkillSwapper uploads a private demo video reviewed by moderators before publishing skills to the directory.
               </p>
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-[#231B15]">02. Swap for Free</h3>
-              <p className="mt-1 text-sm text-[#5E5044]">
-                Connect with peers and coordinate sessions via direct messages.
+              <p className="font-mono-tabular text-sm font-semibold text-[#FF6F50]">02</p>
+              <h3 className="font-brand-display mt-4 text-xl font-bold tracking-tight text-white">
+                Swap skills at zero cost
+              </h3>
+              <p className="brand-dark-muted mt-3 text-[15px] leading-relaxed">
+                Trade knowledge directly with peers through private threads and structured swap agreements without platform fees.
               </p>
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-[#231B15]">03. Publish &amp; Earn</h3>
-              <p className="mt-1 text-sm text-[#5E5044]">
-                Publish courses, grow views, and collect SkillCoins.
+              <p className="font-mono-tabular text-sm font-semibold text-[#00D68F]">03</p>
+              <h3 className="font-brand-display mt-4 text-xl font-bold tracking-tight text-white">
+                Publish courses and earn
+              </h3>
+              <p className="brand-dark-muted mt-3 text-[15px] leading-relaxed">
+                Package your lessons with downloadable resources and verified certificates. Earn SkillCoins on every sale and view milestone.
               </p>
             </div>
           </div>
+
           {!isSignedIn && (
             <button
               type="button"
               onClick={onOpenAuth}
-              className={`mt-7 bg-[#231B15] px-6 py-2.5 text-sm font-medium text-[#FAF7F2] transition-all hover:bg-[#3A2E25] ${
-                isClassicUi ? 'rounded-lg' : 'rounded-full hover:scale-[1.02]'
-              }`}
+              className="brand-dark-cta mt-14 inline-flex min-h-[48px] items-center gap-2 rounded-full px-8 py-3 text-sm font-semibold transition-colors"
             >
-              Create Account
+              Create free account
+              <ArrowRight className="h-4 w-4" />
             </button>
           )}
         </div>
+      </section>
 
-        <div
-          {...mentorSheenProps}
-          className={`p-7 lg:col-span-7 ${
-            isClassicUi
-              ? 'rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9]'
-              : 'lg-glass lg-sheen rounded-[30px]'
-          }`}
-        >
-          <div className="flex items-center justify-between border-b border-[#E2D8C8] pb-4">
-            <h2 className="font-serif-display text-xl font-semibold text-[#231B15]">
-              Community Mentors
+      {/* Chapter 5: Open Community Mentors Directory (Dual-Tone Swap Grammar) */}
+      <section className="mx-auto max-w-6xl px-5 pt-24 sm:px-8 sm:pt-28">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold text-[var(--brand-coral-ink)]">Community</p>
+            <h2 className="font-brand-display mt-1.5 text-3xl font-extrabold tracking-[-0.035em] text-[#231B15] sm:text-4xl">
+              People ready to swap.
             </h2>
-            <a
-              href="/discover"
-              onClick={(e) => {
-                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                  e.preventDefault();
-                  onNavigate('discover');
-                }
-              }}
-              className="inline-flex items-center gap-1 rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-3.5 py-1 text-xs font-medium text-[#8C6239] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]"
-            >
-              Browse all
-              <ArrowRight className="h-3.5 w-3.5" />
-            </a>
           </div>
+          <a
+            href="/discover"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                onNavigate('discover');
+              }
+            }}
+            className="inline-flex items-center gap-1 whitespace-nowrap text-sm font-semibold text-[var(--brand-pine)] transition-colors hover:text-[var(--brand-coral-ink)]"
+          >
+            See everyone
+            <ArrowRight className="h-4 w-4" />
+          </a>
+        </div>
 
-          <div className="divide-y divide-[#E2D8C8]">
-            {SHOWCASE_PROFILES.map((m) => (
-              <div key={m.uid} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-3.5">
-                  <img
-                    src={m.avatarUrl}
-                    alt={`${m.displayName}, ${m.location || 'SkillSwap'} mentor`}
-                    width={44}
-                    height={44}
-                    referrerPolicy="no-referrer"
-                    loading="lazy"
-                    decoding="async"
-                    className="h-11 w-11 shrink-0 rounded-full border border-[#E2D8C8] object-cover"
-                  />
-                  <div>
-                    <p className="text-sm font-semibold text-[#231B15]">
-                      {m.displayName}
-                      <span className="ml-2 text-xs font-normal text-[#847566]">{m.location}</span>
-                    </p>
-                    <p className="mt-0.5 text-xs text-[#5E5044]">
-                      {m.skillsOffered.join(' · ')}
-                    </p>
-                  </div>
+        <div className="mt-10 divide-y divide-[#E2D8C8] border-y border-[#E2D8C8]">
+          {SHOWCASE_PROFILES.map((m) => (
+            <div
+              key={m.uid}
+              className="grid grid-cols-1 items-center gap-5 py-7 sm:grid-cols-12"
+            >
+              <div className="flex items-center gap-4 sm:col-span-4">
+                <MemberAvatar
+                  name={m.displayName}
+                  seed={m.uid}
+                  src={m.avatarUrl}
+                  size={52}
+                  className="ring-1 ring-[#E2D8C8]"
+                />
+                <div className="min-w-0">
+                  <p className="truncate text-base font-semibold tracking-tight text-[#231B15]">
+                    {m.displayName}
+                  </p>
+                  <p className="truncate text-xs text-[#847566]">
+                    {m.location} · {m.swapsCompleted} swaps
+                  </p>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 items-center gap-3 text-xs sm:col-span-6 sm:grid-cols-[1fr_auto_1fr] sm:gap-4">
+                <div>
+                  <span className="font-semibold text-[var(--brand-mint-ink)]">Teaches</span>
+                  <p className="mt-0.5 text-sm font-medium text-[#231B15]">
+                    {m.skillsOffered.slice(0, 2).join(', ')}
+                  </p>
+                </div>
+                <ArrowLeftRight
+                  aria-hidden="true"
+                  className="hidden h-4 w-4 text-[#847566] sm:block"
+                />
+                <div>
+                  <span className="font-semibold text-[var(--brand-coral-ink)]">Wants</span>
+                  <p className="mt-0.5 text-sm font-medium text-[#5E5044]">
+                    {m.skillsWanted.slice(0, 2).join(', ')}
+                  </p>
+                </div>
+              </div>
+
+              <div className="sm:col-span-2 sm:text-right">
                 <button
                   type="button"
                   onClick={() => onNavigate('discover')}
-                  className="shrink-0 self-start rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-4 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2] sm:self-center"
+                  className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[#E2D8C8] px-5 py-1.5 text-xs font-semibold text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
                 >
                   Connect
                 </button>
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
         </div>
       </section>
+
+      {/* Chapter 6: Quiet Iconic Closing CTA */}
+      {!isSignedIn && (
+        <section className="mx-auto max-w-3xl px-5 pt-28 text-center sm:px-8">
+          <div className="flex justify-center">
+            <SkillSwapMark size={52} tone="light" />
+          </div>
+          <h2
+            className="font-brand-display mt-6 text-balance font-extrabold leading-[1.06] tracking-[-0.04em] text-[#231B15]"
+            style={{ fontSize: 'clamp(2.1rem, 4.2vw, 3.25rem)' }}
+          >
+            Start with one swap.
+          </h2>
+          <p className="mx-auto mt-4 max-w-md text-[15px] leading-relaxed text-[#5E5044]">
+            Join with a free account and claim your 10 SkillCoin welcome bonus immediately.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            className="mt-8 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-[#231B15] px-8 py-3 text-sm font-semibold text-[#FAF7F2] transition-opacity hover:opacity-90"
+          >
+            Join SkillSwap
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </section>
+      )}
     </div>
   );
 }

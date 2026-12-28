@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Check, MessageSquare, X } from 'lucide-react';
+import { ArrowLeftRight, Check, MessageSquare, X } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
+import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
 import {
   getOrCreateConversation,
   listUserSwaps,
@@ -72,22 +73,20 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
 
   if (!user || isDemo) {
     return (
-      <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-10 pb-24 text-center sm:px-6 sm:py-14 sm:pb-12">
-        <div className="rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-10">
-          <h1 className="font-serif-display text-3xl font-semibold text-[#231B15]">
-            Free Peer Skill Swaps
-          </h1>
-          <p className="mt-2 text-sm text-[#5E5044]">
-            Sign in with your SkillSwap account to send, accept, and coordinate direct skill exchanges at 0 SkillCoins.
-          </p>
-          <button
-            type="button"
-            onClick={onOpenAuth}
-            className="mt-6 rounded-lg bg-[#231B15] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#3A2E25]"
-          >
-            Sign In to Manage Swaps
-          </button>
-        </div>
+      <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-16 pb-24 text-center sm:px-6 sm:py-24 sm:pb-16">
+        <h1 className="text-4xl font-semibold tracking-[-0.03em] text-[#231B15] sm:text-5xl">
+          Direct Skill Swaps
+        </h1>
+        <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[#5E5044]">
+          Sign in with your SkillSwap account to send, accept, and coordinate direct peer exchanges at 0 SkillCoins.
+        </p>
+        <button
+          type="button"
+          onClick={onOpenAuth}
+          className="mt-7 rounded-full bg-[#231B15] px-7 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90"
+        >
+          Sign In to Manage Swaps
+        </button>
       </div>
     );
   }
@@ -99,74 +98,113 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-8 pb-24 sm:px-6 sm:pb-12 lg:px-8">
-      <div className="flex flex-col justify-between gap-4 border-b border-[#E2D8C8] pb-6 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="font-serif-display text-3xl font-semibold text-[#231B15]">Skill Swaps</h1>
-          <p className="mt-1 text-sm text-[#5E5044]">
-            Every skill exchange is completely free (0 SkillCoins).
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-10 pb-28 sm:px-6 sm:py-14 sm:pb-20 lg:px-8">
+      <header className="flex flex-col justify-between gap-6 border-b border-[#E2D8C8] pb-0 sm:flex-row sm:items-end">
+        <div className="pb-6">
+          <h1 className="text-4xl font-semibold tracking-[-0.035em] text-[#231B15] sm:text-5xl">
+            Swaps
+          </h1>
+          <p className="mt-2 text-sm text-[#5E5044]">
+            Direct peer-to-peer skill exchanges. Zero fees, zero SkillCoins.
           </p>
         </div>
 
-        <div className="flex rounded-lg bg-[#F3EDE2] p-1">
-          {(['all', 'incoming', 'outgoing'] as const).map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setFilter(f)}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
-                filter === f ? 'bg-[#FFFDF9] text-[#231B15] shadow-xs' : 'text-[#5E5044]'
-              }`}
-            >
-              {f}
-            </button>
-          ))}
-        </div>
-      </div>
+        <nav aria-label="Filter swap requests" className="flex gap-6">
+          {(['all', 'incoming', 'outgoing'] as const).map((f) => {
+            const active = filter === f;
+            return (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setFilter(f)}
+                className={`relative pb-4 text-sm font-medium capitalize transition-colors ${
+                  active ? 'text-[#231B15]' : 'text-[#847566] hover:text-[#231B15]'
+                }`}
+              >
+                {f}
+                {active && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-full bg-[#00D68F]" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
 
       {loading ? (
-        <div className="mt-8 space-y-4">
-          {[1, 2].map((n) => (
-            <div key={n} className="h-28 animate-pulse rounded-xl border border-[#E2D8C8] bg-[#F3EDE2]/60" />
+        <div className="divide-y divide-[#E2D8C8]/70">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="flex items-center gap-4 py-6">
+              <div className="h-11 w-11 animate-pulse rounded-full bg-[#F3EDE2]" />
+              <div className="flex-1 space-y-2">
+                <div className="h-3 w-32 animate-pulse rounded bg-[#F3EDE2]" />
+                <div className="h-5 w-64 animate-pulse rounded bg-[#EAE1D2]" />
+              </div>
+            </div>
           ))}
         </div>
       ) : visibleSwaps.length === 0 ? (
-        <div className="mt-10 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-10 text-center">
-          <p className="font-serif-display text-xl text-[#231B15]">No swap requests yet</p>
-          <p className="mt-1 text-sm text-[#5E5044]">
-            Visit Discover to propose a free skill exchange with any community member.
+        <div className="py-20 text-center">
+          <ArrowLeftRight className="mx-auto h-7 w-7 text-[#847566]" />
+          <p className="mt-3 text-lg font-semibold tracking-[-0.02em] text-[#231B15]">
+            No swap requests yet
+          </p>
+          <p className="mt-1.5 text-sm text-[#5E5044]">
+            Visit Discover to propose a free skill exchange with any verified member.
           </p>
         </div>
       ) : (
-        <div className="mt-6 space-y-4">
+        <div className="divide-y divide-[#E2D8C8]">
           {visibleSwaps.map((swap) => {
             const incoming = swap.toUserId === user.uid;
+            const counterpartUid = incoming ? swap.fromUserId : swap.toUserId;
             const counterpart = incoming ? swap.fromUserName : swap.toUserName;
             return (
               <article
                 key={swap.id}
-                className="flex flex-col justify-between gap-4 rounded-xl border border-[#E2D8C8] bg-[#FFFDF9] p-5 md:flex-row md:items-center"
+                className="flex flex-col justify-between gap-5 py-7 md:flex-row md:items-center"
               >
-                <div className="space-y-1">
-                  <p className="text-xs text-[#847566]">
-                    <span>{incoming ? 'Incoming from' : 'Sent to'} {counterpart}</span>
-                    <span aria-hidden="true"> · </span>
-                    <span className="font-semibold capitalize text-[#8C6239]">{swap.status}</span>
-                  </p>
-                  <h2 className="font-serif-display text-lg font-semibold text-[#231B15]">
-                    {swap.offeredSkill} ↔ {swap.requestedSkill}
-                  </h2>
-                  {swap.note && <p className="text-sm text-[#5E5044]">{swap.note}</p>}
+                <div className="flex min-w-0 items-start gap-4">
+                  <MemberAvatar
+                    name={counterpart}
+                    seed={counterpartUid}
+                    size={44}
+                    interactive={false}
+                    className="mt-0.5 shrink-0 ring-1 ring-[#E2D8C8]"
+                  />
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-xs text-[#847566]">
+                      <span>{incoming ? 'From' : 'To'} {counterpart}</span>
+                      <span aria-hidden="true"> · </span>
+                      <span
+                        className={`font-semibold capitalize ${
+                          swap.status === 'accepted' || swap.status === 'completed'
+                            ? 'text-[#4E5D42]'
+                            : swap.status === 'rejected' || swap.status === 'cancelled'
+                            ? 'text-[#A1452C]'
+                            : 'text-[#8C6239]'
+                        }`}
+                      >
+                        {swap.status}
+                      </span>
+                    </p>
+                    <h2 className="font-brand-display text-lg font-bold tracking-[-0.02em] text-[#231B15]">
+                      <span className="text-[var(--brand-mint-ink)]">{swap.offeredSkill}</span>
+                      <span className="mx-2 font-normal text-[#847566]">↔</span>
+                      <span className="text-[var(--brand-coral-ink)]">{swap.requestedSkill}</span>
+                    </h2>
+                    {swap.note && <p className="text-sm leading-relaxed text-[#5E5044]">{swap.note}</p>}
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 pl-[60px] md:pl-0">
                   <button
                     type="button"
                     onClick={() => void handleOpenChat(swap)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2]"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
                   >
                     <MessageSquare className="h-3.5 w-3.5" />
-                    Message Free
+                    Message
                   </button>
 
                   {incoming && swap.status === 'pending' && (
@@ -174,7 +212,7 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
                       <button
                         type="button"
                         onClick={() => void handleAction(swap.id, 'accepted')}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#4E5D42] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#3E4B34]"
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[#4E5D42] px-4 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
                       >
                         <Check className="h-3.5 w-3.5" />
                         Accept
@@ -182,7 +220,7 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
                       <button
                         type="button"
                         onClick={() => void handleAction(swap.id, 'rejected')}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#C86D51]/40 px-3 py-1.5 text-xs font-medium text-[#A1452C] hover:bg-[#FDF3EF]"
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#C86D51]/45 px-4 py-1.5 text-xs font-medium text-[#A1452C] transition-colors hover:bg-[#FDF3EF]"
                       >
                         <X className="h-3.5 w-3.5" />
                         Decline
@@ -194,9 +232,9 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
                     <button
                       type="button"
                       onClick={() => void handleAction(swap.id, 'cancelled')}
-                      className="rounded-lg border border-[#E2D8C8] px-3 py-1.5 text-xs text-[#5E5044] hover:bg-[#F3EDE2]"
+                      className="min-h-[36px] rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#5E5044] hover:bg-[#F3EDE2]"
                     >
-                      Cancel Request
+                      Cancel
                     </button>
                   )}
 
@@ -204,7 +242,7 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
                     <button
                       type="button"
                       onClick={() => void handleAction(swap.id, 'completed')}
-                      className="rounded-lg bg-[#231B15] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#3A2E25]"
+                      className="min-h-[36px] rounded-full bg-[#231B15] px-4 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
                     >
                       Mark Completed
                     </button>

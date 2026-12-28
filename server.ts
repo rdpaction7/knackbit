@@ -23,6 +23,7 @@ import {
   handleCourseFilesStatus,
   handleCourseFilesUpload,
   handleCourseThumbnailUpload,
+  handleSkillDemoUpload,
   handleSuspendedUsers,
   isCallerSuspendedOnServer,
   resolveGithubRepoSettings,
@@ -540,6 +541,7 @@ async function startServer() {
   app.all('/api/course-files/delete', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesDelete, req, res));
   app.all('/api/course-files/download', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesDownload, req, res));
   app.all('/api/course-files/thumbnail', (req, res) => void forwardToWebCourseFilesHandler(handleCourseThumbnailUpload, req, res));
+  app.all('/api/course-files/skill-demo', (req, res) => void forwardToWebCourseFilesHandler(handleSkillDemoUpload, req, res));
   app.all('/api/certificates/release', (req, res) => void forwardToWebCourseFilesHandler(handleCertificateReleaseSync, req, res));
   app.all('/api/users/suspended', (req, res) => void forwardToWebCourseFilesHandler(handleSuspendedUsers, req, res));
 

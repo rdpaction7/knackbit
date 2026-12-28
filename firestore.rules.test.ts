@@ -178,4 +178,23 @@ export const DIRTY_DOZEN_PAYLOADS = [
     payload: { displayName: 'Bypass Attempt' },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 'DD-22-unverified-skill-listing-create',
+    description: 'Signed-in user without an approved skill demo verification attempting to create /skills/{skillId}',
+    path: 'skills/skill_unverified_1',
+    operation: 'create',
+    auth: { uid: 'user_unverified' },
+    payload: { ownerId: 'user_unverified', title: 'React Coaching', status: 'pending' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-23-skill-demo-self-approval',
+    description: 'Member attempting to create or update /skillVerifications/{uid} with status: approved',
+    path: 'skillVerifications/user_a',
+    operation: 'update',
+    auth: { uid: 'user_a' },
+    payload: { status: 'approved', reviewedBy: 'user_a' },
+    expected: 'PERMISSION_DENIED',
+  },
 ] as const;
+

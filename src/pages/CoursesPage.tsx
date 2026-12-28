@@ -18,6 +18,7 @@ import { useAuth } from '@/src/contexts/AuthContext';
 import { navigateSpaLink } from '@/src/lib/appRoutes';
 import { useToast } from '@/src/components/ui/Toast';
 import { ConfirmDialog } from '@/src/components/ui/ConfirmDialog';
+import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
 import { ProtectedVideoPlayer } from '@/src/components/ui/ProtectedVideoPlayer';
 import {
   CourseClassroomModal,
@@ -335,133 +336,144 @@ export function CoursesPage({
   };
 
   return (
-    <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-8 pb-24 sm:px-6 sm:pb-12 lg:px-8">
-      {/* Header */}
-      <div className="flex flex-col justify-between gap-4 border-b border-[#E2D8C8] pb-6 md:flex-row md:items-end">
+    <div className="mx-auto w-full max-w-6xl min-w-0 px-5 py-12 pb-28 sm:px-8 sm:py-16">
+      {/* Editorial Masthead */}
+      <header className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
         <div>
-          <h1 className="font-serif-display text-3xl font-semibold text-[#231B15]">
-            Course Marketplace
+          <p className="text-xs font-medium text-[#8C6239]">Curriculum</p>
+          <h1
+            className="mt-2 font-semibold leading-[1.06] tracking-[-0.035em] text-[#231B15]"
+            style={{ fontSize: 'clamp(2.2rem, 4.5vw, 3.25rem)' }}
+          >
+            Courses.
           </h1>
-          <p className="mt-1 text-sm text-[#5E5044]">
-            Free open courses and creator-published classes on SkillSwap (1–50 SkillCoins), or{' '}
+          <p className="mt-2 max-w-lg text-[15px] text-[#5E5044]">
+            Open lessons and creator-published classes (1–50 SC) — or{' '}
             <a
               href="/discover"
               onClick={(e) => navigateSpaLink(e, '/discover')}
-              className="font-medium text-[#8C6239] underline decoration-[#8C6239]/40 underline-offset-4 hover:text-[#231B15]"
+              className="font-medium text-[#8C6239] underline-offset-4 hover:underline"
             >
-              swap skills directly with peers
+              swap skills directly
             </a>
             .
           </p>
         </div>
 
-        <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="grid w-full grid-cols-3 gap-1 rounded-lg bg-[#F3EDE2] p-1 sm:inline-flex sm:w-auto">
-            <button
-              type="button"
-              onClick={() => setTab('marketplace')}
-              className={`min-h-[38px] truncate whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:px-3 ${
-                tab === 'marketplace' ? 'bg-[#FFFDF9] text-[#231B15] shadow-xs' : 'text-[#5E5044]'
-              }`}
-            >
-              Browse All
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('enrolled')}
-              className={`min-h-[38px] truncate whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:px-3 ${
-                tab === 'enrolled' ? 'bg-[#FFFDF9] text-[#231B15] shadow-xs' : 'text-[#5E5044]'
-              }`}
-            >
-              Library ({enrolledCoursesList.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('manage')}
-              className={`min-h-[38px] truncate whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:px-3 ${
-                tab === 'manage' ? 'bg-[#FFFDF9] text-[#231B15] shadow-xs' : 'text-[#5E5044]'
-              }`}
-            >
-              Manage ({myCreatedCourses.length})
-            </button>
-          </div>
+        <button
+          type="button"
+          onClick={() => {
+            if (!user) {
+              onOpenAuth();
+              return;
+            }
+            if (isDemo) {
+              showToast('Demo Explorer cannot publish or upload courses.', 'error');
+              return;
+            }
+            setEditingCourse(null);
+            setShowCreatorModal(true);
+          }}
+          className="inline-flex min-h-[42px] w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#231B15] px-6 py-2 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25] sm:w-auto"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Publish course
+        </button>
+      </header>
 
+      {/* Clean Underline Tab Navigation */}
+      <div className="mt-10 flex flex-col gap-5 border-b border-[#E2D8C8] pb-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-center gap-6 overflow-x-auto">
           <button
             type="button"
-            onClick={() => {
-              if (!user) {
-                onOpenAuth();
-                return;
-              }
-              if (isDemo) {
-                showToast('Demo Explorer cannot publish or upload courses.', 'error');
-                return;
-              }
-              setEditingCourse(null);
-              setShowCreatorModal(true);
-            }}
-            className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#231B15] px-4 py-2 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25] sm:w-auto"
+            onClick={() => setTab('marketplace')}
+            className={`relative shrink-0 whitespace-nowrap pb-1 text-sm font-medium transition-colors ${
+              tab === 'marketplace' ? 'text-[#231B15]' : 'text-[#847566] hover:text-[#231B15]'
+            }`}
           >
-            <Plus className="h-3.5 w-3.5" />
-            Publish Course
+            Browse All
+            {tab === 'marketplace' && (
+              <span className="absolute -bottom-[17px] left-0 right-0 h-[2.5px] rounded-full bg-[#00D68F]" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('enrolled')}
+            className={`relative shrink-0 whitespace-nowrap pb-1 text-sm font-medium transition-colors ${
+              tab === 'enrolled' ? 'text-[#231B15]' : 'text-[#847566] hover:text-[#231B15]'
+            }`}
+          >
+            Library ({enrolledCoursesList.length})
+            {tab === 'enrolled' && (
+              <span className="absolute -bottom-[17px] left-0 right-0 h-[2.5px] rounded-full bg-[#00D68F]" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('manage')}
+            className={`relative shrink-0 whitespace-nowrap pb-1 text-sm font-medium transition-colors ${
+              tab === 'manage' ? 'text-[#231B15]' : 'text-[#847566] hover:text-[#231B15]'
+            }`}
+          >
+            Manage ({myCreatedCourses.length})
+            {tab === 'manage' && (
+              <span className="absolute -bottom-[17px] left-0 right-0 h-[2.5px] rounded-full bg-[#00D68F]" />
+            )}
           </button>
         </div>
-      </div>
 
-      {/* Filters for Marketplace */}
-      {tab === 'marketplace' && (
-        <div className="mt-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
-          <div className="relative w-full lg:max-w-md lg:flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#847566]" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search courses, instructors, or topics..."
-              aria-label="Search courses"
-              className="min-h-[42px] w-full rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] py-2 pl-9 pr-3 text-sm text-[#231B15] focus:border-[#8C6239] focus:outline-none"
-            />
-          </div>
+        {tab === 'marketplace' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-56">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#847566]" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search courses"
+                aria-label="Search courses"
+                className="min-h-[36px] w-full rounded-full border border-[#E2D8C8] bg-[#FAF7F2] py-1.5 pl-8 pr-3 text-xs text-[#231B15] focus:outline-none"
+              />
+            </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <select
               aria-label="Filter by category"
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="min-h-[40px] w-full min-w-0 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#231B15] sm:w-auto"
+              className="min-h-[36px] rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1 text-xs font-medium text-[#231B15]"
             >
-              <option value="All">All Categories</option>
+              <option value="All">All categories</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.name}>{c.name}</option>
               ))}
             </select>
 
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-              <select
-                aria-label="Filter by price"
-                value={priceFilter}
-                onChange={(e) => setPriceFilter(e.target.value as 'all' | 'free' | 'paid')}
-                className="min-h-[40px] w-full min-w-0 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#231B15] sm:w-auto"
-              >
-                <option value="all">All Prices</option>
-                <option value="free">Free Courses</option>
-                <option value="paid">Paid (1–50 SC)</option>
-              </select>
+            <select
+              aria-label="Filter by price"
+              value={priceFilter}
+              onChange={(e) => setPriceFilter(e.target.value as 'all' | 'free' | 'paid')}
+              className="min-h-[36px] rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1 text-xs font-medium text-[#231B15]"
+            >
+              <option value="all">All prices</option>
+              <option value="free">Free</option>
+              <option value="paid">Paid</option>
+            </select>
 
-              <select
-                aria-label="Sort courses"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as 'popular' | 'price-asc' | 'price-desc')}
-                className="min-h-[40px] w-full min-w-0 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#231B15] sm:w-auto"
-              >
-                <option value="popular">Most Enrolled</option>
-                <option value="price-asc">Price: Low to High</option>
-                <option value="price-desc">Price: High to Low</option>
-              </select>
-            </div>
+            <select
+              aria-label="Sort courses"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'popular' | 'price-asc' | 'price-desc')}
+              className="min-h-[36px] rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1 text-xs font-medium text-[#231B15]"
+            >
+              <option value="popular">Popular</option>
+              <option value="price-asc">Price: Low</option>
+              <option value="price-desc">Price: High</option>
+            </select>
           </div>
-        </div>
-      )}
+        )}
+      </div>
+
+
 
       {/* Course Lists */}
       {loading ? (
@@ -493,7 +505,7 @@ export function CoursesPage({
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-x-8 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
               {marketplaceCourses.slice(0, visibleCount).map((course) => {
               const enrolled = enrolledCourseIds.has(course.id);
               const isOwnerUser = user?.uid === course.creatorId;
@@ -501,25 +513,25 @@ export function CoursesPage({
               return (
                 <article
                   key={course.id}
-                  className="flex flex-col overflow-hidden rounded-xl border border-[#E2D8C8] bg-[#FFFDF9]"
+                  className="group flex flex-col"
                 >
                   <button
                     type="button"
                     onClick={() => void handleOpenCourse(course)}
-                    className="aspect-[4/3] w-full overflow-hidden bg-[#F3EDE2] text-left"
+                    className="aspect-[16/10] w-full overflow-hidden rounded-2xl bg-[#F3EDE2] text-left"
                   >
                     <img
                       src={course.thumbnailUrl || GENERATED_IMAGES.designCraft}
                       alt={`${course.title} — ${course.category} course cover`}
                       width={960}
-                      height={717}
+                      height={600}
                       loading="lazy"
                       decoding="async"
                       referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover transition-transform duration-300 hover:scale-[1.03]"
+                      className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]"
                     />
                   </button>
-                  <div className="flex flex-1 flex-col justify-between p-5">
+                  <div className="flex flex-1 flex-col justify-between pt-4">
                     <div>
                       <p className="text-xs text-[#847566]">
                         <span>{course.category}</span>
@@ -532,19 +544,18 @@ export function CoursesPage({
                           </>
                         )}
                       </p>
-                      <h2 className="mt-1.5 font-serif-display text-xl font-semibold leading-snug text-[#231B15]">
+                      <h2 className="mt-1.5 text-lg font-semibold leading-snug tracking-tight text-[#231B15]">
                         <button
                           type="button"
                           onClick={() => void handleOpenCourse(course)}
-                          className="text-left hover:text-[#8C6239]"
+                          className="text-left transition-colors hover:text-[#8C6239]"
                         >
                           {course.title}
                         </button>
                       </h2>
 
-                      {/* Course ID (Owner/Admin only) & Approved By Badges */}
                       {((isAdmin || isOwner) || approvedByFromDesc) && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[#847566]">
                           {(isAdmin || isOwner) && (
                             <button
                               type="button"
@@ -552,32 +563,31 @@ export function CoursesPage({
                                 e.stopPropagation();
                                 void handleCopyCourseId(course.id);
                               }}
-                              title="Click to copy Course ID for admin commands (/approvecourse, /suspendcourse, /deletecourse, /denycourse)"
-                              className="font-mono-tabular inline-flex items-center gap-1 rounded border border-[#8C6239]/40 bg-[#F3EDE2] px-2 py-0.5 text-[10px] font-semibold text-[#8C6239] transition-colors hover:bg-[#EAE1D2]"
+                              title="Copy Course ID"
+                              className="font-mono-tabular inline-flex items-center gap-1 text-[#8C6239] hover:text-[#231B15]"
                             >
                               {copiedCourseId === course.id ? (
                                 <Check className="h-3 w-3 text-[#4E5D42]" />
                               ) : (
                                 <Copy className="h-3 w-3" />
                               )}
-                              <span>ID: {course.id}</span>
+                              <span>{course.id}</span>
                             </button>
                           )}
                           {approvedByFromDesc && (
-                            <span className="inline-flex items-center rounded border border-[#4E5D42]/30 bg-[#F4F7F1] px-2 py-0.5 text-[10px] font-medium text-[#3F4D34]">
-                              Approved by: {approvedByFromDesc}
+                            <span className="text-[#4E5D42]">
+                              Verified by {approvedByFromDesc}
                             </span>
                           )}
                         </div>
                       )}
 
-                      <p className="mt-2 line-clamp-2 text-sm text-[#5E5044]">{cleanDescription}</p>
+                      <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-[#5E5044]">{cleanDescription}</p>
                     </div>
 
                     <div>
-                      {/* Admin/Owner Quick Action Bar (for live Firestore courses) */}
                       {(isAdmin || isOwner) && !isEmbeddedCourseId(course.id) && (
-                        <div className="mt-4 flex flex-wrap items-center gap-1 border-t border-[#E2D8C8]/60 pt-2.5 text-[10px]">
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#E2D8C8]/60 pt-2.5 text-[10px]">
                           <span className="font-semibold text-[#8C6239]">Admin:</span>
                           {course.status !== 'approved' && (
                             <>
@@ -589,7 +599,7 @@ export function CoursesPage({
                                   showToast(`Approved "${course.title}".`, 'success');
                                   await loadAll();
                                 }}
-                                className="rounded bg-[#4E5D42] px-2 py-0.5 font-medium text-white hover:bg-[#3F4D34]"
+                                className="rounded-full bg-[#4E5D42] px-2.5 py-0.5 font-medium text-white hover:bg-[#3F4D34]"
                               >
                                 Approve
                               </button>
@@ -600,7 +610,7 @@ export function CoursesPage({
                                   showToast(`Denied "${course.title}".`, 'info');
                                   await loadAll();
                                 }}
-                                className="rounded border border-[#C86D51]/40 bg-[#FDF3EF] px-2 py-0.5 font-medium text-[#A1452C] hover:bg-[#F9E3DA]"
+                                className="rounded-full border border-[#C86D51]/40 bg-[#FDF3EF] px-2.5 py-0.5 font-medium text-[#A1452C] hover:bg-[#F9E3DA]"
                               >
                                 Deny
                               </button>
@@ -613,31 +623,39 @@ export function CoursesPage({
                               showToast(`Suspended "${course.title}".`, 'info');
                               await loadAll();
                             }}
-                            className="rounded border border-[#E2D8C8] px-2 py-0.5 text-[#5E5044] hover:bg-[#F3EDE2]"
+                            className="rounded-full border border-[#E2D8C8] px-2.5 py-0.5 text-[#5E5044] hover:bg-[#F3EDE2]"
                           >
                             Suspend
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeleteConfirm(course)}
-                            className="rounded border border-[#C86D51]/40 px-2 py-0.5 text-[#A1452C] hover:bg-[#FDF3EF]"
+                            className="rounded-full border border-[#C86D51]/40 px-2.5 py-0.5 text-[#A1452C] hover:bg-[#FDF3EF]"
                           >
                             Delete
                           </button>
                         </div>
                       )}
 
-                      <div className="mt-4 flex items-center justify-between border-t border-[#E2D8C8]/70 pt-3.5">
-                        <div>
-                          <p className="text-xs font-medium text-[#231B15]">{course.creatorName}</p>
-                          <p className="font-mono-tabular text-xs text-[#847566]">
-                            {course.uniqueViewsCount} views · {course.enrollmentsCount} enrolled
-                          </p>
+                      <div className="mt-4 flex items-center justify-between border-t border-[#E2D8C8]/70 pt-3">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <MemberAvatar
+                            name={course.creatorName}
+                            seed={course.creatorId}
+                            size={24}
+                            interactive={false}
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-medium text-[#231B15]">{course.creatorName}</p>
+                            <p className="font-mono-tabular truncate text-[11px] text-[#847566]">
+                              {course.enrollmentsCount} enrolled
+                            </p>
+                          </div>
                         </div>
                         <button
                           type="button"
                           onClick={() => void handleOpenCourse(course)}
-                          className="shrink-0 rounded-lg bg-[#231B15] px-3.5 py-1.5 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25]"
+                          className="shrink-0 rounded-full bg-[#231B15] px-4 py-1.5 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25]"
                         >
                           {isOwnerUser ? 'Manage' : enrolled ? 'Open' : course.price === 0 ? 'Free' : `${course.price} SC`}
                         </button>

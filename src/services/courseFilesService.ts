@@ -66,17 +66,21 @@ function toAsciiHeader(value: string): string {
   return value.replace(/[^\x20-\x7E]/g, '').trim();
 }
 
-function getCourseFilesUrl(endpointPath: string): string {
+function getCourseFilesUrl(endpointPath: string, isUploadEndpoint = false): string {
   const cfg = getPrivateCourseConfig();
-  if (isConfiguredValue(cfg.vercelApiBaseUrl)) {
-    const base = cfg.vercelApiBaseUrl.trim().replace(/\/+$/, '');
+  const skillCfg = getSkillSwapConfig();
+
+  // Route streaming file uploads directly to the Cloudflare Worker when configured
+  // so up to 100 MB (Free) / 500 MB (Paid) files transfer in 1 single request.
+  if (isUploadEndpoint && isConfiguredValue(skillCfg.cloudflareWorkerUrl)) {
+    const base = skillCfg.cloudflareWorkerUrl.trim().replace(/\/+$/, '');
     if (/^https?:\/\//i.test(base)) {
       return `${base}${endpointPath}`;
     }
   }
-  const skillCfg = getSkillSwapConfig();
-  if (isConfiguredValue(skillCfg.cloudflareWorkerUrl)) {
-    const base = skillCfg.cloudflareWorkerUrl.trim().replace(/\/+$/, '');
+
+  if (isConfiguredValue(cfg.vercelApiBaseUrl)) {
+    const base = cfg.vercelApiBaseUrl.trim().replace(/\/+$/, '');
     if (/^https?:\/\//i.test(base)) {
       return `${base}${endpointPath}`;
     }
@@ -265,7 +269,7 @@ export async function uploadPrivateCourseFile(
   }
   const token = await getFirebaseAuthToken();
   const data = await sendXhrBinary({
-    url: getCourseFilesUrl('/api/course-files/upload'),
+    url: getCourseFilesUrl('/api/course-files/upload', true),
     method: 'POST',
     token,
     file,
@@ -273,6 +277,42 @@ export async function uploadPrivateCourseFile(
       'x-course-id': toAsciiHeader(courseId),
       'x-file-name': encodeURIComponent(file.name || `course_file_${Date.now()}.bin`),
       'x-course-title': encodeURIComponent((courseTitle || '').slice(0, 80)),
+    },
+    onProgress,
+  });
+  return data.file as CoursePrivateFileSummary;
+}
+
+export async function uploadSkillDemoVideo(
+  uid: string,
+  file: File,
+  onProgress?: (pct: number) => void
+): Promise<CoursePrivateFileSummary> {
+  const { maxBytes, isCustomServer } = getUploadSizeLimitInfo();
+  if (file.size > maxBytes) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    const limitMsg = isCustomServer
+      ? `Video size (${sizeMb} MB) exceeds the 100 MB upload limit.`
+      : `Video size (${sizeMb} MB) exceeds Vercel's 4.5 MB limit. Configure cloudflareWorkerUrl to upload up to 100 MB demo videos in 1 request, or trim/compress under 4.5 MB.`;
+    throw new CourseFilesApiError(413, limitMsg, 'PAYLOAD_TOO_LARGE');
+  }
+  if (!/\.(mp4|webm|mov|m4v|mkv)$/i.test(file.name || '')) {
+    throw new CourseFilesApiError(
+      400,
+      'Demo video must be an MP4, WebM, MOV, M4V, or MKV file.',
+      'INVALID_VIDEO_TYPE'
+    );
+  }
+  const token = await getFirebaseAuthToken();
+  const data = await sendXhrBinary({
+    url: getCourseFilesUrl('/api/course-files/skill-demo', true),
+    method: 'POST',
+    token,
+    file,
+    headers: {
+      'x-course-id': toAsciiHeader(`skill_demo_${uid}`),
+      'x-skill-demo': '1',
+      'x-file-name': encodeURIComponent(file.name || `skill_demo_${Date.now()}.mp4`),
     },
     onProgress,
   });
@@ -418,7 +458,7 @@ export async function uploadPublicImageToSkillswpa(
   }
 
   const data = await sendXhrBinary({
-    url: getCourseFilesUrl('/api/course-files/thumbnail'),
+    url: getCourseFilesUrl('/api/course-files/thumbnail', true),
     method: 'POST',
     token,
     file,

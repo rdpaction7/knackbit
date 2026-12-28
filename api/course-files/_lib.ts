@@ -43,6 +43,8 @@ const ALLOWED_COURSE_EXTENSIONS = new Set([
 ]);
 
 const ALLOWED_THUMBNAIL_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const ALLOWED_VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.mkv']);
+const SKILL_DEMO_COURSE_ID_RE = /^skill_demo_([a-zA-Z0-9_-]{1,128})$/;
 
 const BLOCKED_EXTENSIONS = new Set([
   '.html',
@@ -625,6 +627,8 @@ export async function isCallerSuspendedOnServer(
 
 interface CourseAuthContext {
   courseExists: boolean;
+  isSkillDemo: boolean;
+  skillDemoOwnerUid: string;
   courseTitle: string;
   creatorId: string;
   courseStatus: string;
@@ -646,10 +650,33 @@ async function checkCourseAccess(courseId: string, caller: VerifiedCaller): Prom
   const adminDoc = isOwnerRank ? null : await readFirestoreDoc(`admins/${caller.uid}`, caller.idToken);
   const isAdmin = isOwnerRank || Boolean(adminDoc);
 
+  const skillDemoMatch = courseId.match(SKILL_DEMO_COURSE_ID_RE);
+  if (skillDemoMatch) {
+    const ownerUid = skillDemoMatch[1];
+    const isDemoOwner = caller.uid === ownerUid;
+    return {
+      courseExists: true,
+      isSkillDemo: true,
+      skillDemoOwnerUid: ownerUid,
+      courseTitle: 'SkillSwapper Verification Demo',
+      creatorId: ownerUid,
+      courseStatus: 'verification',
+      coursePrice: 0,
+      isOwnerRank,
+      isAdmin,
+      isCourseCreator: isDemoOwner,
+      hasPurchased: false,
+      canManage: isAdmin || isDemoOwner,
+      canDownload: isAdmin || isDemoOwner,
+    };
+  }
+
   const courseDoc = await readFirestoreDoc(`courses/${courseId}`, caller.idToken);
   if (!courseDoc) {
     return {
       courseExists: false,
+      isSkillDemo: false,
+      skillDemoOwnerUid: '',
       courseTitle: '',
       creatorId: '',
       courseStatus: '',
@@ -684,6 +711,8 @@ async function checkCourseAccess(courseId: string, caller: VerifiedCaller): Prom
 
   return {
     courseExists: true,
+    isSkillDemo: false,
+    skillDemoOwnerUid: '',
     courseTitle,
     creatorId,
     courseStatus,
@@ -1602,18 +1631,22 @@ export async function handleCourseFilesDownload(req: Request): Promise<Response>
     }
 
     const releaseCreatorUid = releases.map((r) => parseReleaseCreatorUid(r.body)).find(Boolean) || '';
-    let authorized = access.courseExists
+    let authorized = access.isSkillDemo
+      ? access.canDownload
+      : access.courseExists
       ? access.canDownload
       : access.isAdmin || (releaseCreatorUid !== '' && releaseCreatorUid === caller.uid);
 
-    if (!authorized && disposition === 'inline') {
+    if (!authorized && !access.isSkillDemo && disposition === 'inline') {
       authorized = await isAssetFreePreviewOnCourse(courseId, assetId, caller.idToken);
     }
 
     if (!authorized) {
       throw new HttpError(
         403,
-        'Purchase and enrollment in this course is required before downloading course files.'
+        access.isSkillDemo
+          ? 'Only the applicant or a SkillSwap moderator can stream this skill verification video.'
+          : 'Purchase and enrollment in this course is required before downloading course files.'
       );
     }
 
@@ -1682,6 +1715,71 @@ export async function handleCourseFilesDownload(req: Request): Promise<Response>
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
     return jsonResponse(req, { error: err instanceof Error ? err.message : 'Download authorization failed.' }, status);
+  }
+}
+
+export async function handleSkillDemoUpload(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return handleOptions(req);
+  try {
+    if (req.method !== 'POST') {
+      throw new HttpError(405, 'Method not allowed.');
+    }
+    const caller = await verifyCaller(req);
+    const cfg = requireConfiguredPrivateStorage();
+    const { filename, contentType, bytes } = await extractUploadedFileFromRequest(req, false);
+
+    if (bytes.length === 0) {
+      throw new HttpError(400, 'Skill demo video payload is empty.');
+    }
+    const ext = path.extname(filename).toLowerCase();
+    if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
+      throw new HttpError(
+        400,
+        'Skill demo must be a video file (MP4, WebM, MOV, M4V, or MKV).'
+      );
+    }
+
+    const courseId = `skill_demo_${caller.uid}`;
+    const releaseTitleBase = `SkillSwapper Demo · ${caller.uid.slice(0, 12)}`;
+    const baseTag = `${cfg.releaseTagPrefix}${courseId}`;
+    const activeRelease = await ensureActiveCourseReleaseForUpload(
+      cfg,
+      courseId,
+      caller.uid,
+      releaseTitleBase
+    );
+
+    const { asset: uploaded, release: finalRelease } = await uploadAssetToReleaseWithRollover({
+      cfg,
+      repoName: cfg.privateCourseRepo,
+      baseTag,
+      releaseTitleBase,
+      releaseBody: {
+        courseId,
+        creatorId: caller.uid,
+        kind: 'skill_demo',
+        managedBy: 'skillswap',
+      },
+      initialRelease: activeRelease,
+      filename,
+      contentType: inferMimeType(filename, contentType),
+      bytes,
+    });
+
+    return jsonResponse(req, {
+      ok: true,
+      courseId,
+      repo: cfg.privateCourseRepo,
+      releaseTag: finalRelease.tag_name,
+      file: mapAssetSummary(uploaded, finalRelease.tag_name, courseId),
+    });
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    return jsonResponse(
+      req,
+      { error: err instanceof Error ? err.message : 'Skill demo video upload failed.' },
+      status
+    );
   }
 }
 

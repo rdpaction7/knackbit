@@ -485,6 +485,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "certificateCode", "userId", "studentName", "courseId", "courseTitle", "courseCategory", "creatorName", "templateId", "templateName", "layoutStyle", "title", "subtitle", "bodyText", "issuerName", "issuerTitle", "accentColor", "secondaryColor", "showSeal", "showBorder", "completionDate", "revoked", "issuedAt", "updatedAt"]
+    },
+    "SkillDemoVerification": {
+      "title": "SkillDemoVerification",
+      "description": "SkillSwapper demo video uploaded to private GitHub Releases and reviewed by moderators before publishing skills.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 40 },
+        "claimedSkills": { "type": "array" },
+        "demoNotes": { "type": "string", "maxLength": 600 },
+        "videoUrl": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "videoFilename": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "videoAssetId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "releaseTag": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "displayName", "username", "claimedSkills", "demoNotes",
+        "videoUrl", "videoFilename", "videoAssetId", "releaseTag",
+        "status", "reviewNote", "reviewedBy", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -507,6 +533,10 @@
     "/skills/{skillId}": {
       "schema": { "$ref": "#/entities/SkillListing" },
       "description": "Community skill listings with moderation status."
+    },
+    "/skillVerifications/{userId}": {
+      "schema": { "$ref": "#/entities/SkillDemoVerification" },
+      "description": "SkillSwapper demo video verification submissions reviewed by moderators."
     },
     "/swapRequests/{swapId}": {
       "schema": { "$ref": "#/entities/SwapRequest" },

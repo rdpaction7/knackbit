@@ -59,8 +59,10 @@ import type {
   PublicProfile,
   Report,
   SkillCategory,
+  SkillDemoVerification,
   SkillLevel,
   SkillListing,
+  SkillVerificationStatus,
   StreakRecord,
   SwapRequest,
   SwapStatus,
@@ -4307,6 +4309,180 @@ export async function claimCompletedCourseCertificate(params: {
     return cert;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `certificates/${certId || progressId}`);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// SkillSwapper Demo Video Verification & Moderator Review
+// -----------------------------------------------------------------------------
+
+export async function getMySkillVerification(uid: string): Promise<SkillDemoVerification | null> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDoc(doc(firestore, 'skillVerifications', uid));
+    return snap.exists() ? (snap.data() as SkillDemoVerification) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeToMySkillVerification(
+  uid: string,
+  onUpdate: (verification: SkillDemoVerification | null) => void
+): Unsubscribe {
+  if (!db) {
+    onUpdate(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'skillVerifications', uid),
+    (snap) => {
+      onUpdate(snap.exists() ? (snap.data() as SkillDemoVerification) : null);
+    },
+    () => {
+      onUpdate(null);
+    }
+  );
+}
+
+export async function submitSkillDemoVerification(params: {
+  uid: string;
+  displayName: string;
+  username: string;
+  claimedSkills: string[];
+  demoNotes: string;
+  videoUrl: string;
+  videoFilename: string;
+  videoAssetId: string;
+  releaseTag: string;
+}): Promise<void> {
+  const firestore = requireDb();
+  const ref = doc(firestore, 'skillVerifications', params.uid);
+  const cleanSkills = clampStringArray(params.claimedSkills, 15, 80);
+  if (cleanSkills.length === 0) {
+    throw new Error('Please list at least one skill you demonstrate in your video.');
+  }
+
+  let exists = false;
+  try {
+    const snap = await getDoc(ref);
+    exists = snap.exists();
+  } catch {
+    exists = false;
+  }
+
+  const sharedFields = {
+    displayName: clampStr(params.displayName || 'SkillSwap Member', 80) || 'SkillSwap Member',
+    username: clampStr(params.username || '', 40),
+    claimedSkills: cleanSkills,
+    demoNotes: clampStr(params.demoNotes || '', 600),
+    videoUrl: clampStr(params.videoUrl, 1000),
+    videoFilename: clampStr(params.videoFilename, 255),
+    videoAssetId: clampStr(params.videoAssetId, 64),
+    releaseTag: clampStr(params.releaseTag, 128),
+    status: 'pending' as const,
+    reviewNote: '',
+    reviewedBy: '',
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (exists) {
+      await updateDoc(ref, sharedFields);
+    } else {
+      await setDoc(ref, {
+        uid: params.uid,
+        ...sharedFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      exists ? OperationType.UPDATE : OperationType.CREATE,
+      `skillVerifications/${params.uid}`
+    );
+  }
+}
+
+export function adminSubscribePendingSkillVerifications(
+  onUpdate: (items: SkillDemoVerification[]) => void
+): Unsubscribe {
+  if (!db) {
+    onUpdate([]);
+    return () => {};
+  }
+  const q = query(collection(db, 'skillVerifications'), where('status', '==', 'pending'));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs
+        .map((d) => d.data() as SkillDemoVerification)
+        .sort((a, b) => {
+          const aTime =
+            a.updatedAt && typeof (a.updatedAt as { toMillis?: () => number }).toMillis === 'function'
+              ? (a.updatedAt as { toMillis: () => number }).toMillis()
+              : 0;
+          const bTime =
+            b.updatedAt && typeof (b.updatedAt as { toMillis?: () => number }).toMillis === 'function'
+              ? (b.updatedAt as { toMillis: () => number }).toMillis()
+              : 0;
+          return aTime - bTime;
+        });
+      onUpdate(rows);
+    },
+    () => {
+      onUpdate([]);
+    }
+  );
+}
+
+export async function adminListSkillVerifications(
+  statusFilter?: SkillVerificationStatus
+): Promise<SkillDemoVerification[]> {
+  const firestore = requireDb();
+  const q = statusFilter
+    ? query(collection(firestore, 'skillVerifications'), where('status', '==', statusFilter), limit(100))
+    : query(collection(firestore, 'skillVerifications'), limit(100));
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => d.data() as SkillDemoVerification);
+}
+
+export async function adminReviewSkillVerification(
+  targetUid: string,
+  adminUid: string,
+  decision: 'approved' | 'rejected',
+  reviewNote = ''
+): Promise<void> {
+  const firestore = requireDb();
+  const cleanNote = clampStr(reviewNote, 300);
+  try {
+    await updateDoc(doc(firestore, 'skillVerifications', targetUid), {
+      status: decision,
+      reviewNote: cleanNote,
+      reviewedBy: clampStr(adminUid, 128),
+      updatedAt: serverTimestamp(),
+    });
+
+    const notifId = makeId('notif');
+    await setDoc(doc(firestore, 'notifications', notifId), {
+      id: notifId,
+      userId: targetUid,
+      type: 'system',
+      title:
+        decision === 'approved'
+          ? 'SkillSwapper Demo Verified'
+          : 'Skill Demo Needs Revision',
+      body:
+        decision === 'approved'
+          ? 'Your skill demo video was approved by moderators. You can now publish skills on Discover.'
+          : cleanNote || 'Moderators asked for a clearer demo video before unlocking skill listings.',
+      read: false,
+      relatedId: targetUid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `skillVerifications/${targetUid}`);
   }
 }
 

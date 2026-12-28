@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Download, EyeOff, FileText, Gauge, Layers, MoonStar, Smartphone, X } from 'lucide-react';
+import { Download, FileText, Gauge, Smartphone, X } from 'lucide-react';
 import { useUiSettings } from '@/src/contexts/UiSettingsContext';
 import { downloadSkillSwapApk, isInsideAndroidAppWrapper } from '@/src/lib/apkDownload';
 import { useToast } from '@/src/components/ui/Toast';
-import { LiquidGlassSwitch, useLiquidGlassSheen } from '@/src/components/ui/LiquidGlassPrimitives';
+import { LiquidGlassSwitch } from '@/src/components/ui/LiquidGlassPrimitives';
 import type { AppPage } from '@/src/components/layout/TopNav';
 
 interface DisplaySettingsPanelProps {
@@ -12,19 +12,7 @@ interface DisplaySettingsPanelProps {
 }
 
 export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPanelProps) {
-  const {
-    isClassicUi,
-    isDarkGlass,
-    reduceTransparency,
-    lowAnimations,
-    toggleClassicUi,
-    toggleTheme,
-    toggleReduceTransparency,
-    toggleLowAnimations,
-  } = useUiSettings();
-  const { sheenProps } = useLiquidGlassSheen<HTMLDivElement>(
-    isClassicUi || lowAnimations || reduceTransparency
-  );
+  const { lowAnimations, toggleLowAnimations } = useUiSettings();
   const { showToast } = useToast();
   const [downloadingApk, setDownloadingApk] = useState(false);
   const insideAndroidApp = useMemo(() => isInsideAndroidAppWrapper(), []);
@@ -47,88 +35,25 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
   };
 
   return (
-    <div
-      {...sheenProps}
-      className="lg-modal lg-sheen w-full max-w-full min-w-0 p-5 sm:p-6"
-    >
+    <div className="lg-modal w-full max-w-full min-w-0 p-5 sm:p-6">
       <div className="border-b border-[#E2D8C8] pb-3.5 pr-8">
-        <h2 className="font-serif-display text-xl font-semibold text-[#231B15]">
-          Appearance &amp; Settings
+        <h2 className="text-lg font-semibold tracking-tight text-[#231B15]">
+          Preferences
         </h2>
-        <p className="mt-1 text-xs text-[#5E5044]">
-          Choose the classic SkillSwap layout (default) or switch to Liquid Glass.
+        <p className="mt-0.5 text-xs text-[#5E5044]">
+          Tune motion settings, legal policies, and mobile downloads.
         </p>
       </div>
 
-      <div className="mt-4 divide-y divide-[#E2D8C8]/75">
-        {/* Classic Old UI (Default) Switch */}
-        <div className="flex min-w-0 items-center justify-between gap-4 py-3.5 first:pt-0">
-          <div className="flex min-w-0 items-start gap-3">
-            <Layers className="mt-0.5 h-4 w-4 shrink-0 text-[#8C6239]" />
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-[#231B15]">Classic UI (Default)</p>
-              <p className="mt-0.5 text-xs text-[#5E5044]">
-                Warm parchment editorial layout. Turn off to enable Liquid Glass UI.
-              </p>
-            </div>
-          </div>
-
-          <LiquidGlassSwitch
-            checked={isClassicUi}
-            onToggle={toggleClassicUi}
-            ariaLabel="Toggle Classic Old UI (Default)"
-            accent="amber"
-          />
-        </div>
-
-        {/* Adaptive Dark Liquid Glass Switch */}
+      <div className="mt-3 divide-y divide-[#E2D8C8]/75">
+        {/* Reduced Motion Switch */}
         <div className="flex min-w-0 items-center justify-between gap-4 py-3.5">
           <div className="flex min-w-0 items-start gap-3">
-            <MoonStar className="mt-0.5 h-4 w-4 shrink-0 text-[#8C6239]" />
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-[#231B15]">Dark Liquid Glass</p>
-              <p className="mt-0.5 text-xs text-[#5E5044]">
-                Smoked obsidian glass surfaces with calm high-contrast text.
-              </p>
-            </div>
-          </div>
-
-          <LiquidGlassSwitch
-            checked={isDarkGlass}
-            onToggle={toggleTheme}
-            ariaLabel="Toggle Dark Liquid Glass appearance"
-            accent="blue"
-          />
-        </div>
-
-        {/* Apple HIG Reduce Transparency Switch */}
-        <div className="flex min-w-0 items-center justify-between gap-4 py-3.5">
-          <div className="flex min-w-0 items-start gap-3">
-            <EyeOff className="mt-0.5 h-4 w-4 shrink-0 text-[#8C6239]" />
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-[#231B15]">Reduce Transparency</p>
-              <p className="mt-0.5 text-xs text-[#5E5044]">
-                Replaces frosted glass with high-contrast solid surfaces.
-              </p>
-            </div>
-          </div>
-
-          <LiquidGlassSwitch
-            checked={reduceTransparency}
-            onToggle={toggleReduceTransparency}
-            ariaLabel="Toggle Reduce Transparency accessibility mode"
-            accent="amber"
-          />
-        </div>
-
-        {/* Low-End Device / Reduced Motion Switch */}
-        <div className="flex min-w-0 items-center justify-between gap-4 py-3.5">
-          <div className="flex min-w-0 items-start gap-3">
-            <Gauge className="mt-0.5 h-4 w-4 shrink-0 text-[#4E5D42]" />
+            <Gauge className="mt-0.5 h-4 w-4 shrink-0 text-[#5E5044]" />
             <div className="min-w-0">
               <p className="text-sm font-medium text-[#231B15]">Reduced Motion</p>
               <p className="mt-0.5 text-xs text-[#5E5044]">
-                Disables blur filters, pointer sheen, and spring transitions.
+                Disable page transitions and avatar entrance animations.
               </p>
             </div>
           </div>
@@ -136,7 +61,7 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
           <LiquidGlassSwitch
             checked={lowAnimations}
             onToggle={toggleLowAnimations}
-            ariaLabel="Toggle Low-End Device Reduced Motion Mode"
+            ariaLabel="Toggle Reduced Motion Mode"
             accent="emerald"
           />
         </div>
@@ -145,7 +70,7 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
         {onNavigate && (
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 py-3.5 sm:flex-nowrap">
             <div className="flex min-w-0 items-start gap-3">
-              <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#8C6239]" />
+              <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#5E5044]" />
               <div className="min-w-0">
                 <p className="text-sm font-medium text-[#231B15]">Privacy &amp; Terms</p>
                 <p className="mt-0.5 text-xs text-[#5E5044]">Policies for skillswap.is-a.dev.</p>
@@ -158,7 +83,7 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
                 onClick={() => openLegalPage('privacy')}
                 className="whitespace-nowrap rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-3.5 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
               >
-                Read Privacy
+                Privacy
               </button>
               <button
                 type="button"
@@ -171,13 +96,13 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
           </div>
         )}
 
-        {/* Browser-only Android App (APK) Download Option — hidden inside Web-to-APK wrapper */}
+        {/* Browser-only Android App (APK) Download Option */}
         {!insideAndroidApp && (
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 pt-3.5 sm:flex-nowrap">
             <div className="flex min-w-0 items-start gap-3">
-              <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#8C6239]" />
+              <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#5E5044]" />
               <div className="min-w-0">
-                <p className="text-sm font-medium text-[#231B15]">Android App (APK)</p>
+                <p className="text-sm font-medium text-[#231B15]">Android App</p>
                 <p className="mt-0.5 text-xs text-[#5E5044]">Direct APK download from SkillSwap.</p>
               </div>
             </div>
@@ -186,7 +111,7 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
               type="button"
               disabled={downloadingApk}
               onClick={() => void handleApkDownload()}
-              className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#231B15] px-4 py-2 text-xs font-medium text-[#FAF7F2] transition-colors hover:bg-[#3A2E25] disabled:opacity-60 sm:w-auto"
+              className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#231B15] px-4 py-2 text-xs font-medium text-[#FAF7F2] transition-opacity hover:opacity-90 disabled:opacity-60 sm:w-auto"
             >
               <Download className="h-3.5 w-3.5" />
               {downloadingApk ? 'Preparing...' : 'Download APK'}
@@ -219,7 +144,7 @@ export function DisplaySettingsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] shadow-2xl sm:max-h-[90vh] sm:rounded-[28px]"
+        className="relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[24px] shadow-2xl sm:max-h-[90vh] sm:rounded-[24px]"
       >
         <button
           type="button"

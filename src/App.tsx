@@ -31,6 +31,7 @@ import { LandingPage } from '@/src/pages/LandingPage';
 import {
   adminSubscribePendingCourseChanges,
   adminSubscribePendingCourses,
+  adminSubscribePendingSkillVerifications,
   isBroadcastVisibleToViewer,
   listApprovedCourses,
   subscribeToBroadcasts,
@@ -203,6 +204,7 @@ function SkillSwapShell() {
 
   const [pendingNewCoursesCount, setPendingNewCoursesCount] = useState(0);
   const [pendingChangesCount, setPendingChangesCount] = useState(0);
+  const [pendingSkillDemosCount, setPendingSkillDemosCount] = useState(0);
 
   const navigateTo = useCallback((page: AppPage) => {
     setActivePage(page);
@@ -245,13 +247,16 @@ function SkillSwapShell() {
     if (!isAdmin || isSuspended || checkingSuspension) {
       setPendingNewCoursesCount(0);
       setPendingChangesCount(0);
+      setPendingSkillDemosCount(0);
       return;
     }
     const unsubCourses = adminSubscribePendingCourses((list) => setPendingNewCoursesCount(list.length));
     const unsubChanges = adminSubscribePendingCourseChanges((list) => setPendingChangesCount(list.length));
+    const unsubDemos = adminSubscribePendingSkillVerifications((list) => setPendingSkillDemosCount(list.length));
     return () => {
       unsubCourses();
       unsubChanges();
+      unsubDemos();
     };
   }, [isAdmin, isSuspended, checkingSuspension]);
 
@@ -364,9 +369,11 @@ function SkillSwapShell() {
         isDemo={isDemo}
         isAdmin={isAdmin}
         isOwner={isOwner}
-        pendingAdminCount={pendingNewCoursesCount + pendingChangesCount}
+        pendingAdminCount={pendingNewCoursesCount + pendingChangesCount + pendingSkillDemosCount}
         balance={wallet?.balance ?? 0}
         displayName={profile?.displayName || user?.displayName || 'Member'}
+        avatarUrl={profile?.avatarUrl || ''}
+        userUid={user?.uid || ''}
       />
 
       {/* Admin Broadcast Setting 1: Top Header Box */}
@@ -512,7 +519,7 @@ function SkillSwapShell() {
         activePage={activePage}
         onNavigate={navigateTo}
         isAdmin={isAdmin}
-        pendingCount={pendingNewCoursesCount + pendingChangesCount}
+        pendingCount={pendingNewCoursesCount + pendingChangesCount + pendingSkillDemosCount}
       />
       {authModalOpen && (
         <Suspense fallback={null}>
