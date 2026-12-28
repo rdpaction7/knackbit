@@ -1,0 +1,622 @@
+import crypto from 'crypto';
+import {
+  HttpError,
+  checkCourseAccess,
+  handleOptions,
+  jsonResponse,
+  readFirestoreDoc,
+  verifyCaller,
+} from '../course-files/_lib.ts';
+
+export { handleOptions };
+
+const OWNER_EMAIL = 'tanishqlalwani202@gmail.com';
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const SAFE_OBJECT_KEY_RE = /^(skill-demos|courses|thumbnails|avatars)\/[a-zA-Z0-9._/-]{1,260}$/;
+
+const ALLOWED_COURSE_EXTENSIONS = new Set([
+  '.zip',
+  '.pdf',
+  '.mp4',
+  '.webm',
+  '.mov',
+  '.m4v',
+  '.mkv',
+  '.mp3',
+  '.wav',
+  '.m4a',
+  '.ogg',
+  '.docx',
+  '.pptx',
+  '.xlsx',
+  '.txt',
+  '.md',
+  '.csv',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+]);
+
+const ALLOWED_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const ALLOWED_VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.mkv']);
+const BLOCKED_EXTENSIONS = new Set([
+  '.html',
+  '.htm',
+  '.svg',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.php',
+  '.exe',
+  '.msi',
+  '.bat',
+  '.cmd',
+  '.sh',
+  '.ps1',
+]);
+
+const MAX_SINGLE_PUT_BYTES = 5 * 1024 * 1024 * 1024; // Tigris S3 single PUT limit (5 GB)
+const MAX_IMAGE_BYTES = 50 * 1024 * 1024; // 50 MB
+const UPLOAD_EXPIRES_SECONDS = 600; // 10 minutes
+const DOWNLOAD_EXPIRES_SECONDS = 900; // 15 minutes
+
+export type TigrisUploadPurpose = 'skill_demo' | 'course_file' | 'thumbnail' | 'avatar';
+
+export interface TigrisConfig {
+  configured: boolean;
+  accessKeyId: string;
+  secretAccessKey: string;
+  bucket: string;
+  endpoint: string;
+  region: string;
+}
+
+const DEFAULT_TIGRIS_ACCESS_KEY_ID = 'tid_cCngzmkokSh_ofsnvXpaf_OZIcXvSJOGgMONLKnW_RiFLVpitF';
+const DEFAULT_TIGRIS_BUCKET = 'skillswap';
+const DEFAULT_TIGRIS_ENDPOINT = 'https://t3.storage.dev';
+const DEFAULT_TIGRIS_REGION = 'auto';
+
+export function resolveTigrisConfig(): TigrisConfig {
+  const accessKeyId = (
+    process.env.TIGRIS_ACCESS_KEY_ID ||
+    process.env.AWS_ACCESS_KEY_ID ||
+    DEFAULT_TIGRIS_ACCESS_KEY_ID
+  ).trim();
+  const secretAccessKey = (
+    process.env.ACCESS ||
+    process.env.TIGRIS_SECRET_ACCESS_KEY ||
+    process.env.AWS_SECRET_ACCESS_KEY ||
+    ''
+  ).trim();
+  const bucket = (process.env.TIGRIS_BUCKET || DEFAULT_TIGRIS_BUCKET).trim();
+  const rawEndpoint = (
+    process.env.TIGRIS_ENDPOINT ||
+    process.env.AWS_ENDPOINT_URL_S3 ||
+    DEFAULT_TIGRIS_ENDPOINT
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const endpoint = /^https:\/\//i.test(rawEndpoint) ? rawEndpoint : DEFAULT_TIGRIS_ENDPOINT;
+  const region =
+    (process.env.TIGRIS_REGION || process.env.AWS_REGION || DEFAULT_TIGRIS_REGION).trim() ||
+    DEFAULT_TIGRIS_REGION;
+
+  return {
+    configured: Boolean(accessKeyId && secretAccessKey && bucket),
+    accessKeyId,
+    secretAccessKey,
+    bucket,
+    endpoint,
+    region,
+  };
+}
+
+function encodeRfc3986(value: string): string {
+  return encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+}
+
+function encodeObjectKeyPath(key: string): string {
+  return key
+    .split('/')
+    .map((segment) => encodeRfc3986(segment))
+    .join('/');
+}
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function hmacSha256(key: string | Buffer, data: string): Buffer {
+  return crypto.createHmac('sha256', key).update(data, 'utf8').digest();
+}
+
+function getSigningKey(secretAccessKey: string, dateStamp: string, region: string, service = 's3'): Buffer {
+  const kDate = hmacSha256(`AWS4${secretAccessKey}`, dateStamp);
+  const kRegion = hmacSha256(kDate, region);
+  const kService = hmacSha256(kRegion, service);
+  return hmacSha256(kService, 'aws4_request');
+}
+
+function toAmzDate(now: Date): { amzDate: string; dateStamp: string } {
+  const iso = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  return {
+    amzDate: iso,
+    dateStamp: iso.slice(0, 8),
+  };
+}
+
+export function buildTigrisVirtualHost(bucket: string, endpoint: string): {
+  host: string;
+  origin: string;
+} {
+  const parsed = new URL(endpoint);
+  const host = parsed.hostname.startsWith(`${bucket}.`)
+    ? parsed.host
+    : `${bucket}.${parsed.host}`;
+  return { host, origin: `${parsed.protocol}//${host}` };
+}
+
+/**
+ * Generates an AWS SigV4 presigned URL using Tigris virtual-hosted-style addressing.
+ * Zero external dependencies — works on both Express/Node and Vercel Serverless.
+ */
+export function createTigrisPresignedUrl(params: {
+  config: TigrisConfig;
+  method: 'PUT' | 'GET' | 'DELETE';
+  key: string;
+  expiresInSeconds: number;
+  extraQuery?: Record<string, string>;
+  now?: Date;
+}): string {
+  const { config, method, key, expiresInSeconds, extraQuery = {}, now = new Date() } = params;
+  const { host, origin } = buildTigrisVirtualHost(config.bucket, config.endpoint);
+  const { amzDate, dateStamp } = toAmzDate(now);
+  const credentialScope = `${dateStamp}/${config.region}/s3/aws4_request`;
+  const canonicalUri = `/${encodeObjectKeyPath(key)}`;
+
+  const queryEntries: Array<[string, string]> = [
+    ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+    ['X-Amz-Credential', `${config.accessKeyId}/${credentialScope}`],
+    ['X-Amz-Date', amzDate],
+    ['X-Amz-Expires', String(expiresInSeconds)],
+    ['X-Amz-SignedHeaders', 'host'],
+    ...Object.entries(extraQuery),
+  ];
+
+  const canonicalQueryString = queryEntries
+    .map(([k, v]) => [encodeRfc3986(k), encodeRfc3986(v)] as const)
+    .sort(([aKey, aVal], [bKey, bVal]) =>
+      aKey === bKey ? aVal.localeCompare(bVal) : aKey.localeCompare(bKey)
+    )
+    .map(([k, v]) => `${k}=${v}`)
+    .join('&');
+
+  const canonicalHeaders = `host:${host}\n`;
+  const canonicalRequest = [
+    method,
+    canonicalUri,
+    canonicalQueryString,
+    canonicalHeaders,
+    'host',
+    'UNSIGNED-PAYLOAD',
+  ].join('\n');
+
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest),
+  ].join('\n');
+
+  const signingKey = getSigningKey(config.secretAccessKey, dateStamp, config.region);
+  const signature = crypto.createHmac('sha256', signingKey).update(stringToSign, 'utf8').digest('hex');
+
+  return `${origin}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;
+}
+
+export function sanitizeUploadFilename(raw: string): string {
+  const base = (raw || `file_${Date.now()}.bin`)
+    .split(/[\\/]/)
+    .pop()!
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/^\.+/, '');
+  return (base || `file_${Date.now()}.bin`).slice(0, 140);
+}
+
+export function getFileExtension(filename: string): string {
+  const idx = filename.lastIndexOf('.');
+  return idx >= 0 ? filename.slice(idx).toLowerCase() : '';
+}
+
+export function isSafeTigrisObjectKey(key: string): boolean {
+  const trimmed = (key || '').trim();
+  if (!trimmed || trimmed.includes('..') || trimmed.includes('//') || trimmed.startsWith('/')) {
+    return false;
+  }
+  return SAFE_OBJECT_KEY_RE.test(trimmed);
+}
+
+function inferMimeType(filename: string, provided?: string): string {
+  const cleanProvided = (provided || '').trim().toLowerCase();
+  if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(cleanProvided) && !cleanProvided.includes('svg') && !cleanProvided.includes('html')) {
+    return cleanProvided;
+  }
+  switch (getFileExtension(filename)) {
+    case '.mp4':
+      return 'video/mp4';
+    case '.webm':
+      return 'video/webm';
+    case '.mov':
+      return 'video/quicktime';
+    case '.m4v':
+      return 'video/x-m4v';
+    case '.mkv':
+      return 'video/x-matroska';
+    case '.pdf':
+      return 'application/pdf';
+    case '.zip':
+      return 'application/zip';
+    case '.png':
+      return 'image/png';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.webp':
+      return 'image/webp';
+    case '.mp3':
+      return 'audio/mpeg';
+    case '.wav':
+      return 'audio/wav';
+    case '.m4a':
+      return 'audio/mp4';
+    case '.ogg':
+      return 'audio/ogg';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+export function validateUploadFile(
+  purpose: TigrisUploadPurpose,
+  rawFilename: string,
+  size: number,
+  contentType?: string
+): { safeFilename: string; ext: string; mimeType: string } {
+  const safeFilename = sanitizeUploadFilename(rawFilename);
+  const ext = getFileExtension(safeFilename);
+
+  if (!ext || BLOCKED_EXTENSIONS.has(ext)) {
+    throw new HttpError(400, 'This file type is not permitted for security reasons.');
+  }
+  if (!Number.isFinite(size) || size <= 0) {
+    throw new HttpError(400, 'File size must be a positive number.');
+  }
+
+  if (purpose === 'skill_demo') {
+    if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
+      throw new HttpError(400, 'Skill demo must be an MP4, WebM, MOV, M4V, or MKV video.');
+    }
+    if (size > MAX_SINGLE_PUT_BYTES) {
+      throw new HttpError(413, 'Demo video exceeds the 5 GB single-upload limit.');
+    }
+  } else if (purpose === 'thumbnail' || purpose === 'avatar') {
+    if (!ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
+      throw new HttpError(400, 'Images must be PNG, JPG, JPEG, or WebP.');
+    }
+    if (size > MAX_IMAGE_BYTES) {
+      throw new HttpError(413, 'Image exceeds the 50 MB upload limit.');
+    }
+  } else {
+    if (!ALLOWED_COURSE_EXTENSIONS.has(ext)) {
+      throw new HttpError(400, `Unsupported file extension (${ext}).`);
+    }
+    if (size > MAX_SINGLE_PUT_BYTES) {
+      throw new HttpError(413, 'Course file exceeds the 5 GB single-upload limit.');
+    }
+  }
+
+  return { safeFilename, ext, mimeType: inferMimeType(safeFilename, contentType) };
+}
+
+function buildGeneratedObjectKey(
+  purpose: TigrisUploadPurpose,
+  uid: string,
+  courseId: string,
+  safeFilename: string
+): string {
+  const stamp = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  if (purpose === 'skill_demo') {
+    return `skill-demos/${uid}/${stamp}_${safeFilename}`;
+  }
+  if (purpose === 'course_file') {
+    return `courses/${courseId}/${stamp}_${safeFilename}`;
+  }
+  if (purpose === 'avatar') {
+    return `avatars/${uid}/${stamp}_${safeFilename}`;
+  }
+  const folder = SAFE_ID_RE.test(courseId) ? courseId : 'general';
+  return `thumbnails/${folder}/${stamp}_${safeFilename}`;
+}
+
+export function buildTigrisAccessPath(key: string, filename?: string): string {
+  const base = `/api/tigris/presign-download?key=${encodeURIComponent(key)}`;
+  return filename ? `${base}&filename=${encodeURIComponent(filename)}` : base;
+}
+
+async function isCallerAdmin(caller: { uid: string; email: string; emailVerified: boolean; idToken: string }): Promise<boolean> {
+  if (caller.emailVerified && caller.email === OWNER_EMAIL) return true;
+  const adminDoc = await readFirestoreDoc(`admins/${caller.uid}`, caller.idToken);
+  return Boolean(adminDoc);
+}
+
+async function assertKeyReadAccess(
+  key: string,
+  caller: { uid: string; email: string; emailVerified: boolean; idToken: string }
+): Promise<void> {
+  if (!isSafeTigrisObjectKey(key)) {
+    throw new HttpError(400, 'Invalid storage object key.');
+  }
+  const parts = key.split('/');
+  const namespace = parts[0];
+  const scopeId = parts[1] || '';
+
+  if (namespace === 'skill-demos') {
+    if (caller.uid === scopeId) return;
+    if (await isCallerAdmin(caller)) return;
+    throw new HttpError(403, 'You are not authorized to view this private skill demo.');
+  }
+
+  if (namespace === 'courses') {
+    if (!SAFE_ID_RE.test(scopeId)) {
+      throw new HttpError(400, 'Invalid course scope in object key.');
+    }
+    const access = await checkCourseAccess(scopeId, caller);
+    if (!access.canDownload) {
+      throw new HttpError(403, 'Purchase or enroll in this course to access this private file.');
+    }
+    return;
+  }
+
+  // `thumbnails` and `avatars` are readable by any authenticated SkillSwap member
+}
+
+async function assertKeyManageAccess(
+  key: string,
+  caller: { uid: string; email: string; emailVerified: boolean; idToken: string }
+): Promise<void> {
+  if (!isSafeTigrisObjectKey(key)) {
+    throw new HttpError(400, 'Invalid storage object key.');
+  }
+  const parts = key.split('/');
+  const namespace = parts[0];
+  const scopeId = parts[1] || '';
+
+  if (namespace === 'skill-demos' || namespace === 'avatars') {
+    if (caller.uid === scopeId) return;
+    if (await isCallerAdmin(caller)) return;
+    throw new HttpError(403, 'You can only manage your own files.');
+  }
+
+  if (namespace === 'courses') {
+    if (!SAFE_ID_RE.test(scopeId)) {
+      throw new HttpError(400, 'Invalid course scope in object key.');
+    }
+    const access = await checkCourseAccess(scopeId, caller);
+    if (!access.canManage) {
+      throw new HttpError(403, 'Only the course creator or an admin can delete this file.');
+    }
+    return;
+  }
+
+  if (await isCallerAdmin(caller)) return;
+  throw new HttpError(403, 'Only admins can delete shared assets.');
+}
+
+function formatError(req: Request, err: unknown): Response {
+  if (err instanceof HttpError) {
+    return jsonResponse(req, { ok: false, error: err.message }, err.status);
+  }
+  console.error('Tigris API error:', err);
+  return jsonResponse(
+    req,
+    { ok: false, error: err instanceof Error ? err.message : 'Unable to process Tigris storage request.' },
+    500
+  );
+}
+
+export async function handleTigrisStatus(req: Request): Promise<Response> {
+  try {
+    await verifyCaller(req);
+    const config = resolveTigrisConfig();
+    return jsonResponse(req, {
+      ok: true,
+      configured: config.configured,
+      bucket: config.bucket,
+      maxUploadMb: 5120,
+    });
+  } catch (err) {
+    return formatError(req, err);
+  }
+}
+
+export async function handleTigrisPresignUpload(req: Request): Promise<Response> {
+  try {
+    if (req.method !== 'POST') {
+      throw new HttpError(405, 'Method not allowed.');
+    }
+    const caller = await verifyCaller(req);
+    const config = resolveTigrisConfig();
+    if (!config.configured) {
+      return jsonResponse(
+        req,
+        {
+          ok: false,
+          code: 'TIGRIS_NOT_CONFIGURED',
+          error: 'Tigris storage credentials are not configured on the server yet.',
+        },
+        503
+      );
+    }
+
+    const body = (await req.json().catch(() => null)) as {
+      purpose?: unknown;
+      courseId?: unknown;
+      filename?: unknown;
+      contentType?: unknown;
+      size?: unknown;
+    } | null;
+
+    if (!body || typeof body !== 'object') {
+      throw new HttpError(400, 'Invalid JSON request body.');
+    }
+
+    const rawPurpose = String(body.purpose || '').trim();
+    if (
+      rawPurpose !== 'skill_demo' &&
+      rawPurpose !== 'course_file' &&
+      rawPurpose !== 'thumbnail' &&
+      rawPurpose !== 'avatar'
+    ) {
+      throw new HttpError(400, 'Invalid upload purpose.');
+    }
+    const purpose: TigrisUploadPurpose = rawPurpose;
+    const rawCourseId = typeof body.courseId === 'string' ? body.courseId.trim() : '';
+
+    if (purpose === 'course_file') {
+      if (!rawCourseId || !SAFE_ID_RE.test(rawCourseId)) {
+        throw new HttpError(400, 'A valid courseId is required for course file uploads.');
+      }
+      const access = await checkCourseAccess(rawCourseId, caller);
+      if (access.courseExists && !access.canManage) {
+        throw new HttpError(403, 'Only the course creator or an admin can upload files for this course.');
+      }
+    }
+
+    const { safeFilename, mimeType } = validateUploadFile(
+      purpose,
+      typeof body.filename === 'string' ? body.filename : '',
+      Number(body.size),
+      typeof body.contentType === 'string' ? body.contentType : undefined
+    );
+
+    const key = buildGeneratedObjectKey(purpose, caller.uid, rawCourseId, safeFilename);
+    const uploadUrl = createTigrisPresignedUrl({
+      config,
+      method: 'PUT',
+      key,
+      expiresInSeconds: UPLOAD_EXPIRES_SECONDS,
+    });
+
+    return jsonResponse(req, {
+      ok: true,
+      bucket: config.bucket,
+      key,
+      filename: safeFilename,
+      contentType: mimeType,
+      size: Number(body.size),
+      expiresIn: UPLOAD_EXPIRES_SECONDS,
+      uploadUrl,
+      accessUrl: buildTigrisAccessPath(key, safeFilename),
+    });
+  } catch (err) {
+    return formatError(req, err);
+  }
+}
+
+export async function handleTigrisPresignDownload(req: Request): Promise<Response> {
+  try {
+    const caller = await verifyCaller(req);
+    const config = resolveTigrisConfig();
+    if (!config.configured) {
+      return jsonResponse(
+        req,
+        {
+          ok: false,
+          code: 'TIGRIS_NOT_CONFIGURED',
+          error: 'Tigris storage credentials are not configured on the server yet.',
+        },
+        503
+      );
+    }
+
+    const url = new URL(req.url);
+    const key = (url.searchParams.get('key') || '').trim();
+    const rawDisposition = (url.searchParams.get('disposition') || 'inline').trim().toLowerCase();
+    const disposition = rawDisposition === 'attachment' ? 'attachment' : 'inline';
+    const rawFilename = (url.searchParams.get('filename') || key.split('/').pop() || 'file').trim();
+    const safeFilename = sanitizeUploadFilename(rawFilename);
+
+    await assertKeyReadAccess(key, caller);
+
+    const downloadUrl = createTigrisPresignedUrl({
+      config,
+      method: 'GET',
+      key,
+      expiresInSeconds: DOWNLOAD_EXPIRES_SECONDS,
+      extraQuery: {
+        'response-content-disposition': `${disposition}; filename="${safeFilename}"`,
+      },
+    });
+
+    return jsonResponse(req, {
+      ok: true,
+      bucket: config.bucket,
+      key,
+      filename: safeFilename,
+      expiresIn: DOWNLOAD_EXPIRES_SECONDS,
+      downloadUrl,
+    });
+  } catch (err) {
+    return formatError(req, err);
+  }
+}
+
+export async function handleTigrisDelete(req: Request): Promise<Response> {
+  try {
+    if (req.method !== 'DELETE' && req.method !== 'POST') {
+      throw new HttpError(405, 'Method not allowed.');
+    }
+    const caller = await verifyCaller(req);
+    const config = resolveTigrisConfig();
+    if (!config.configured) {
+      return jsonResponse(
+        req,
+        {
+          ok: false,
+          code: 'TIGRIS_NOT_CONFIGURED',
+          error: 'Tigris storage credentials are not configured on the server yet.',
+        },
+        503
+      );
+    }
+
+    const url = new URL(req.url);
+    let key = (url.searchParams.get('key') || '').trim();
+    if (!key) {
+      const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
+      key = typeof body?.key === 'string' ? body.key.trim() : '';
+    }
+
+    await assertKeyManageAccess(key, caller);
+
+    const signedDeleteUrl = createTigrisPresignedUrl({
+      config,
+      method: 'DELETE',
+      key,
+      expiresInSeconds: 120,
+    });
+
+    const delRes = await fetch(signedDeleteUrl, { method: 'DELETE' });
+    if (!delRes.ok && delRes.status !== 404) {
+      throw new HttpError(502, `Tigris delete failed (HTTP ${delRes.status}).`);
+    }
+
+    return jsonResponse(req, { ok: true, deleted: true, key });
+  } catch (err) {
+    return formatError(req, err);
+  }
+}

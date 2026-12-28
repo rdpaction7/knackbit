@@ -273,14 +273,10 @@ function uploadViaBackendApi(
 ): Promise<{ url: string; filename: string; size: number }> {
   return new Promise((resolve, reject) => {
     const cfg = getSkillSwapConfig();
-    const isCustomServer = isConfiguredValue(cfg.renderServerUrl) && /^https?:\/\//i.test(cfg.renderServerUrl.trim());
-    const maxBytes = isCustomServer ? 100 * 1024 * 1024 : 4.4 * 1024 * 1024;
+    const maxBytes = 100 * 1024 * 1024;
     if (file.size > maxBytes) {
       const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-      const msg = isCustomServer
-        ? `File size (${sizeMb} MB) exceeds the 100 MB backend limit.`
-        : `File size (${sizeMb} MB) exceeds Vercel's 4.5 MB serverless limit. To upload up to 100 MB, set renderServerUrl in App.tsx or compress the file under 4.5 MB.`;
-      reject(new Error(msg));
+      reject(new Error(`File size (${sizeMb} MB) exceeds the 100 MB upload limit.`));
       return;
     }
 
@@ -326,9 +322,7 @@ function uploadViaBackendApi(
       if (xhr.status === 413) {
         reject(
           new Error(
-            isCustomServer
-              ? 'File exceeds the 100 MB backend upload limit.'
-              : "File exceeds Vercel's 4.5 MB serverless upload limit. To upload up to 100 MB, set renderServerUrl in App.tsx or compress the file under 4.5 MB."
+            'This host rejected the upload size (HTTP 413). If deployed on Vercel Serverless without a worker, set VITE_CLOUDFLARE_WORKER_URL (cloudflare/worker.ts) to stream files up to 100 MB in 1 request.'
           )
         );
         return;

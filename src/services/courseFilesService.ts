@@ -102,10 +102,116 @@ export function getUploadSizeLimitInfo(): { maxBytes: number; maxMb: number; isC
     (isConfiguredValue(skillCfg.cloudflareWorkerUrl) && /^https?:\/\//i.test(skillCfg.cloudflareWorkerUrl.trim())) ||
     (isConfiguredValue(skillCfg.renderServerUrl) && /^https?:\/\//i.test(skillCfg.renderServerUrl.trim()));
 
-  if (isCustomServer) {
-    return { maxBytes: 100 * 1024 * 1024, maxMb: 100, isCustomServer: true };
+  // Client allows direct uploads up to 100 MB (or 5 GB when Tigris presigned URLs are configured).
+  return { maxBytes: 100 * 1024 * 1024, maxMb: 100, isCustomServer };
+}
+
+interface TigrisPresignUploadResponse {
+  ok: true;
+  bucket: string;
+  key: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  expiresIn: number;
+  uploadUrl: string;
+  accessUrl: string;
+}
+
+function sendXhrPutRaw(params: {
+  url: string;
+  file: Blob;
+  contentType: string;
+  onProgress?: (pct: number) => void;
+}): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', params.url);
+    xhr.setRequestHeader('Content-Type', toAsciiHeader(params.contentType) || 'application/octet-stream');
+    params.onProgress?.(4);
+
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && evt.total > 0) {
+        const pct = Math.max(5, Math.min(96, Math.round((evt.loaded / evt.total) * 96)));
+        params.onProgress?.(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        params.onProgress?.(100);
+        resolve();
+        return;
+      }
+      reject(
+        new CourseFilesApiError(
+          xhr.status || 500,
+          `Direct Tigris upload failed (HTTP ${xhr.status}). Verify bucket CORS allows PUT from this origin.`,
+          'TIGRIS_UPLOAD_FAILED'
+        )
+      );
+    };
+
+    xhr.onerror = () => {
+      reject(
+        new CourseFilesApiError(
+          0,
+          'Network or CORS error uploading directly to Tigris. Confirm your bucket CORS rule allows PUT from your app domain.',
+          'TIGRIS_CORS_OR_NETWORK'
+        )
+      );
+    };
+
+    xhr.send(params.file);
+  });
+}
+
+/**
+ * Attempts a direct browser-to-Tigris presigned PUT upload (bypasses Vercel's 4.5 MB limit).
+ * Returns `null` when Tigris credentials are not configured on the server so callers can fall back.
+ */
+async function tryPresignedTigrisUpload(params: {
+  purpose: 'skill_demo' | 'course_file' | 'thumbnail' | 'avatar';
+  courseId?: string;
+  file: Blob;
+  filename: string;
+  onProgress?: (pct: number) => void;
+}): Promise<TigrisPresignUploadResponse | null> {
+  const token = await getFirebaseAuthToken();
+  const res = await fetch(getCourseFilesUrl('/api/tigris/presign-upload'), {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      purpose: params.purpose,
+      courseId: params.courseId || undefined,
+      filename: params.filename,
+      contentType: params.file.type || 'application/octet-stream',
+      size: params.file.size,
+    }),
+  });
+
+  if (res.status === 503 || res.status === 404) {
+    return null;
   }
-  return { maxBytes: 4.4 * 1024 * 1024, maxMb: 4.5, isCustomServer: false };
+  if (!res.ok) {
+    throw await parseErrorResponse(res, 'Unable to initialize Tigris upload.');
+  }
+  const presign = (await res.json()) as TigrisPresignUploadResponse;
+  if (!presign?.uploadUrl || !presign?.key) {
+    return null;
+  }
+
+  await sendXhrPutRaw({
+    url: presign.uploadUrl,
+    file: params.file,
+    contentType: presign.contentType || params.file.type || 'application/octet-stream',
+    onProgress: params.onProgress,
+  });
+
+  return presign;
 }
 
 async function getFirebaseAuthToken(forceRefresh = false): Promise<string> {
@@ -131,7 +237,7 @@ async function parseErrorResponse(res: Response, fallback: string): Promise<Cour
   if (res.status === 413) {
     return new CourseFilesApiError(
       413,
-      'File exceeds the 4.5 MB Vercel serverless upload limit. Please compress the file or upload in smaller ZIP parts.',
+      'This host rejected the upload size (HTTP 413). If deployed on Vercel Serverless without a worker, set VITE_CLOUDFLARE_WORKER_URL (cloudflare/worker.ts) to stream files up to 100 MB in 1 request.',
       'PAYLOAD_TOO_LARGE'
     );
   }
@@ -224,7 +330,7 @@ function sendXhrBinary(params: {
         reject(
           new CourseFilesApiError(
             413,
-            'File exceeds the 4.5 MB Vercel serverless upload limit. Please compress or split files under 4.5 MB.',
+            'This host rejected the upload size (HTTP 413). If deployed on Vercel Serverless without a worker, set VITE_CLOUDFLARE_WORKER_URL (cloudflare/worker.ts) to stream files up to 100 MB in 1 request.',
             'PAYLOAD_TOO_LARGE'
           )
         );
@@ -259,13 +365,38 @@ export async function uploadPrivateCourseFile(
   courseTitle = '',
   onProgress?: (pct: number) => void
 ): Promise<CoursePrivateFileSummary> {
-  const { maxBytes, isCustomServer } = getUploadSizeLimitInfo();
+  const filename = file.name || `course_file_${Date.now()}.bin`;
+  const tigrisResult = await tryPresignedTigrisUpload({
+    purpose: 'course_file',
+    courseId,
+    file,
+    filename,
+    onProgress,
+  });
+  if (tigrisResult) {
+    const nowIso = new Date().toISOString();
+    return {
+      id: Date.now(),
+      name: tigrisResult.key,
+      displayName: tigrisResult.filename,
+      size: tigrisResult.size,
+      contentType: tigrisResult.contentType,
+      kind: inferClientKind(tigrisResult.filename),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      releaseTag: `tigris:${tigrisResult.bucket}`,
+      url: tigrisResult.accessUrl,
+    };
+  }
+
+  const { maxBytes } = getUploadSizeLimitInfo();
   if (file.size > maxBytes) {
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-    const limitMsg = isCustomServer
-      ? `File size (${sizeMb} MB) exceeds the 100 MB backend limit.`
-      : `File size (${sizeMb} MB) exceeds Vercel's 4.5 MB serverless limit. To upload up to 100 MB files, configure renderServerUrl in App.tsx or compress/split the file under 4.5 MB.`;
-    throw new CourseFilesApiError(413, limitMsg, 'PAYLOAD_TOO_LARGE');
+    throw new CourseFilesApiError(
+      413,
+      `File size (${sizeMb} MB) exceeds the 100 MB upload limit.`,
+      'PAYLOAD_TOO_LARGE'
+    );
   }
   const token = await getFirebaseAuthToken();
   const data = await sendXhrBinary({
@@ -275,7 +406,7 @@ export async function uploadPrivateCourseFile(
     file,
     headers: {
       'x-course-id': toAsciiHeader(courseId),
-      'x-file-name': encodeURIComponent(file.name || `course_file_${Date.now()}.bin`),
+      'x-file-name': encodeURIComponent(filename),
       'x-course-title': encodeURIComponent((courseTitle || '').slice(0, 80)),
     },
     onProgress,
@@ -283,24 +414,59 @@ export async function uploadPrivateCourseFile(
   return data.file as CoursePrivateFileSummary;
 }
 
+function inferClientKind(filename: string): CoursePrivateFileKind {
+  const lower = (filename || '').toLowerCase();
+  if (/\.(zip|tgz|gz)$/.test(lower)) return 'zip';
+  if (/\.pdf$/.test(lower)) return 'pdf';
+  if (/\.(mp4|webm|mov|m4v|mkv)$/.test(lower)) return 'video';
+  if (/\.(mp3|wav|m4a|ogg)$/.test(lower)) return 'audio';
+  if (/\.(png|jpe?g|webp)$/.test(lower)) return 'image';
+  return 'document';
+}
+
 export async function uploadSkillDemoVideo(
   uid: string,
   file: File,
   onProgress?: (pct: number) => void
 ): Promise<CoursePrivateFileSummary> {
-  const { maxBytes, isCustomServer } = getUploadSizeLimitInfo();
-  if (file.size > maxBytes) {
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-    const limitMsg = isCustomServer
-      ? `Video size (${sizeMb} MB) exceeds the 100 MB upload limit.`
-      : `Video size (${sizeMb} MB) exceeds Vercel's 4.5 MB limit. Configure cloudflareWorkerUrl to upload up to 100 MB demo videos in 1 request, or trim/compress under 4.5 MB.`;
-    throw new CourseFilesApiError(413, limitMsg, 'PAYLOAD_TOO_LARGE');
-  }
   if (!/\.(mp4|webm|mov|m4v|mkv)$/i.test(file.name || '')) {
     throw new CourseFilesApiError(
       400,
       'Demo video must be an MP4, WebM, MOV, M4V, or MKV file.',
       'INVALID_VIDEO_TYPE'
+    );
+  }
+  const filename = file.name || `skill_demo_${Date.now()}.mp4`;
+  const tigrisResult = await tryPresignedTigrisUpload({
+    purpose: 'skill_demo',
+    courseId: `skill_demo_${uid}`,
+    file,
+    filename,
+    onProgress,
+  });
+  if (tigrisResult) {
+    const nowIso = new Date().toISOString();
+    return {
+      id: Date.now(),
+      name: tigrisResult.key,
+      displayName: tigrisResult.filename,
+      size: tigrisResult.size,
+      contentType: tigrisResult.contentType,
+      kind: 'video',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      releaseTag: `tigris:${tigrisResult.bucket}`,
+      url: tigrisResult.accessUrl,
+    };
+  }
+
+  const { maxBytes } = getUploadSizeLimitInfo();
+  if (file.size > maxBytes) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    throw new CourseFilesApiError(
+      413,
+      `Video size (${sizeMb} MB) exceeds the 100 MB upload limit.`,
+      'PAYLOAD_TOO_LARGE'
     );
   }
   const token = await getFirebaseAuthToken();
@@ -312,7 +478,7 @@ export async function uploadSkillDemoVideo(
     headers: {
       'x-course-id': toAsciiHeader(`skill_demo_${uid}`),
       'x-skill-demo': '1',
-      'x-file-name': encodeURIComponent(file.name || `skill_demo_${Date.now()}.mp4`),
+      'x-file-name': encodeURIComponent(filename),
     },
     onProgress,
   });
@@ -325,13 +491,14 @@ export async function replacePrivateCourseFile(
   file: File,
   onProgress?: (pct: number) => void
 ): Promise<CoursePrivateFileSummary> {
-  const { maxBytes, isCustomServer } = getUploadSizeLimitInfo();
+  const { maxBytes } = getUploadSizeLimitInfo();
   if (file.size > maxBytes) {
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-    const limitMsg = isCustomServer
-      ? `File size (${sizeMb} MB) exceeds the 100 MB backend limit.`
-      : `File size (${sizeMb} MB) exceeds Vercel's 4.5 MB serverless limit. To upload up to 100 MB files, configure renderServerUrl in App.tsx or compress/split the file under 4.5 MB.`;
-    throw new CourseFilesApiError(413, limitMsg, 'PAYLOAD_TOO_LARGE');
+    throw new CourseFilesApiError(
+      413,
+      `File size (${sizeMb} MB) exceeds the 100 MB upload limit.`,
+      'PAYLOAD_TOO_LARGE'
+    );
   }
   const token = await getFirebaseAuthToken();
   const data = await sendXhrBinary({
@@ -426,15 +593,6 @@ export async function uploadPublicImageToSkillswpa(
     onProgress?: (pct: number) => void;
   }
 ): Promise<PublicImageUploadResult> {
-  const { maxBytes, isCustomServer } = getUploadSizeLimitInfo();
-  if (file.size > maxBytes) {
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-    const limitMsg = isCustomServer
-      ? `Image size (${sizeMb} MB) exceeds the 100 MB backend limit.`
-      : `Image size (${sizeMb} MB) exceeds Vercel's 4.5 MB serverless limit. Please compress the image under 4.5 MB.`;
-    throw new CourseFilesApiError(413, limitMsg, 'PAYLOAD_TOO_LARGE');
-  }
-  const token = await getFirebaseAuthToken();
   const inferredExt =
     file.type === 'image/jpeg'
       ? '.jpg'
@@ -445,6 +603,36 @@ export async function uploadPublicImageToSkillswpa(
     options?.filename ||
     ('name' in file && typeof (file as File).name === 'string' && (file as File).name) ||
     `${kind}_${Date.now()}${inferredExt}`;
+
+  if (kind === 'thumbnail' || kind === 'avatar') {
+    const tigrisResult = await tryPresignedTigrisUpload({
+      purpose: kind,
+      courseId: options?.courseId,
+      file,
+      filename: rawName,
+      onProgress: options?.onProgress,
+    });
+    if (tigrisResult) {
+      return {
+        url: tigrisResult.accessUrl,
+        filename: tigrisResult.filename,
+        repo: `tigris:${tigrisResult.bucket}`,
+        releaseTag: `tigris:${tigrisResult.bucket}`,
+        publicKind: kind,
+      };
+    }
+  }
+
+  const { maxBytes } = getUploadSizeLimitInfo();
+  if (file.size > maxBytes) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    throw new CourseFilesApiError(
+      413,
+      `Image size (${sizeMb} MB) exceeds the 100 MB upload limit.`,
+      'PAYLOAD_TOO_LARGE'
+    );
+  }
+  const token = await getFirebaseAuthToken();
 
   const headers: Record<string, string> = {
     'x-public-kind': kind,
@@ -551,6 +739,59 @@ export function parsePrivateCourseDownloadRef(rawUrl: string): PrivateCourseDown
   }
 }
 
+export interface PrivateTigrisDownloadRef {
+  key: string;
+  filename?: string;
+}
+
+export function parseTigrisDownloadRef(rawUrl: string): PrivateTigrisDownloadRef | null {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed, 'http://localhost');
+    if (!parsed.pathname.endsWith('/api/tigris/presign-download')) {
+      return null;
+    }
+    const key = (parsed.searchParams.get('key') || '').trim();
+    const filename = (parsed.searchParams.get('filename') || '').trim() || undefined;
+    if (!key) return null;
+    return { key, filename };
+  } catch {
+    return null;
+  }
+}
+
+export async function authorizeTigrisDownload(
+  key: string,
+  disposition: 'attachment' | 'inline' = 'inline',
+  filename?: string
+): Promise<CourseDownloadAuthResponse> {
+  const token = await getFirebaseAuthToken();
+  const params = new URLSearchParams({ key, disposition });
+  if (filename) params.set('filename', filename);
+  const res = await fetch(getCourseFilesUrl(`/api/tigris/presign-download?${params.toString()}`), {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res, 'Not authorized to access this private file.');
+  }
+  const data = (await res.json()) as {
+    ok: true;
+    downloadUrl: string;
+    filename: string;
+  };
+  return {
+    ok: true,
+    downloadUrl: data.downloadUrl,
+    filename: data.filename || filename || 'file',
+    contentType: 'application/octet-stream',
+    size: 0,
+  };
+}
+
 export function useAuthorizedPrivateMediaUrl(
   rawUrl: string,
   options?: { preferStream?: boolean; enabled?: boolean }
@@ -564,7 +805,8 @@ export function useAuthorizedPrivateMediaUrl(
   const preferStream = Boolean(options?.preferStream);
   const enabled = options?.enabled !== false;
   const ref = useMemo(() => parsePrivateCourseDownloadRef(rawUrl), [rawUrl]);
-  const isPrivateRef = Boolean(ref);
+  const tigrisRef = useMemo(() => parseTigrisDownloadRef(rawUrl), [rawUrl]);
+  const isPrivateRef = Boolean(ref || tigrisRef);
 
   const [authReadyUid, setAuthReadyUid] = useState<string | null>(() => auth?.currentUser?.uid || null);
   const [resolvedUrl, setResolvedUrl] = useState<string>(() => (isPrivateRef ? '' : rawUrl));
@@ -588,7 +830,7 @@ export function useAuthorizedPrivateMediaUrl(
       setLoading(false);
       return;
     }
-    if (!ref) {
+    if (!ref && !tigrisRef) {
       setResolvedUrl(rawUrl);
       setLoading(false);
       setError(null);
@@ -600,7 +842,7 @@ export function useAuthorizedPrivateMediaUrl(
       setResolvedUrl('');
       setLoading(false);
       setUnauthenticated(true);
-      setError('Sign in with your SkillSwap account to stream this protected course file.');
+      setError('Sign in with your SkillSwap account to stream this protected file.');
       return;
     }
 
@@ -611,12 +853,16 @@ export function useAuthorizedPrivateMediaUrl(
     setError(null);
     setUnauthenticated(false);
 
-    authorizeCourseFileDownload(
-      ref.courseId,
-      ref.assetId,
-      preferStream ? 'stream' : 'signed',
-      'inline'
-    )
+    const request = tigrisRef
+      ? authorizeTigrisDownload(tigrisRef.key, 'inline', tigrisRef.filename)
+      : authorizeCourseFileDownload(
+          ref!.courseId,
+          ref!.assetId,
+          preferStream ? 'stream' : 'signed',
+          'inline'
+        );
+
+    request
       .then((res) => {
         if (cancelled) {
           if (res.blobUrl) URL.revokeObjectURL(res.blobUrl);
@@ -625,7 +871,7 @@ export function useAuthorizedPrivateMediaUrl(
         const nextUrl = res.blobUrl || res.downloadUrl || '';
         if (res.blobUrl) createdBlobUrl = res.blobUrl;
         if (!nextUrl) {
-          setError('Unable to authorize course media stream.');
+          setError('Unable to authorize private media stream.');
           setResolvedUrl('');
         } else {
           setResolvedUrl(nextUrl);
@@ -635,7 +881,7 @@ export function useAuthorizedPrivateMediaUrl(
       .catch((err) => {
         if (cancelled) return;
         setResolvedUrl('');
-        setError(err instanceof Error ? err.message : 'Unable to access private course media.');
+        setError(err instanceof Error ? err.message : 'Unable to access private media.');
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -647,7 +893,7 @@ export function useAuthorizedPrivateMediaUrl(
         URL.revokeObjectURL(createdBlobUrl);
       }
     };
-  }, [enabled, rawUrl, ref?.courseId, ref?.assetId, preferStream, authReadyUid]);
+  }, [enabled, rawUrl, ref?.courseId, ref?.assetId, tigrisRef?.key, tigrisRef?.filename, preferStream, authReadyUid]);
 
   return { resolvedUrl, loading, error, isPrivateRef, unauthenticated };
 }

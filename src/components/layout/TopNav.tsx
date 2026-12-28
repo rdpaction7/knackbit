@@ -1,6 +1,8 @@
 import React from 'react';
+import { Moon, Sun } from 'lucide-react';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
 import { SkillSwapRibbon, SkillSwapWordmark } from '@/src/components/ui/BrandMark';
+import { useUiSettings } from '@/src/contexts/UiSettingsContext';
 
 export type AppPage =
   | 'landing'
@@ -45,6 +47,7 @@ export function TopNav({
   avatarUrl = '',
   userUid = '',
 }: TopNavProps) {
+  const { isDark, toggleTheme } = useUiSettings();
   const navItems: Array<{ id: AppPage; label: string }> = [
     { id: 'discover', label: 'Discover' },
     { id: 'courses', label: 'Courses' },
@@ -112,7 +115,7 @@ export function TopNav({
           }}
           className="inline-flex shrink-0 items-center whitespace-nowrap text-left"
         >
-          <SkillSwapWordmark tone="light" markSize={26} />
+          <SkillSwapWordmark tone={isDark ? 'dark' : 'light'} markSize={26} />
         </a>
 
         <nav aria-label="Primary navigation" className="hidden items-center gap-6 md:flex">
@@ -185,7 +188,16 @@ export function TopNav({
           )}
         </nav>
 
-        <div className="flex shrink-0 items-center">
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#E2D8C8] bg-[#FFFDF9] text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15] focus-visible:outline-2 focus-visible:outline-[#008A5B]"
+          >
+            {isDark ? <Sun className="h-3.5 w-3.5 text-[#00D68F]" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
           {renderUserButton()}
         </div>
       </div>

@@ -93,9 +93,9 @@ export const SKILLSWAP_CONFIG_PLACEHOLDERS = {
   githubUsername: 'rdpaction7',
   firebaseToken: 'YOUR_FIREBASE_TOKEN',
   githubRepoId: 'Skillswpa',
-  renderServerUrl: '',
+  renderServerUrl: (import.meta.env.VITE_RENDER_SERVER_URL as string | undefined) || '',
   renderUploaderUrl: '',
-  cloudflareWorkerUrl: '',
+  cloudflareWorkerUrl: (import.meta.env.VITE_CLOUDFLARE_WORKER_URL as string | undefined) || '',
 } as const;
 
 registerSkillSwapConfig(SKILLSWAP_CONFIG_PLACEHOLDERS);

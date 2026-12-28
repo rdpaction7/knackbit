@@ -1,11 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 
-export type UiTheme = 'classic';
+export type UiTheme = 'light' | 'dark';
 
+const THEME_STORAGE_KEY = 'skillswap_ui_theme';
 const LOW_ANIM_STORAGE_KEY = 'skillswap_low_animations';
-const LEGACY_THEME_STORAGE_KEYS = [
-  'skillswap_ui_theme',
+const LEGACY_KEYS_TO_REMOVE = [
   'skillswap_last_glass_theme',
   'skillswap_reduce_transparency',
   'knackbit_ui_theme',
@@ -15,21 +15,30 @@ const LEGACY_THEME_STORAGE_KEYS = [
 
 interface UiSettingsContextValue {
   theme: UiTheme;
-  isClassicUi: true;
-  isLiquidGlass: false;
-  isDarkGlass: false;
-  reduceTransparency: false;
+  isDark: boolean;
   lowAnimations: boolean;
   setTheme: (theme: UiTheme) => void;
-  toggleClassicUi: () => void;
   toggleTheme: () => void;
-  setReduceTransparency: (enabled: boolean) => void;
-  toggleReduceTransparency: () => void;
   setLowAnimations: (enabled: boolean) => void;
   toggleLowAnimations: () => void;
 }
 
 const UiSettingsContext = createContext<UiSettingsContextValue | null>(null);
+
+function readInitialTheme(): UiTheme {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'glass-dark') {
+      return 'dark';
+    }
+    if (saved === 'light' || saved === 'classic' || saved === 'glass-light') {
+      return 'light';
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'light';
+}
 
 function readInitialLowAnimations(): boolean {
   try {
@@ -40,23 +49,24 @@ function readInitialLowAnimations(): boolean {
 }
 
 export function UiSettingsProvider({ children }: { children: React.ReactNode }) {
+  const [theme, setThemeState] = useState<UiTheme>(readInitialTheme);
   const [lowAnimations, setLowAnimationsState] = useState<boolean>(readInitialLowAnimations);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = 'classic';
-    document.documentElement.dataset.reduceTransparency = 'false';
+    document.documentElement.dataset.theme = theme;
     const themeColorMeta = document.querySelector('meta[name="theme-color"]');
     if (themeColorMeta) {
-      themeColorMeta.setAttribute('content', '#004D40');
+      themeColorMeta.setAttribute('content', theme === 'dark' ? '#071311' : '#004D40');
     }
     try {
-      for (const key of LEGACY_THEME_STORAGE_KEYS) {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+      for (const key of LEGACY_KEYS_TO_REMOVE) {
         window.localStorage.removeItem(key);
       }
     } catch {
       // Ignore storage quota / privacy mode errors
     }
-  }, []);
+  }, [theme]);
 
   useEffect(() => {
     document.documentElement.dataset.lowMotion = lowAnimations ? 'true' : 'false';
@@ -67,27 +77,25 @@ export function UiSettingsProvider({ children }: { children: React.ReactNode }) 
     }
   }, [lowAnimations]);
 
-  const noop = useCallback(() => {}, []);
+  const setTheme = useCallback((next: UiTheme) => setThemeState(next), []);
+  const toggleTheme = useCallback(
+    () => setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark')),
+    []
+  );
   const setLowAnimations = useCallback((enabled: boolean) => setLowAnimationsState(enabled), []);
   const toggleLowAnimations = useCallback(() => setLowAnimationsState((prev) => !prev), []);
 
   const value = useMemo<UiSettingsContextValue>(
     () => ({
-      theme: 'classic',
-      isClassicUi: true,
-      isLiquidGlass: false,
-      isDarkGlass: false,
-      reduceTransparency: false,
+      theme,
+      isDark: theme === 'dark',
       lowAnimations,
-      setTheme: noop,
-      toggleClassicUi: noop,
-      toggleTheme: noop,
-      setReduceTransparency: noop,
-      toggleReduceTransparency: noop,
+      setTheme,
+      toggleTheme,
       setLowAnimations,
       toggleLowAnimations,
     }),
-    [lowAnimations, noop, setLowAnimations, toggleLowAnimations]
+    [theme, lowAnimations, setTheme, toggleTheme, setLowAnimations, toggleLowAnimations]
   );
 
   return (

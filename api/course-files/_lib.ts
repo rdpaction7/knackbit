@@ -441,7 +441,7 @@ interface VerifiedCaller {
   idToken: string;
 }
 
-async function verifyCaller(
+export async function verifyCaller(
   req: Request,
   options?: { allowSuspended?: boolean }
 ): Promise<VerifiedCaller> {
@@ -478,7 +478,7 @@ async function verifyCaller(
   return caller;
 }
 
-class HttpError extends Error {
+export class HttpError extends Error {
   status: number;
   constructor(status: number, message: string) {
     super(message);
@@ -520,7 +520,7 @@ function decodeFirestoreValue(val: FirestoreValue | undefined): unknown {
   return null;
 }
 
-async function readFirestoreDoc(docPath: string, idToken: string): Promise<Record<string, unknown> | null> {
+export async function readFirestoreDoc(docPath: string, idToken: string): Promise<Record<string, unknown> | null> {
   const { db } = getAdminServices();
   if (db) {
     try {
@@ -641,7 +641,7 @@ interface CourseAuthContext {
   canDownload: boolean;
 }
 
-async function checkCourseAccess(courseId: string, caller: VerifiedCaller): Promise<CourseAuthContext> {
+export async function checkCourseAccess(courseId: string, caller: VerifiedCaller): Promise<CourseAuthContext> {
   if (!SAFE_ID_RE.test(courseId)) {
     throw new HttpError(400, 'Invalid courseId format.');
   }

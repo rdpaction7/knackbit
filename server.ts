@@ -29,6 +29,12 @@ import {
   resolveGithubRepoSettings,
   syncSuspendedUsersArchiveOnServer,
 } from './api/course-files/_lib.ts';
+import {
+  handleTigrisDelete,
+  handleTigrisPresignDownload,
+  handleTigrisPresignUpload,
+  handleTigrisStatus,
+} from './api/tigris/_lib.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -544,6 +550,10 @@ async function startServer() {
   app.all('/api/course-files/skill-demo', (req, res) => void forwardToWebCourseFilesHandler(handleSkillDemoUpload, req, res));
   app.all('/api/certificates/release', (req, res) => void forwardToWebCourseFilesHandler(handleCertificateReleaseSync, req, res));
   app.all('/api/users/suspended', (req, res) => void forwardToWebCourseFilesHandler(handleSuspendedUsers, req, res));
+  app.all('/api/tigris/status', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisStatus, req, res));
+  app.all('/api/tigris/presign-upload', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisPresignUpload, req, res));
+  app.all('/api/tigris/presign-download', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisPresignDownload, req, res));
+  app.all('/api/tigris/delete', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisDelete, req, res));
 
   app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');

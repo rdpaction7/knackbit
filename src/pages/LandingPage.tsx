@@ -6,6 +6,7 @@ import { GENERATED_IMAGES, SHOWCASE_PROFILES } from '@/src/lib/constants';
 import { EMBEDDED_COURSES } from '@/src/lib/embeddedCourses';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
 import { SkillSwapMark, SkillSwapRibbon } from '@/src/components/ui/BrandMark';
+import { useUiSettings } from '@/src/contexts/UiSettingsContext';
 import type { AppPage } from '@/src/components/layout/TopNav';
 import type { Course } from '@/src/types';
 
@@ -28,6 +29,7 @@ export function LandingPage({
   onOpenApkPopup,
   isSignedIn,
 }: LandingPageProps) {
+  const { isDark } = useUiSettings();
   const { showToast } = useToast();
   const [downloadingApk, setDownloadingApk] = useState(false);
   const insideAndroidApp = useMemo(() => isInsideAndroidAppWrapper(), []);
@@ -65,7 +67,7 @@ export function LandingPage({
       {/* Chapter 1: Unmistakable SkillSwap Hero (Pine · Mint · Coral on Studio White) */}
       <section className="mx-auto max-w-6xl px-5 pb-14 pt-14 text-center sm:px-8 sm:pt-20 lg:pt-24">
         <div className="flex justify-center">
-          <SkillSwapMark size={48} tone="light" />
+          <SkillSwapMark size={48} tone={isDark ? 'dark' : 'light'} />
         </div>
 
         <h1
@@ -465,7 +467,7 @@ export function LandingPage({
       {!isSignedIn && (
         <section className="mx-auto max-w-3xl px-5 pt-28 text-center sm:px-8">
           <div className="flex justify-center">
-            <SkillSwapMark size={52} tone="light" />
+            <SkillSwapMark size={52} tone={isDark ? 'dark' : 'light'} />
           </div>
           <h2
             className="font-brand-display mt-6 text-balance font-extrabold leading-[1.06] tracking-[-0.04em] text-[#231B15]"

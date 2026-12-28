@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Smartphone } from 'lucide-react';
+import { Moon, Smartphone, Sun } from 'lucide-react';
+import { useUiSettings } from '@/src/contexts/UiSettingsContext';
 import { downloadSkillSwapApk, isInsideAndroidAppWrapper } from '@/src/lib/apkDownload';
 import { useToast } from '@/src/components/ui/Toast';
 import { SkillSwapRibbon, SkillSwapWordmark } from '@/src/components/ui/BrandMark';
@@ -13,6 +14,7 @@ interface FooterProps {
 }
 
 export function Footer({ onNavigate, onOpenDisplaySettings, onOpenApkPopup, isAdmin }: FooterProps) {
+  const { isDark, toggleTheme } = useUiSettings();
   const { showToast } = useToast();
   const [downloadingApk, setDownloadingApk] = useState(false);
   const insideAndroidApp = useMemo(() => isInsideAndroidAppWrapper(), []);
@@ -103,6 +105,14 @@ export function Footer({ onNavigate, onOpenDisplaySettings, onOpenApkPopup, isAd
 
             <div className="flex flex-col gap-2.5">
               <p className="text-xs font-semibold text-white">Preferences</p>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="brand-footer-link inline-flex w-fit items-center gap-1.5 text-left text-[13px] transition-colors"
+              >
+                {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                {isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              </button>
               <button
                 type="button"
                 onClick={onOpenDisplaySettings}

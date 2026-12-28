@@ -40,7 +40,8 @@ export function MobileNav({
   return (
     <nav
       aria-label="Mobile navigation"
-      className="fixed inset-x-0 bottom-0 z-50 border-t border-[#E2D8C8] bg-[#FFFDF9]/95 px-1 py-1.5 backdrop-blur-md md:hidden"
+      className="fixed inset-x-0 bottom-0 z-50 border-t border-[#E2D8C8] px-1 py-1.5 md:hidden"
+      style={{ backgroundColor: 'var(--lg-mobile-nav-bg)' }}
     >
       <div className={`mx-auto grid max-w-lg ${isAdmin ? 'grid-cols-7' : 'grid-cols-6'}`}>
         {items.map((item) => {
@@ -54,7 +55,7 @@ export function MobileNav({
               aria-label={item.label}
               aria-current={active ? 'page' : undefined}
               className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-medium transition-colors ${
-                active ? 'bg-[#F3EDE2] text-[#004D40]' : 'text-[#5E5044] hover:text-[#231B15]'
+                active ? 'bg-[#F3EDE2] text-[var(--brand-pine)]' : 'text-[#5E5044] hover:text-[#231B15]'
               }`}
             >
               <div className="relative">

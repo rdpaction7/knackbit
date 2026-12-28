@@ -14,12 +14,12 @@ body,
 }
 
 /* ============================================================================
-   SKILLSWAP SIGNATURE BRAND SYSTEM
+   SKILLSWAP SIGNATURE BRAND SYSTEM (LIGHT & DARK — NO GLASS MODE)
    Pine (#004D40) · Signal Mint (#00D68F) · Signal Coral (#FF5A36)
-   Crisp Studio White · Mint Glass · Deep Pine-Obsidian
+   Light: Crisp Studio White (#FFFFFF) · Dark: Deep Pine-Obsidian (#071311)
    ============================================================================ */
 :root,
-html[data-theme="classic"] {
+html[data-theme="light"] {
   color-scheme: light;
   --brand-pine: #004D40;
   --brand-pine-hover: #00382F;
@@ -45,7 +45,7 @@ html[data-theme="classic"] {
   --lg-surface-hover: #F1F6F4;
   --lg-surface-subtle: #F4F8F6;
   --lg-surface-elevated: #FFFFFF;
-  --lg-surface-pill: rgba(255, 255, 255, 0.88);
+  --lg-surface-pill: rgba(255, 255, 255, 0.92);
   --lg-surface-active-pill: #FFFFFF;
   --lg-pill-active-border: rgba(0, 77, 64, 0.14);
   --lg-border: #DCE6E2;
@@ -73,6 +73,66 @@ html[data-theme="classic"] {
   --lg-danger-text: #B83318;
   --lg-info-bg: #EDF5F3;
   --lg-info-border: rgba(0, 77, 64, 0.24);
+  --lg-header-bg: rgba(255, 255, 255, 0.94);
+  --lg-mobile-nav-bg: rgba(255, 255, 255, 0.96);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --brand-pine: #00D68F;
+  --brand-pine-hover: #2EE4A6;
+  --brand-mint: #00D68F;
+  --brand-mint-ink: #4BF0B6;
+  --brand-coral: #FF5A36;
+  --brand-coral-ink: #FF8266;
+
+  --bg-cream: #071311;
+  --bg-sand: #0E201D;
+  --bg-card: #0E201D;
+  --border-taupe: rgba(167, 219, 204, 0.14);
+  --text-espresso: #ECF6F3;
+  --text-umber: #A5C2BA;
+  --text-muted: #76988F;
+  --accent-bronze: #34E5AB;
+  --accent-olive: #00C985;
+
+  /* Deep Pine-Obsidian Dark Tokens */
+  --lg-canvas-base: #071311;
+  --lg-canvas-gradient: none;
+  --lg-surface: #0E201D;
+  --lg-surface-hover: #17332E;
+  --lg-surface-subtle: #122824;
+  --lg-surface-elevated: #112521;
+  --lg-surface-pill: rgba(14, 32, 29, 0.94);
+  --lg-surface-active-pill: #17332E;
+  --lg-pill-active-border: rgba(0, 214, 143, 0.24);
+  --lg-border: #1D3B35;
+  --lg-rim-top: transparent;
+  --lg-rim-bottom: transparent;
+  --lg-inner-glow: transparent;
+  --lg-shadow-elevation: 0 1px 3px rgba(0, 0, 0, 0.34);
+  --lg-sheen-color: transparent;
+  --lg-cta-bg: #00D68F;
+  --lg-cta-hover: #2EE4A6;
+  --lg-cta-text: #041B16;
+  --lg-accent-blue: #00D68F;
+  --lg-dock-active-ink: #00D68F;
+  --lg-lens-active-bg: #17332E;
+  --lg-lens-active-border: rgba(0, 214, 143, 0.24);
+  --lg-lens-active-shadow: 0 2px 10px rgba(0, 0, 0, 0.36);
+  --lg-scrim: rgba(2, 10, 8, 0.72);
+  --lg-input-bg: #0A1916;
+  --lg-input-border: #244840;
+  --lg-success-bg: rgba(0, 214, 143, 0.14);
+  --lg-success-border: rgba(0, 214, 143, 0.32);
+  --lg-success-text: #4BF0B6;
+  --lg-danger-bg: rgba(255, 90, 54, 0.14);
+  --lg-danger-border: rgba(255, 90, 54, 0.34);
+  --lg-danger-text: #FF8F75;
+  --lg-info-bg: rgba(0, 214, 143, 0.10);
+  --lg-info-border: rgba(0, 214, 143, 0.28);
+  --lg-header-bg: rgba(7, 19, 17, 0.94);
+  --lg-mobile-nav-bg: rgba(11, 26, 23, 0.97);
 }
 
 /* Unlayered html/body base */
@@ -259,7 +319,7 @@ h1, h2, h3, .font-serif-display, .font-brand-display {
   background: #004D40;
 }
 
-html[data-theme="glass-dark"] .lg-switch-track-blue {
+html[data-theme="dark"] .lg-switch-track-blue {
   background: #00D68F;
 }
 
@@ -271,7 +331,7 @@ html[data-theme="glass-dark"] .lg-switch-track-blue {
   background: #FF5A36;
 }
 
-html[data-theme="glass-dark"] .lg-switch-track-amber {
+html[data-theme="dark"] .lg-switch-track-amber {
   background: #FF6F50;
 }
 
@@ -282,8 +342,7 @@ html[data-theme="glass-dark"] .lg-switch-track-amber {
 
 /* ============================================================================
    SEMANTIC SURFACE MAPPING ACROSS ALL SKILLSWAP PAGES
-   Maps legacy palette tokens seamlessly to the Apple neutral system across all
-   three themes (Light, Liquid Glass, Dark) with zero split-brain contrast bugs.
+   Maps legacy palette tokens seamlessly across Light and Dark modes.
    ============================================================================ */
 #root > div.bg-\[\#FAF7F2\] {
   background-color: transparent !important;
@@ -464,15 +523,14 @@ button:active:not(:disabled) {
   color: var(--lg-danger-text) !important;
 }
 
-html[data-theme="glass-dark"] .text-\[\#FAF7F2\],
-html[data-theme="cyberpunk"] .text-\[\#FAF7F2\] {
-  color: #F5F5F7 !important;
+html[data-theme="dark"] .text-\[\#FAF7F2\] {
+  color: #ECF6F3 !important;
 }
 
 .bg-\[\#231B15\].text-\[\#FAF7F2\],
 .bg-\[\#231B15\].text-white,
-html[data-theme="glass-dark"] .bg-\[\#231B15\].text-\[\#FAF7F2\],
-html[data-theme="glass-dark"] .bg-\[\#231B15\].text-white {
+html[data-theme="dark"] .bg-\[\#231B15\].text-\[\#FAF7F2\],
+html[data-theme="dark"] .bg-\[\#231B15\].text-white {
   color: var(--lg-cta-text) !important;
 }
 
@@ -525,17 +583,21 @@ select:focus {
   box-shadow: 0 0 0 3px rgba(0, 214, 143, 0.20);
 }
 
-/* Crisp Studio White header tint */
-html[data-theme="classic"] header {
-  background-color: rgba(255, 255, 255, 0.90) !important;
-  backdrop-filter: saturate(160%) blur(18px);
-  -webkit-backdrop-filter: saturate(160%) blur(18px);
+/* Solid-surface crisp header (no Glass mode) */
+header {
+  background-color: var(--lg-header-bg) !important;
 }
 
 /* Signature Full-Bleed Deep Pine Brand Chapter (Instant SkillSwap Recognition) */
 .brand-dark-chapter {
   background-color: #004D40 !important;
   color: #FFFFFF !important;
+}
+
+html[data-theme="dark"] .brand-dark-chapter {
+  background-color: #0B2D26 !important;
+  border-top: 1px solid #1D4B41;
+  border-bottom: 1px solid #1D4B41;
 }
 
 .brand-dark-chapter .brand-dark-muted {
@@ -560,6 +622,10 @@ html[data-theme="classic"] header {
   color: #FFFFFF !important;
 }
 
+html[data-theme="dark"] .brand-footer-pine {
+  background-color: #041C17 !important;
+}
+
 .brand-footer-pine .brand-footer-link {
   color: #C7E3DC;
 }
@@ -576,36 +642,24 @@ html[data-theme="classic"] header {
   border-color: rgba(255, 255, 255, 0.14);
 }
 
-html[data-theme="classic"] .lg-glass,
-html[data-theme="classic"] .lg-modal,
-html[data-theme="classic"] .bg-\[\#FFFDF9\],
-html[data-theme="classic"] .bg-\[\#FFFDF9\]\/90 {
-  background: #FFFFFF !important;
-  box-shadow: 0 1px 2px rgba(0, 56, 47, 0.05) !important;
-}
-
-html[data-theme="classic"] .lg-sheen::before {
-  display: none !important;
-}
-
-/* ============================================================================
-   ACCESSIBLE REDUCE TRANSPARENCY MODE
-   ============================================================================ */
-html[data-reduce-transparency="true"] .lg-glass-refract,
-html[data-reduce-transparency="true"] .lg-dock-pill,
-html[data-reduce-transparency="true"] .lg-modal,
-html[data-reduce-transparency="true"] .lg-sliding-lens-active {
+/* Crisp flat surfaces across Light and Dark modes (no glass sheen) */
+.lg-glass,
+.lg-modal,
+.bg-\[\#FFFDF9\],
+.bg-\[\#FFFDF9\]\/90 {
+  background: var(--lg-surface) !important;
+  box-shadow: var(--lg-shadow-elevation) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-html[data-reduce-transparency="true"] .lg-sliding-lens-active {
-  background: var(--lg-surface-active-pill) !important;
-  border-color: var(--lg-pill-active-border) !important;
+.lg-sheen::before {
+  display: none !important;
 }
 
-html[data-reduce-transparency="true"] .lg-sheen::before {
-  display: none !important;
+/* Ensure secondary dark-mode ink on solid accent buttons stays crisp */
+html[data-theme="dark"] .bg-\[\#8C6239\] {
+  color: #041B16 !important;
 }
 
 /* ============================================================================

@@ -44,7 +44,11 @@
     <script>
       (function () {
         try {
-          document.documentElement.dataset.theme = 'classic';
+          var saved = localStorage.getItem('skillswap_ui_theme');
+          var theme = saved === 'dark' || saved === 'glass-dark' ? 'dark' : 'light';
+          document.documentElement.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'dark' ? '#071311' : '#004D40');
           var lm = localStorage.getItem('skillswap_low_animations');
           if (lm === 'true') document.documentElement.dataset.lowMotion = 'true';
         } catch (e) {}

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, FileText, Gauge, Smartphone, X } from 'lucide-react';
+import { Download, FileText, Gauge, Moon, Smartphone, Sun, X } from 'lucide-react';
 import { useUiSettings } from '@/src/contexts/UiSettingsContext';
 import { downloadSkillSwapApk, isInsideAndroidAppWrapper } from '@/src/lib/apkDownload';
 import { useToast } from '@/src/components/ui/Toast';
@@ -12,7 +12,7 @@ interface DisplaySettingsPanelProps {
 }
 
 export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPanelProps) {
-  const { lowAnimations, toggleLowAnimations } = useUiSettings();
+  const { theme, setTheme, lowAnimations, toggleLowAnimations } = useUiSettings();
   const { showToast } = useToast();
   const [downloadingApk, setDownloadingApk] = useState(false);
   const insideAndroidApp = useMemo(() => isInsideAndroidAppWrapper(), []);
@@ -38,14 +38,66 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
     <div className="lg-modal w-full max-w-full min-w-0 p-5 sm:p-6">
       <div className="border-b border-[#E2D8C8] pb-3.5 pr-8">
         <h2 className="text-lg font-semibold tracking-tight text-[#231B15]">
-          Preferences
+          Appearance &amp; Settings
         </h2>
         <p className="mt-0.5 text-xs text-[#5E5044]">
-          Tune motion settings, legal policies, and mobile downloads.
+          Choose Light or Dark mode, motion preferences, and mobile downloads.
         </p>
       </div>
 
       <div className="mt-3 divide-y divide-[#E2D8C8]/75">
+        {/* Light / Dark Mode Switcher (No Glass Mode) */}
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 py-3.5 sm:flex-nowrap">
+          <div className="flex min-w-0 items-start gap-3">
+            {theme === 'dark' ? (
+              <Moon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--brand-mint-ink)]" />
+            ) : (
+              <Sun className="mt-0.5 h-4 w-4 shrink-0 text-[#5E5044]" />
+            )}
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-[#231B15]">Theme</p>
+              <p className="mt-0.5 text-xs text-[#5E5044]">
+                Switch between Studio White and Deep Pine Dark.
+              </p>
+            </div>
+          </div>
+
+          <div
+            role="radiogroup"
+            aria-label="Color theme"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E2D8C8] bg-[#F3EDE2] p-1"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={theme === 'light'}
+              onClick={() => setTheme('light')}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                theme === 'light'
+                  ? 'bg-[#231B15] text-[#FAF7F2]'
+                  : 'text-[#5E5044] hover:text-[#231B15]'
+              }`}
+            >
+              <Sun className="h-3.5 w-3.5" />
+              Light
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={theme === 'dark'}
+              onClick={() => setTheme('dark')}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                theme === 'dark'
+                  ? 'bg-[#231B15] text-[#FAF7F2]'
+                  : 'text-[#5E5044] hover:text-[#231B15]'
+              }`}
+            >
+              <Moon className="h-3.5 w-3.5" />
+              Dark
+            </button>
+          </div>
+        </div>
+
         {/* Reduced Motion Switch */}
         <div className="flex min-w-0 items-center justify-between gap-4 py-3.5">
           <div className="flex min-w-0 items-start gap-3">
