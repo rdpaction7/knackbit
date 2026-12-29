@@ -6,6 +6,14 @@
   },
   "rewrites": [
     {
+      "source": "/api/tigris/:action",
+      "destination": "/api/tigris?action=:action"
+    },
+    {
+      "source": "/api/course-files/:action",
+      "destination": "/api/course-files?action=:action"
+    },
+    {
       "source": "/courses",
       "destination": "/courses.html"
     },
