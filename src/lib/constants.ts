@@ -1,4 +1,4 @@
-import type { PublicProfile, SkillCategory, SkillListing } from '@/src/types';
+import type { PublicProfile, SkillCategory, SkillListing } from '../types/index.js';
 
 export const OWNER_EMAIL = 'tanishqlalwani202@gmail.com';
 export const ADMIN_EMAILS = [OWNER_EMAIL];

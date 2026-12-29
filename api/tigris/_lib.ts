@@ -6,7 +6,7 @@ import {
   jsonResponse,
   readFirestoreDoc,
   verifyCaller,
-} from '../course-files/_lib.ts';
+} from '../course-files/_lib.js';
 
 export { handleOptions };
 
@@ -789,7 +789,14 @@ export async function handleTigrisMultipart(req: Request): Promise<Response> {
         contentType: mimeType,
       });
       if (!initRes.ok) {
-        throw new HttpError(502, `Unable to start video upload on server (HTTP ${initRes.status}).`);
+        const errBody = await initRes.text().catch(() => '');
+        const errCode = errBody.match(/<Code>([^<]+)<\/Code>/i)?.[1]?.trim();
+        throw new HttpError(
+          502,
+          errCode
+            ? `Unable to start video upload on server (HTTP ${initRes.status}: ${errCode}).`
+            : `Unable to start video upload on server (HTTP ${initRes.status}).`
+        );
       }
       const xml = await initRes.text();
       const uploadId = parseMultipartUploadId(xml);
@@ -881,7 +888,14 @@ export async function handleTigrisMultipart(req: Request): Promise<Response> {
         contentType: 'application/xml',
       });
       if (!completeRes.ok) {
-        throw new HttpError(502, `Unable to finalize video upload on server (HTTP ${completeRes.status}).`);
+        const errBody = await completeRes.text().catch(() => '');
+        const errCode = errBody.match(/<Code>([^<]+)<\/Code>/i)?.[1]?.trim();
+        throw new HttpError(
+          502,
+          errCode
+            ? `Unable to finalize video upload on server (HTTP ${completeRes.status}: ${errCode}).`
+            : `Unable to finalize video upload on server (HTTP ${completeRes.status}).`
+        );
       }
 
       const safeFilename = sanitizeUploadFilename(key.split('/').pop() || 'video.mp4');

@@ -366,7 +366,7 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
                 const parsed = parseMemberAvatarUrl(avatarUrl);
                 const activeVariant = parsed.variant === 'all' ? 'profiles' : parsed.variant;
                 return (
-                  <div className="rounded-2xl bg-[#F3EDE2]/75 p-5 sm:p-6">
+                  <div className="rounded-2xl border border-[#E2D8C8] bg-[#F3EDE2]/75 p-5 sm:p-6">
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                       <div className="flex items-center gap-3.5">
                         <MemberAvatar

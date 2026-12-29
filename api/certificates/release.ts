@@ -1,4 +1,4 @@
-import { handleCertificateReleaseSync, handleOptions } from '../course-files/_lib';
+import { handleCertificateReleaseSync, handleOptions } from '../course-files/_lib.js';
 
 export async function OPTIONS(request: Request): Promise<Response> {
   return handleOptions(request);

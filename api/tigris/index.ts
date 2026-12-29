@@ -5,7 +5,7 @@ import {
   handleTigrisPresignDownload,
   handleTigrisPresignUpload,
   handleTigrisStatus,
-} from './_lib';
+} from './_lib.js';
 
 function getAction(request: Request): string {
   const url = new URL(request.url, 'http://localhost');

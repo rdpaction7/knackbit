@@ -1,4 +1,4 @@
-import { handleOptions, handleSuspendedUsers } from '../course-files/_lib';
+import { handleOptions, handleSuspendedUsers } from '../course-files/_lib.js';
 
 export async function OPTIONS(request: Request): Promise<Response> {
   return handleOptions(request);

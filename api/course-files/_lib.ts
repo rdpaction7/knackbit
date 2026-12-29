@@ -5,13 +5,13 @@ import { fileURLToPath } from 'url';
 import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
-import { buildSuspendedUsersArchive } from '../../src/lib/suspendedUsers.ts';
+import { buildSuspendedUsersArchive } from '../../src/lib/suspendedUsers.js';
 import {
   MAX_GITHUB_RELEASE_ASSETS,
   findNextAvailableRolloverTag,
   getMatchingReleasesForBaseTag,
   selectReleaseOrNextTag,
-} from '../../src/lib/releaseRollover.ts';
+} from '../../src/lib/releaseRollover.js';
 
 const OWNER_EMAIL = 'tanishqlalwani202@gmail.com';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;

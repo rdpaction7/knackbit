@@ -1,4 +1,4 @@
-import { OWNER_EMAIL } from './constants';
+import { OWNER_EMAIL } from './constants.js';
 
 export const SUSPENDED_USERS_RELEASE_TAG = 'skillswap-suspended-users';
 export const SUSPENDED_USERS_RELEASE_NAME = 'SkillSwap Suspended Accounts';

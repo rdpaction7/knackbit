@@ -28,16 +28,16 @@ const UiSettingsContext = createContext<UiSettingsContextValue | null>(null);
 function readInitialTheme(): UiTheme {
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'dark' || saved === 'glass-dark') {
-      return 'dark';
-    }
     if (saved === 'light' || saved === 'classic' || saved === 'glass-light') {
       return 'light';
+    }
+    if (saved === 'dark' || saved === 'glass-dark') {
+      return 'dark';
     }
   } catch {
     // Ignore storage access errors
   }
-  return 'light';
+  return 'dark';
 }
 
 function readInitialLowAnimations(): boolean {
