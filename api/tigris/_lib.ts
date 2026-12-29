@@ -44,37 +44,58 @@ export interface TigrisConfig {
   bucket: string;
   endpoint: string;
   region: string;
+  cdnBaseUrl: string;
 }
 
-const DEFAULT_TIGRIS_ACCESS_KEY_ID = 'tid_csdEKxmnTroZxHEoBuLU_VJAKMMNdAnfqfOJXbToyXCMHwuyrh';
-const DEFAULT_TIGRIS_BUCKET = 'skillswap';
-const DEFAULT_TIGRIS_ENDPOINT = 'https://t3.storage.dev';
-const DEFAULT_TIGRIS_REGION = 'auto';
+const DEFAULT_STORAGE_ACCESS_KEY_ID = '0055348d8aeebf00000000001';
+const DEFAULT_STORAGE_BUCKET = 'skillswapknackbithere';
+const DEFAULT_STORAGE_ENDPOINT = 'https://s3.us-east-005.backblazeb2.com';
+const DEFAULT_STORAGE_REGION = 'us-east-005';
+const DEFAULT_STORAGE_CDN_URL = 'https://cdn.luffi.tech';
 
 export function resolveTigrisConfig(): TigrisConfig {
   const accessKeyId = (
+    process.env.B2_KEY_ID ||
     process.env.TIGRIS_ACCESS_KEY_ID ||
     process.env.AWS_ACCESS_KEY_ID ||
-    DEFAULT_TIGRIS_ACCESS_KEY_ID
+    DEFAULT_STORAGE_ACCESS_KEY_ID
   ).trim();
   const secretAccessKey = (
     process.env.ACCESS ||
+    process.env.B2_APPLICATION_KEY ||
     process.env.TIGRIS_SECRET_ACCESS_KEY ||
     process.env.AWS_SECRET_ACCESS_KEY ||
     ''
   ).trim();
-  const bucket = (process.env.TIGRIS_BUCKET || DEFAULT_TIGRIS_BUCKET).trim();
+  const bucket = (
+    process.env.B2_BUCKET ||
+    process.env.TIGRIS_BUCKET ||
+    DEFAULT_STORAGE_BUCKET
+  ).trim();
   const rawEndpoint = (
+    process.env.B2_ENDPOINT ||
     process.env.TIGRIS_ENDPOINT ||
     process.env.AWS_ENDPOINT_URL_S3 ||
-    DEFAULT_TIGRIS_ENDPOINT
+    DEFAULT_STORAGE_ENDPOINT
   )
     .trim()
     .replace(/\/+$/, '');
-  const endpoint = /^https:\/\//i.test(rawEndpoint) ? rawEndpoint : DEFAULT_TIGRIS_ENDPOINT;
+  const endpoint = /^https:\/\//i.test(rawEndpoint) ? rawEndpoint : DEFAULT_STORAGE_ENDPOINT;
   const region =
-    (process.env.TIGRIS_REGION || process.env.AWS_REGION || DEFAULT_TIGRIS_REGION).trim() ||
-    DEFAULT_TIGRIS_REGION;
+    (
+      process.env.B2_REGION ||
+      process.env.TIGRIS_REGION ||
+      process.env.AWS_REGION ||
+      DEFAULT_STORAGE_REGION
+    ).trim() || DEFAULT_STORAGE_REGION;
+  const rawCdn = (
+    process.env.VIDEO_CDN_URL ||
+    process.env.B2_CDN_URL ||
+    DEFAULT_STORAGE_CDN_URL
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const cdnBaseUrl = /^https:\/\//i.test(rawCdn) ? rawCdn : DEFAULT_STORAGE_CDN_URL;
 
   return {
     configured: Boolean(accessKeyId && secretAccessKey && bucket),
@@ -83,6 +104,7 @@ export function resolveTigrisConfig(): TigrisConfig {
     bucket,
     endpoint,
     region,
+    cdnBaseUrl,
   };
 }
 
@@ -479,6 +501,175 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
   }
 }
 
+interface CachedB2Session {
+  cacheKey: string;
+  apiUrl: string;
+  authToken: string;
+  bucketId: string;
+  expiresAt: number;
+}
+
+let cachedB2Session: CachedB2Session | null = null;
+const B2_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+export function buildCdnDownloadUrl(params: {
+  cdnBaseUrl: string;
+  bucket: string;
+  key: string;
+  authorizationToken: string;
+  disposition?: 'inline' | 'attachment';
+  safeFilename?: string;
+}): string {
+  const cleanBase = params.cdnBaseUrl.trim().replace(/\/+$/, '');
+  const encodedPath = encodeObjectKeyPath(params.key);
+  const query = new URLSearchParams();
+  query.set('Authorization', params.authorizationToken);
+  if (params.disposition === 'attachment' && params.safeFilename) {
+    query.set('b2ContentDisposition', `attachment; filename="${params.safeFilename}"`);
+  }
+  return `${cleanBase}/file/${encodeRfc3986(params.bucket)}/${encodedPath}?${query.toString()}`;
+}
+
+async function getB2NativeSession(config: TigrisConfig, forceRefresh = false): Promise<{
+  apiUrl: string;
+  authToken: string;
+  bucketId: string;
+}> {
+  const cacheKey = `${config.accessKeyId}:${config.bucket}:${config.secretAccessKey.slice(-6)}`;
+  if (!forceRefresh && cachedB2Session && cachedB2Session.cacheKey === cacheKey && Date.now() < cachedB2Session.expiresAt) {
+    return {
+      apiUrl: cachedB2Session.apiUrl,
+      authToken: cachedB2Session.authToken,
+      bucketId: cachedB2Session.bucketId,
+    };
+  }
+
+  const basic = Buffer.from(`${config.accessKeyId}:${config.secretAccessKey}`, 'utf8').toString('base64');
+  const authRes = await fetch('https://api.backblazeb2.com/b2api/v2/b2_authorize_account', {
+    method: 'GET',
+    headers: { Authorization: `Basic ${basic}` },
+  });
+  if (!authRes.ok) {
+    throw new Error(`Storage authorization failed (${authRes.status}).`);
+  }
+  const authData = (await authRes.json()) as {
+    accountId: string;
+    apiUrl: string;
+    authorizationToken: string;
+    allowed?: { bucketId?: string | null; bucketName?: string | null };
+  };
+
+  let bucketId =
+    authData.allowed?.bucketId &&
+    (!authData.allowed.bucketName || authData.allowed.bucketName === config.bucket)
+      ? authData.allowed.bucketId
+      : '';
+
+  if (!bucketId) {
+    const listRes = await fetch(`${authData.apiUrl}/b2api/v2/b2_list_buckets`, {
+      method: 'POST',
+      headers: {
+        Authorization: authData.authorizationToken,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        accountId: authData.accountId,
+        bucketName: config.bucket,
+      }),
+    });
+    if (!listRes.ok) {
+      throw new Error(`Unable to resolve storage bucket (${listRes.status}).`);
+    }
+    const listData = (await listRes.json()) as {
+      buckets?: Array<{ bucketId: string; bucketName: string }>;
+    };
+    const matched = (listData.buckets || []).find((b) => b.bucketName === config.bucket);
+    bucketId = matched?.bucketId || '';
+  }
+
+  if (!bucketId) {
+    throw new Error('Target storage bucket was not found for this key.');
+  }
+
+  cachedB2Session = {
+    cacheKey,
+    apiUrl: authData.apiUrl,
+    authToken: authData.authorizationToken,
+    bucketId,
+    expiresAt: Date.now() + B2_SESSION_TTL_MS,
+  };
+
+  return {
+    apiUrl: authData.apiUrl,
+    authToken: authData.authorizationToken,
+    bucketId,
+  };
+}
+
+async function createAuthorizedVideoDownloadUrl(params: {
+  config: TigrisConfig;
+  key: string;
+  disposition: 'inline' | 'attachment';
+  safeFilename: string;
+  expiresInSeconds: number;
+}): Promise<string> {
+  const { config, key, disposition, safeFilename, expiresInSeconds } = params;
+
+  if (config.cdnBaseUrl && /backblazeb2\.com/i.test(config.endpoint)) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const session = await getB2NativeSession(config, attempt > 0);
+        const body: Record<string, unknown> = {
+          bucketId: session.bucketId,
+          fileNamePrefix: key,
+          validDurationInSeconds: expiresInSeconds,
+        };
+        if (disposition === 'attachment') {
+          body.b2ContentDisposition = `attachment; filename="${safeFilename}"`;
+        }
+        const dlAuthRes = await fetch(`${session.apiUrl}/b2api/v2/b2_get_download_authorization`, {
+          method: 'POST',
+          headers: {
+            Authorization: session.authToken,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(body),
+        });
+        if (dlAuthRes.status === 401 && attempt === 0) {
+          cachedB2Session = null;
+          continue;
+        }
+        if (dlAuthRes.ok) {
+          const dlAuthData = (await dlAuthRes.json()) as { authorizationToken?: string };
+          if (dlAuthData?.authorizationToken) {
+            return buildCdnDownloadUrl({
+              cdnBaseUrl: config.cdnBaseUrl,
+              bucket: config.bucket,
+              key,
+              authorizationToken: dlAuthData.authorizationToken,
+              disposition,
+              safeFilename,
+            });
+          }
+        }
+        break;
+      } catch {
+        if (attempt === 0) cachedB2Session = null;
+      }
+    }
+  }
+
+  return createTigrisPresignedUrl({
+    config,
+    method: 'GET',
+    key,
+    expiresInSeconds,
+    extraQuery: {
+      'response-content-disposition': `${disposition}; filename="${safeFilename}"`,
+    },
+  });
+}
+
 export async function handleTigrisPresignDownload(req: Request): Promise<Response> {
   try {
     const caller = await verifyCaller(req);
@@ -504,14 +695,12 @@ export async function handleTigrisPresignDownload(req: Request): Promise<Respons
 
     await assertKeyReadAccess(key, caller);
 
-    const downloadUrl = createTigrisPresignedUrl({
+    const downloadUrl = await createAuthorizedVideoDownloadUrl({
       config,
-      method: 'GET',
       key,
+      disposition,
+      safeFilename,
       expiresInSeconds: DOWNLOAD_EXPIRES_SECONDS,
-      extraQuery: {
-        'response-content-disposition': `${disposition}; filename="${safeFilename}"`,
-      },
     });
 
     return jsonResponse(req, {

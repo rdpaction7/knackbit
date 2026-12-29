@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildCdnDownloadUrl,
   buildCompleteMultipartXml,
   buildTigrisVirtualHost,
   computeMultipartPartSize,
@@ -13,23 +14,27 @@ import {
   validateUploadFile,
 } from '../../../api/tigris/_lib.ts';
 
-test('Tigris virtual-hosted URL builder formats bucket subdomain properly', () => {
-  const vh = buildTigrisVirtualHost('skillswap', 'https://t3.storage.dev');
-  assert.equal(vh.host, 'skillswap.t3.storage.dev');
-  assert.equal(vh.origin, 'https://skillswap.t3.storage.dev');
+test('S3 virtual-hosted URL builder formats Backblaze B2 bucket subdomain properly', () => {
+  const vh = buildTigrisVirtualHost('skillswapknackbithere', 'https://s3.us-east-005.backblazeb2.com');
+  assert.equal(vh.host, 'skillswapknackbithere.s3.us-east-005.backblazeb2.com');
+  assert.equal(vh.origin, 'https://skillswapknackbithere.s3.us-east-005.backblazeb2.com');
 
-  const alreadyPrefixed = buildTigrisVirtualHost('skillswap', 'https://skillswap.t3.storage.dev');
-  assert.equal(alreadyPrefixed.host, 'skillswap.t3.storage.dev');
+  const alreadyPrefixed = buildTigrisVirtualHost(
+    'skillswapknackbithere',
+    'https://skillswapknackbithere.s3.us-east-005.backblazeb2.com'
+  );
+  assert.equal(alreadyPrefixed.host, 'skillswapknackbithere.s3.us-east-005.backblazeb2.com');
 });
 
 test('SigV4 presigner creates deterministic virtual-hosted presigned PUT/GET URLs', () => {
   const cfg = {
     configured: true,
-    accessKeyId: 'tid_test_key_id',
-    secretAccessKey: 'tsec_test_secret_value',
-    bucket: 'skillswap',
-    endpoint: 'https://t3.storage.dev',
-    region: 'auto',
+    accessKeyId: '0055348d8aeebf00000000001',
+    secretAccessKey: 'K005_test_secret_value',
+    bucket: 'skillswapknackbithere',
+    endpoint: 'https://s3.us-east-005.backblazeb2.com',
+    region: 'us-east-005',
+    cdnBaseUrl: 'https://cdn.luffi.tech',
   };
   const now = new Date('2026-12-28T12:00:00.000Z');
   const putUrl = createTigrisPresignedUrl({
@@ -41,12 +46,15 @@ test('SigV4 presigner creates deterministic virtual-hosted presigned PUT/GET URL
   });
 
   const parsed = new URL(putUrl);
-  assert.equal(parsed.origin, 'https://skillswap.t3.storage.dev');
+  assert.equal(parsed.origin, 'https://skillswapknackbithere.s3.us-east-005.backblazeb2.com');
   assert.equal(parsed.pathname, '/skill-demos/user123/12345_demo.mp4');
   assert.equal(parsed.searchParams.get('X-Amz-Algorithm'), 'AWS4-HMAC-SHA256');
   assert.equal(parsed.searchParams.get('X-Amz-Expires'), '600');
   assert.equal(parsed.searchParams.get('X-Amz-SignedHeaders'), 'host');
-  assert.equal(parsed.searchParams.get('X-Amz-Credential'), 'tid_test_key_id/20261228/auto/s3/aws4_request');
+  assert.equal(
+    parsed.searchParams.get('X-Amz-Credential'),
+    '0055348d8aeebf00000000001/20261228/us-east-005/s3/aws4_request'
+  );
   assert.match(parsed.searchParams.get('X-Amz-Signature') || '', /^[a-f0-9]{64}$/);
 
   const getUrl = createTigrisPresignedUrl({
@@ -60,6 +68,31 @@ test('SigV4 presigner creates deterministic virtual-hosted presigned PUT/GET URL
     now,
   });
   assert.ok(getUrl.includes('response-content-disposition=inline%3B%20filename%3D%22demo.mp4%22'));
+
+  const cdnInline = buildCdnDownloadUrl({
+    cdnBaseUrl: cfg.cdnBaseUrl,
+    bucket: cfg.bucket,
+    key: 'skill-demos/user123/12345_demo.mp4',
+    authorizationToken: '4_test_token',
+    disposition: 'inline',
+    safeFilename: 'demo.mp4',
+  });
+  assert.equal(
+    cdnInline,
+    'https://cdn.luffi.tech/file/skillswapknackbithere/skill-demos/user123/12345_demo.mp4?Authorization=4_test_token'
+  );
+
+  const cdnAttachment = buildCdnDownloadUrl({
+    cdnBaseUrl: cfg.cdnBaseUrl,
+    bucket: cfg.bucket,
+    key: 'courses/c1/lesson.mp4',
+    authorizationToken: '4_test_token',
+    disposition: 'attachment',
+    safeFilename: 'lesson.mp4',
+  });
+  assert.ok(cdnAttachment.startsWith('https://cdn.luffi.tech/file/skillswapknackbithere/courses/c1/lesson.mp4?'));
+  assert.ok(cdnAttachment.includes('Authorization=4_test_token'));
+  assert.ok(cdnAttachment.includes('b2ContentDisposition=attachment'));
 });
 
 test('Object key validator blocks traversal and non-video namespaces', () => {
@@ -90,7 +123,7 @@ test('Upload validation accepts only video files (including > 4.5 MB) and reject
   assert.equal(sanitizeUploadFilename('../../quoted"name.mp4'), 'quoted_name.mp4');
 });
 
-test('resolveTigrisConfig reads ACCESS secret env var with skillswap defaults', () => {
+test('resolveTigrisConfig reads ACCESS secret env var with Backblaze B2 & CDN defaults', () => {
   const prevAccess = process.env.ACCESS;
   const prevSecret = process.env.TIGRIS_SECRET_ACCESS_KEY;
   try {
@@ -98,14 +131,15 @@ test('resolveTigrisConfig reads ACCESS secret env var with skillswap defaults', 
     delete process.env.ACCESS;
     assert.equal(resolveTigrisConfig().configured, false);
 
-    process.env.ACCESS = 'tsec_example_secret';
+    process.env.ACCESS = 'K005_example_secret';
     const cfg = resolveTigrisConfig();
     assert.equal(cfg.configured, true);
-    assert.equal(cfg.secretAccessKey, 'tsec_example_secret');
-    assert.equal(cfg.bucket, 'skillswap');
-    assert.equal(cfg.endpoint, 'https://t3.storage.dev');
-    assert.equal(cfg.region, 'auto');
-    assert.equal(cfg.accessKeyId, 'tid_csdEKxmnTroZxHEoBuLU_VJAKMMNdAnfqfOJXbToyXCMHwuyrh');
+    assert.equal(cfg.secretAccessKey, 'K005_example_secret');
+    assert.equal(cfg.bucket, 'skillswapknackbithere');
+    assert.equal(cfg.endpoint, 'https://s3.us-east-005.backblazeb2.com');
+    assert.equal(cfg.region, 'us-east-005');
+    assert.equal(cfg.cdnBaseUrl, 'https://cdn.luffi.tech');
+    assert.equal(cfg.accessKeyId, '0055348d8aeebf00000000001');
   } finally {
     if (prevAccess === undefined) delete process.env.ACCESS;
     else process.env.ACCESS = prevAccess;
