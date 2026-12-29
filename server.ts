@@ -35,6 +35,7 @@ import {
   handleTigrisPresignDownload,
   handleTigrisPresignUpload,
   handleTigrisStatus,
+  resolveTigrisConfig,
 } from './api/tigris/_lib.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -576,6 +577,7 @@ async function startServer() {
       status: 'ok',
       projectId: firebaseConfig.projectId,
       adminSdkCredentials: hasAdminCredentials,
+      videoServerConfigured: resolveTigrisConfig().configured,
     });
   });
 
