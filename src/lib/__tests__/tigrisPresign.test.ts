@@ -126,12 +126,21 @@ test('Upload validation accepts only video files (including > 4.5 MB) and reject
 test('resolveTigrisConfig reads ACCESS secret env var with Backblaze B2 & CDN defaults', () => {
   const prevAccess = process.env.ACCESS;
   const prevSecret = process.env.TIGRIS_SECRET_ACCESS_KEY;
+  const prevTigrisKey = process.env.TIGRIS_ACCESS_KEY_ID;
+  const prevTigrisEndpoint = process.env.TIGRIS_ENDPOINT;
+  const prevTigrisBucket = process.env.TIGRIS_BUCKET;
+  const prevTigrisRegion = process.env.TIGRIS_REGION;
   try {
     delete process.env.TIGRIS_SECRET_ACCESS_KEY;
     delete process.env.ACCESS;
     assert.equal(resolveTigrisConfig().configured, false);
 
     process.env.ACCESS = 'K005_example_secret';
+    process.env.TIGRIS_ACCESS_KEY_ID = 'tid_stale_key';
+    process.env.TIGRIS_ENDPOINT = 'https://t3.storage.dev';
+    process.env.TIGRIS_BUCKET = 'stale-bucket';
+    process.env.TIGRIS_REGION = 'auto';
+
     const cfg = resolveTigrisConfig();
     assert.equal(cfg.configured, true);
     assert.equal(cfg.secretAccessKey, 'K005_example_secret');
@@ -145,6 +154,14 @@ test('resolveTigrisConfig reads ACCESS secret env var with Backblaze B2 & CDN de
     else process.env.ACCESS = prevAccess;
     if (prevSecret === undefined) delete process.env.TIGRIS_SECRET_ACCESS_KEY;
     else process.env.TIGRIS_SECRET_ACCESS_KEY = prevSecret;
+    if (prevTigrisKey === undefined) delete process.env.TIGRIS_ACCESS_KEY_ID;
+    else process.env.TIGRIS_ACCESS_KEY_ID = prevTigrisKey;
+    if (prevTigrisEndpoint === undefined) delete process.env.TIGRIS_ENDPOINT;
+    else process.env.TIGRIS_ENDPOINT = prevTigrisEndpoint;
+    if (prevTigrisBucket === undefined) delete process.env.TIGRIS_BUCKET;
+    else process.env.TIGRIS_BUCKET = prevTigrisBucket;
+    if (prevTigrisRegion === undefined) delete process.env.TIGRIS_REGION;
+    else process.env.TIGRIS_REGION = prevTigrisRegion;
   }
 });
 

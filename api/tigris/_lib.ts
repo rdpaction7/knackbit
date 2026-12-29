@@ -56,26 +56,19 @@ const DEFAULT_STORAGE_CDN_URL = 'https://cdn.luffi.tech';
 export function resolveTigrisConfig(): TigrisConfig {
   const accessKeyId = (
     process.env.B2_KEY_ID ||
-    process.env.TIGRIS_ACCESS_KEY_ID ||
-    process.env.AWS_ACCESS_KEY_ID ||
     DEFAULT_STORAGE_ACCESS_KEY_ID
   ).trim();
   const secretAccessKey = (
     process.env.ACCESS ||
     process.env.B2_APPLICATION_KEY ||
-    process.env.TIGRIS_SECRET_ACCESS_KEY ||
-    process.env.AWS_SECRET_ACCESS_KEY ||
     ''
   ).trim();
   const bucket = (
     process.env.B2_BUCKET ||
-    process.env.TIGRIS_BUCKET ||
     DEFAULT_STORAGE_BUCKET
   ).trim();
   const rawEndpoint = (
     process.env.B2_ENDPOINT ||
-    process.env.TIGRIS_ENDPOINT ||
-    process.env.AWS_ENDPOINT_URL_S3 ||
     DEFAULT_STORAGE_ENDPOINT
   )
     .trim()
@@ -84,8 +77,6 @@ export function resolveTigrisConfig(): TigrisConfig {
   const region =
     (
       process.env.B2_REGION ||
-      process.env.TIGRIS_REGION ||
-      process.env.AWS_REGION ||
       DEFAULT_STORAGE_REGION
     ).trim() || DEFAULT_STORAGE_REGION;
   const rawCdn = (
@@ -686,7 +677,7 @@ export async function handleTigrisPresignDownload(req: Request): Promise<Respons
       );
     }
 
-    const url = new URL(req.url);
+    const url = new URL(req.url, 'http://localhost');
     const key = (url.searchParams.get('key') || '').trim();
     const rawDisposition = (url.searchParams.get('disposition') || 'inline').trim().toLowerCase();
     const disposition = rawDisposition === 'attachment' ? 'attachment' : 'inline';
@@ -735,7 +726,7 @@ export async function handleTigrisDelete(req: Request): Promise<Response> {
       );
     }
 
-    const url = new URL(req.url);
+    const url = new URL(req.url, 'http://localhost');
     let key = (url.searchParams.get('key') || '').trim();
     if (!key) {
       const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
