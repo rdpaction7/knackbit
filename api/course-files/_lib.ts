@@ -1720,10 +1720,20 @@ export async function handleCourseFilesDownload(req: Request): Promise<Response>
 
 export async function handleSkillDemoUpload(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return handleOptions(req);
+  if (req.method !== 'POST') {
+    return jsonResponse(req, { error: 'Method not allowed.' }, 405);
+  }
+  return jsonResponse(
+    req,
+    {
+      error: 'Demo videos must be uploaded directly to the video server. Please refresh and try again.',
+    },
+    410
+  );
+}
+
+export async function handleLegacySkillDemoUploadDisabled(req: Request): Promise<Response> {
   try {
-    if (req.method !== 'POST') {
-      throw new HttpError(405, 'Method not allowed.');
-    }
     const caller = await verifyCaller(req);
     const cfg = requireConfiguredPrivateStorage();
     const { filename, contentType, bytes } = await extractUploadedFileFromRequest(req, false);

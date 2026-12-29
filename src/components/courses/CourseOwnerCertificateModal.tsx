@@ -248,22 +248,12 @@ export function CourseOwnerCertificateModal({
       ]);
       const supaOk = supaRes.status === 'fulfilled' && supaRes.value.synced;
       const imgOk = imgRes.status === 'fulfilled' && Boolean(imgRes.value?.url);
-      const releaseTag = imgRes.status === 'fulfilled' ? imgRes.value?.releaseTag : '';
-
       if (supaOk && imgOk) {
-        showToast(
-          `Synced ${cert.certificateCode} to Supabase & Skillswpa Releases${releaseTag ? ` (${releaseTag})` : ''}.`,
-          'success'
-        );
+        showToast(`Synced ${cert.certificateCode} to the server.`, 'success');
       } else if (supaOk) {
-        showToast(`Synced ${cert.certificateCode} to Supabase.`, 'success');
+        showToast(`Synced ${cert.certificateCode} to the server.`, 'success');
       } else if (imgOk) {
-        showToast(
-          `Archived certificate image for ${cert.certificateCode} to Skillswpa Releases${
-            releaseTag ? ` (${releaseTag})` : ''
-          }.`,
-          'success'
-        );
+        showToast(`Archived certificate image for ${cert.certificateCode} on the server.`, 'success');
       } else {
         const supaNote =
           supaRes.status === 'fulfilled'
@@ -341,7 +331,7 @@ export function CourseOwnerCertificateModal({
             </span>
           </div>
           <span className="text-[11px] text-[#847566]">
-            Issued &amp; updated certificates archive metadata to Supabase and PNG images to Skillswpa Releases.
+            Issued &amp; updated certificates sync metadata and PNG images automatically to the server.
           </span>
         </div>
 
@@ -438,7 +428,7 @@ export function CourseOwnerCertificateModal({
                     Issued Certificates ({issuedCerts.length})
                   </h3>
                   <p className="text-xs text-[#5E5044]">
-                    Update Course Name, Category, or Certificate ID on individual learner credentials. Changes sync automatically to GitHub Releases.
+                    Update Course Name, Category, or Certificate ID on individual learner credentials. Changes sync automatically to the server.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

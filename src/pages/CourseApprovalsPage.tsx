@@ -451,7 +451,7 @@ export function CourseApprovalsPage() {
                           <span aria-hidden="true"> · </span>
                           <span>@{demo.username || demo.uid.slice(0, 8)}</span>
                           <span aria-hidden="true"> · </span>
-                          <span className="font-mono-tabular">{demo.releaseTag}</span>
+                          <span className="font-mono-tabular">Private server</span>
                         </p>
                         <h2 className="mt-1 text-lg font-semibold tracking-[-0.02em] text-[#231B15]">
                           {demo.displayName}

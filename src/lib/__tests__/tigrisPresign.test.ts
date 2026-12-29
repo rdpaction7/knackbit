@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildCompleteMultipartXml,
   buildTigrisVirtualHost,
+  computeMultipartPartSize,
   createTigrisPresignedUrl,
   isSafeTigrisObjectKey,
+  isSafeUploadId,
+  parseMultipartUploadId,
   resolveTigrisConfig,
   sanitizeUploadFilename,
   validateUploadFile,
@@ -58,24 +62,31 @@ test('SigV4 presigner creates deterministic virtual-hosted presigned PUT/GET URL
   assert.ok(getUrl.includes('response-content-disposition=inline%3B%20filename%3D%22demo.mp4%22'));
 });
 
-test('Object key validator blocks traversal and unknown prefixes', () => {
+test('Object key validator blocks traversal and non-video namespaces', () => {
   assert.equal(isSafeTigrisObjectKey('skill-demos/uid_1/123_demo.mp4'), true);
-  assert.equal(isSafeTigrisObjectKey('courses/course_9/123_slides.pdf'), true);
+  assert.equal(isSafeTigrisObjectKey('courses/course_9/123_lesson.webm'), true);
+  assert.equal(isSafeTigrisObjectKey('thumbnails/course_9/123_cover.png'), false);
+  assert.equal(isSafeTigrisObjectKey('avatars/uid_1/123_pic.jpg'), false);
   assert.equal(isSafeTigrisObjectKey('skill-demos/../secret/file.mp4'), false);
   assert.equal(isSafeTigrisObjectKey('/skill-demos/uid_1/demo.mp4'), false);
   assert.equal(isSafeTigrisObjectKey('skill-demos//uid_1/demo.mp4'), false);
   assert.equal(isSafeTigrisObjectKey('private-root/uid_1/demo.mp4'), false);
 });
 
-test('Upload validation enforces extension allowlist, blocks dangerous types, and permits > 4.5 MB', () => {
+test('Upload validation accepts only video files (including > 4.5 MB) and rejects non-videos', () => {
   const validDemo = validateUploadFile('skill_demo', 'my demo video.mp4', 85 * 1024 * 1024, 'video/mp4');
   assert.equal(validDemo.safeFilename, 'my_demo_video.mp4');
   assert.equal(validDemo.mimeType, 'video/mp4');
 
+  const validCourseVideo = validateUploadFile('course_file', 'lecture_01.mov', 120 * 1024 * 1024, 'video/quicktime');
+  assert.equal(validCourseVideo.mimeType, 'video/quicktime');
+
   assert.throws(() => validateUploadFile('skill_demo', 'evil.html', 1024, 'text/html'));
   assert.throws(() => validateUploadFile('skill_demo', 'vector.svg', 1024, 'image/svg+xml'));
-  assert.throws(() => validateUploadFile('skill_demo', 'notes.pdf', 1024, 'application/pdf'));
-  assert.throws(() => validateUploadFile('course_file', 'empty.zip', 0, 'application/zip'));
+  assert.throws(() => validateUploadFile('course_file', 'notes.pdf', 1024, 'application/pdf'));
+  assert.throws(() => validateUploadFile('course_file', 'archive.zip', 1024, 'application/zip'));
+  assert.throws(() => validateUploadFile('course_file', 'cover.png', 1024, 'image/png'));
+  assert.throws(() => validateUploadFile('course_file', 'empty.mp4', 0, 'video/mp4'));
   assert.equal(sanitizeUploadFilename('../../quoted"name.mp4'), 'quoted_name.mp4');
 });
 
@@ -94,11 +105,38 @@ test('resolveTigrisConfig reads ACCESS secret env var with skillswap defaults', 
     assert.equal(cfg.bucket, 'skillswap');
     assert.equal(cfg.endpoint, 'https://t3.storage.dev');
     assert.equal(cfg.region, 'auto');
-    assert.ok(cfg.accessKeyId.startsWith('tid_'));
+    assert.equal(cfg.accessKeyId, 'tid_csdEKxmnTroZxHEoBuLU_VJAKMMNdAnfqfOJXbToyXCMHwuyrh');
   } finally {
     if (prevAccess === undefined) delete process.env.ACCESS;
     else process.env.ACCESS = prevAccess;
     if (prevSecret === undefined) delete process.env.TIGRIS_SECRET_ACCESS_KEY;
     else process.env.TIGRIS_SECRET_ACCESS_KEY = prevSecret;
   }
+});
+
+test('Multipart upload helpers compute safe part counts, XML payloads, and upload IDs', () => {
+  const normal = computeMultipartPartSize(50 * 1024 * 1024);
+  assert.equal(normal.partSize, 8 * 1024 * 1024);
+  assert.equal(normal.partCount, 7);
+
+  const huge = computeMultipartPartSize(100 * 1024 * 1024 * 1024);
+  assert.ok(huge.partCount <= 10_000);
+  assert.ok(huge.partSize >= 8 * 1024 * 1024);
+
+  assert.equal(
+    parseMultipartUploadId('<InitiateMultipartUploadResult><UploadId>abc_123-xyz</UploadId></InitiateMultipartUploadResult>'),
+    'abc_123-xyz'
+  );
+  assert.equal(parseMultipartUploadId('<Result><UploadId>bad id with spaces</UploadId></Result>'), null);
+  assert.equal(isSafeUploadId('ok-id.123'), true);
+  assert.equal(isSafeUploadId('bad<tag>'), false);
+
+  const xml = buildCompleteMultipartXml([
+    { partNumber: 2, etag: '"etag-two"' },
+    { partNumber: 1, etag: 'etag-one' },
+  ]);
+  assert.equal(
+    xml,
+    '<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>&quot;etag-one&quot;</ETag></Part><Part><PartNumber>2</PartNumber><ETag>&quot;etag-two&quot;</ETag></Part></CompleteMultipartUpload>'
+  );
 });

@@ -31,6 +31,7 @@ import {
 } from './api/course-files/_lib.ts';
 import {
   handleTigrisDelete,
+  handleTigrisMultipart,
   handleTigrisPresignDownload,
   handleTigrisPresignUpload,
   handleTigrisStatus,
@@ -552,6 +553,7 @@ async function startServer() {
   app.all('/api/users/suspended', (req, res) => void forwardToWebCourseFilesHandler(handleSuspendedUsers, req, res));
   app.all('/api/tigris/status', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisStatus, req, res));
   app.all('/api/tigris/presign-upload', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisPresignUpload, req, res));
+  app.all('/api/tigris/multipart', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisMultipart, req, res));
   app.all('/api/tigris/presign-download', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisPresignDownload, req, res));
   app.all('/api/tigris/delete', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisDelete, req, res));
 

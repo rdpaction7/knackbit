@@ -12,33 +12,8 @@ export { handleOptions };
 
 const OWNER_EMAIL = 'tanishqlalwani202@gmail.com';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
-const SAFE_OBJECT_KEY_RE = /^(skill-demos|courses|thumbnails|avatars)\/[a-zA-Z0-9._/-]{1,260}$/;
+const SAFE_OBJECT_KEY_RE = /^(skill-demos|courses)\/[a-zA-Z0-9._/-]{1,260}$/;
 
-const ALLOWED_COURSE_EXTENSIONS = new Set([
-  '.zip',
-  '.pdf',
-  '.mp4',
-  '.webm',
-  '.mov',
-  '.m4v',
-  '.mkv',
-  '.mp3',
-  '.wav',
-  '.m4a',
-  '.ogg',
-  '.docx',
-  '.pptx',
-  '.xlsx',
-  '.txt',
-  '.md',
-  '.csv',
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.webp',
-]);
-
-const ALLOWED_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 const ALLOWED_VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.mkv']);
 const BLOCKED_EXTENSIONS = new Set([
   '.html',
@@ -56,12 +31,11 @@ const BLOCKED_EXTENSIONS = new Set([
   '.ps1',
 ]);
 
-const MAX_SINGLE_PUT_BYTES = 5 * 1024 * 1024 * 1024; // Tigris S3 single PUT limit (5 GB)
-const MAX_IMAGE_BYTES = 50 * 1024 * 1024; // 50 MB
+const MAX_SINGLE_PUT_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB single-upload limit
 const UPLOAD_EXPIRES_SECONDS = 600; // 10 minutes
 const DOWNLOAD_EXPIRES_SECONDS = 900; // 15 minutes
 
-export type TigrisUploadPurpose = 'skill_demo' | 'course_file' | 'thumbnail' | 'avatar';
+export type TigrisUploadPurpose = 'skill_demo' | 'course_file';
 
 export interface TigrisConfig {
   configured: boolean;
@@ -72,7 +46,7 @@ export interface TigrisConfig {
   region: string;
 }
 
-const DEFAULT_TIGRIS_ACCESS_KEY_ID = 'tid_cCngzmkokSh_ofsnvXpaf_OZIcXvSJOGgMONLKnW_RiFLVpitF';
+const DEFAULT_TIGRIS_ACCESS_KEY_ID = 'tid_csdEKxmnTroZxHEoBuLU_VJAKMMNdAnfqfOJXbToyXCMHwuyrh';
 const DEFAULT_TIGRIS_BUCKET = 'skillswap';
 const DEFAULT_TIGRIS_ENDPOINT = 'https://t3.storage.dev';
 const DEFAULT_TIGRIS_REGION = 'auto';
@@ -296,27 +270,17 @@ export function validateUploadFile(
     throw new HttpError(400, 'File size must be a positive number.');
   }
 
-  if (purpose === 'skill_demo') {
-    if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
-      throw new HttpError(400, 'Skill demo must be an MP4, WebM, MOV, M4V, or MKV video.');
-    }
-    if (size > MAX_SINGLE_PUT_BYTES) {
-      throw new HttpError(413, 'Demo video exceeds the 5 GB single-upload limit.');
-    }
-  } else if (purpose === 'thumbnail' || purpose === 'avatar') {
-    if (!ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
-      throw new HttpError(400, 'Images must be PNG, JPG, JPEG, or WebP.');
-    }
-    if (size > MAX_IMAGE_BYTES) {
-      throw new HttpError(413, 'Image exceeds the 50 MB upload limit.');
-    }
-  } else {
-    if (!ALLOWED_COURSE_EXTENSIONS.has(ext)) {
-      throw new HttpError(400, `Unsupported file extension (${ext}).`);
-    }
-    if (size > MAX_SINGLE_PUT_BYTES) {
-      throw new HttpError(413, 'Course file exceeds the 5 GB single-upload limit.');
-    }
+  // Only video files are stored on the video media server.
+  if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
+    throw new HttpError(
+      400,
+      purpose === 'skill_demo'
+        ? 'Demo video must be an MP4, WebM, MOV, M4V, or MKV file.'
+        : 'Only video files (MP4, WebM, MOV, M4V, MKV) are stored on the video server.'
+    );
+  }
+  if (size > MAX_SINGLE_PUT_BYTES) {
+    throw new HttpError(413, 'Video exceeds the 5 GB single-upload limit.');
   }
 
   return { safeFilename, ext, mimeType: inferMimeType(safeFilename, contentType) };
@@ -332,14 +296,7 @@ function buildGeneratedObjectKey(
   if (purpose === 'skill_demo') {
     return `skill-demos/${uid}/${stamp}_${safeFilename}`;
   }
-  if (purpose === 'course_file') {
-    return `courses/${courseId}/${stamp}_${safeFilename}`;
-  }
-  if (purpose === 'avatar') {
-    return `avatars/${uid}/${stamp}_${safeFilename}`;
-  }
-  const folder = SAFE_ID_RE.test(courseId) ? courseId : 'general';
-  return `thumbnails/${folder}/${stamp}_${safeFilename}`;
+  return `courses/${courseId}/${stamp}_${safeFilename}`;
 }
 
 export function buildTigrisAccessPath(key: string, filename?: string): string {
@@ -420,10 +377,10 @@ function formatError(req: Request, err: unknown): Response {
   if (err instanceof HttpError) {
     return jsonResponse(req, { ok: false, error: err.message }, err.status);
   }
-  console.error('Tigris API error:', err);
+  console.error('Video server API error:', err);
   return jsonResponse(
     req,
-    { ok: false, error: err instanceof Error ? err.message : 'Unable to process Tigris storage request.' },
+    { ok: false, error: err instanceof Error ? err.message : 'Unable to process server storage request.' },
     500
   );
 }
@@ -435,7 +392,7 @@ export async function handleTigrisStatus(req: Request): Promise<Response> {
     return jsonResponse(req, {
       ok: true,
       configured: config.configured,
-      bucket: config.bucket,
+      bucket: 'server',
       maxUploadMb: 5120,
     });
   } catch (err) {
@@ -455,8 +412,8 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
         req,
         {
           ok: false,
-          code: 'TIGRIS_NOT_CONFIGURED',
-          error: 'Tigris storage credentials are not configured on the server yet.',
+          code: 'SERVER_MEDIA_NOT_CONFIGURED',
+          error: 'Video server storage is not configured yet.',
         },
         503
       );
@@ -475,24 +432,19 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
     }
 
     const rawPurpose = String(body.purpose || '').trim();
-    if (
-      rawPurpose !== 'skill_demo' &&
-      rawPurpose !== 'course_file' &&
-      rawPurpose !== 'thumbnail' &&
-      rawPurpose !== 'avatar'
-    ) {
-      throw new HttpError(400, 'Invalid upload purpose.');
+    if (rawPurpose !== 'skill_demo' && rawPurpose !== 'course_file') {
+      throw new HttpError(400, 'Only video uploads are routed to the video server.');
     }
     const purpose: TigrisUploadPurpose = rawPurpose;
     const rawCourseId = typeof body.courseId === 'string' ? body.courseId.trim() : '';
 
     if (purpose === 'course_file') {
       if (!rawCourseId || !SAFE_ID_RE.test(rawCourseId)) {
-        throw new HttpError(400, 'A valid courseId is required for course file uploads.');
+        throw new HttpError(400, 'A valid courseId is required for course video uploads.');
       }
       const access = await checkCourseAccess(rawCourseId, caller);
       if (access.courseExists && !access.canManage) {
-        throw new HttpError(403, 'Only the course creator or an admin can upload files for this course.');
+        throw new HttpError(403, 'Only the course creator or an admin can upload videos for this course.');
       }
     }
 
@@ -513,7 +465,7 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
 
     return jsonResponse(req, {
       ok: true,
-      bucket: config.bucket,
+      bucket: 'server',
       key,
       filename: safeFilename,
       contentType: mimeType,
@@ -536,8 +488,8 @@ export async function handleTigrisPresignDownload(req: Request): Promise<Respons
         req,
         {
           ok: false,
-          code: 'TIGRIS_NOT_CONFIGURED',
-          error: 'Tigris storage credentials are not configured on the server yet.',
+          code: 'SERVER_MEDIA_NOT_CONFIGURED',
+          error: 'Video server storage is not configured yet.',
         },
         503
       );
@@ -564,7 +516,7 @@ export async function handleTigrisPresignDownload(req: Request): Promise<Respons
 
     return jsonResponse(req, {
       ok: true,
-      bucket: config.bucket,
+      bucket: 'server',
       key,
       filename: safeFilename,
       expiresIn: DOWNLOAD_EXPIRES_SECONDS,
@@ -587,8 +539,8 @@ export async function handleTigrisDelete(req: Request): Promise<Response> {
         req,
         {
           ok: false,
-          code: 'TIGRIS_NOT_CONFIGURED',
-          error: 'Tigris storage credentials are not configured on the server yet.',
+          code: 'SERVER_MEDIA_NOT_CONFIGURED',
+          error: 'Video server storage is not configured yet.',
         },
         503
       );
@@ -612,10 +564,355 @@ export async function handleTigrisDelete(req: Request): Promise<Response> {
 
     const delRes = await fetch(signedDeleteUrl, { method: 'DELETE' });
     if (!delRes.ok && delRes.status !== 404) {
-      throw new HttpError(502, `Tigris delete failed (HTTP ${delRes.status}).`);
+      throw new HttpError(502, `Server delete failed (HTTP ${delRes.status}).`);
     }
 
     return jsonResponse(req, { ok: true, deleted: true, key });
+  } catch (err) {
+    return formatError(req, err);
+  }
+}
+
+const DEFAULT_MULTIPART_PART_BYTES = 8 * 1024 * 1024; // 8 MB parts
+const MIN_MULTIPART_PART_BYTES = 5 * 1024 * 1024; // S3 minimum (except last part)
+const MAX_MULTIPART_PARTS = 10_000;
+const INITIAL_PRESIGNED_PARTS_BATCH = 64; // covers up to 512 MB in a single init round-trip
+const MAX_SIGN_PARTS_BATCH = 128;
+
+export function computeMultipartPartSize(fileSize: number): {
+  partSize: number;
+  partCount: number;
+} {
+  const safeSize = Math.max(1, Math.floor(fileSize));
+  const minForCount = Math.ceil(safeSize / MAX_MULTIPART_PARTS);
+  const partSize = Math.max(
+    DEFAULT_MULTIPART_PART_BYTES,
+    MIN_MULTIPART_PART_BYTES,
+    Math.ceil(minForCount / (1024 * 1024)) * 1024 * 1024
+  );
+  const partCount = Math.max(1, Math.ceil(safeSize / partSize));
+  return { partSize, partCount };
+}
+
+export function isSafeUploadId(uploadId: string): boolean {
+  const trimmed = (uploadId || '').trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  return !/[\r\n\s<>'"]/.test(trimmed);
+}
+
+export function parseMultipartUploadId(xml: string): string | null {
+  const match = (xml || '').match(/<UploadId>([^<]+)<\/UploadId>/i);
+  const id = match?.[1]?.trim() || '';
+  return isSafeUploadId(id) ? id : null;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export interface MultipartCompletedPart {
+  partNumber: number;
+  etag: string;
+}
+
+export function buildCompleteMultipartXml(parts: MultipartCompletedPart[]): string {
+  const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
+  const items = sorted.map((part) => {
+    const cleanEtag = part.etag.trim().replace(/^"+|"+$/g, '');
+    return `<Part><PartNumber>${Math.floor(part.partNumber)}</PartNumber><ETag>&quot;${escapeXml(cleanEtag)}&quot;</ETag></Part>`;
+  });
+  return `<CompleteMultipartUpload>${items.join('')}</CompleteMultipartUpload>`;
+}
+
+/**
+ * Performs an AWS SigV4 header-signed request directly from the server to Tigris
+ * (used for multipart init, complete, and abort control calls with exact payload hash).
+ */
+async function signedTigrisFetch(params: {
+  config: TigrisConfig;
+  method: 'POST' | 'DELETE';
+  key: string;
+  query: Record<string, string>;
+  body?: string;
+  contentType?: string;
+}): Promise<Response> {
+  const { config, method, key, query, body = '', contentType } = params;
+  const { host, origin } = buildTigrisVirtualHost(config.bucket, config.endpoint);
+  const { amzDate, dateStamp } = toAmzDate(new Date());
+  const credentialScope = `${dateStamp}/${config.region}/s3/aws4_request`;
+  const canonicalUri = `/${encodeObjectKeyPath(key)}`;
+  const payloadHash = sha256Hex(body);
+
+  const canonicalQueryString = Object.entries(query)
+    .map(([k, v]) => [encodeRfc3986(k), encodeRfc3986(v)] as const)
+    .sort(([aKey, aVal], [bKey, bVal]) =>
+      aKey === bKey ? aVal.localeCompare(bVal) : aKey.localeCompare(bKey)
+    )
+    .map(([k, v]) => `${k}=${v}`)
+    .join('&');
+
+  const headerEntries: Array<[string, string]> = [
+    ['host', host],
+    ['x-amz-content-sha256', payloadHash],
+    ['x-amz-date', amzDate],
+  ];
+  if (contentType) {
+    headerEntries.push(['content-type', contentType.trim()]);
+  }
+  headerEntries.sort(([a], [b]) => a.localeCompare(b));
+
+  const canonicalHeaders = headerEntries.map(([k, v]) => `${k}:${v}\n`).join('');
+  const signedHeaders = headerEntries.map(([k]) => k).join(';');
+  const canonicalRequest = [
+    method,
+    canonicalUri,
+    canonicalQueryString,
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest),
+  ].join('\n');
+
+  const signingKey = getSigningKey(config.secretAccessKey, dateStamp, config.region);
+  const signature = crypto.createHmac('sha256', signingKey).update(stringToSign, 'utf8').digest('hex');
+  const authorization = `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  const headers: Record<string, string> = {
+    Authorization: authorization,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': amzDate,
+  };
+  if (contentType) {
+    headers['Content-Type'] = contentType.trim();
+  }
+
+  const url = `${origin}${canonicalUri}${canonicalQueryString ? `?${canonicalQueryString}` : ''}`;
+  return fetch(url, {
+    method,
+    headers,
+    body: method === 'POST' ? body : undefined,
+  });
+}
+
+function signMultipartPartUrls(
+  config: TigrisConfig,
+  key: string,
+  uploadId: string,
+  partNumbers: number[]
+): Array<{ partNumber: number; uploadUrl: string }> {
+  const now = new Date();
+  return partNumbers.map((partNumber) => ({
+    partNumber,
+    uploadUrl: createTigrisPresignedUrl({
+      config,
+      method: 'PUT',
+      key,
+      expiresInSeconds: UPLOAD_EXPIRES_SECONDS,
+      extraQuery: {
+        partNumber: String(partNumber),
+        uploadId,
+      },
+      now,
+    }),
+  }));
+}
+
+export async function handleTigrisMultipart(req: Request): Promise<Response> {
+  try {
+    if (req.method !== 'POST') {
+      throw new HttpError(405, 'Method not allowed.');
+    }
+    const caller = await verifyCaller(req);
+    const config = resolveTigrisConfig();
+    if (!config.configured) {
+      return jsonResponse(
+        req,
+        {
+          ok: false,
+          code: 'SERVER_MEDIA_NOT_CONFIGURED',
+          error: 'Video server storage is not configured yet.',
+        },
+        503
+      );
+    }
+
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object') {
+      throw new HttpError(400, 'Invalid JSON request body.');
+    }
+
+    const action = String(body.action || '').trim().toLowerCase();
+
+    if (action === 'init') {
+      const rawPurpose = String(body.purpose || '').trim();
+      if (rawPurpose !== 'skill_demo' && rawPurpose !== 'course_file') {
+        throw new HttpError(400, 'Only video uploads are routed to the video server.');
+      }
+      const purpose: TigrisUploadPurpose = rawPurpose;
+      const rawCourseId = typeof body.courseId === 'string' ? body.courseId.trim() : '';
+      if (purpose === 'course_file') {
+        if (!rawCourseId || !SAFE_ID_RE.test(rawCourseId)) {
+          throw new HttpError(400, 'A valid courseId is required for course video uploads.');
+        }
+        const access = await checkCourseAccess(rawCourseId, caller);
+        if (access.courseExists && !access.canManage) {
+          throw new HttpError(403, 'Only the course creator or an admin can upload videos for this course.');
+        }
+      }
+
+      const size = Number(body.size);
+      const { safeFilename, mimeType } = validateUploadFile(
+        purpose,
+        typeof body.filename === 'string' ? body.filename : '',
+        size,
+        typeof body.contentType === 'string' ? body.contentType : undefined
+      );
+
+      const key = buildGeneratedObjectKey(purpose, caller.uid, rawCourseId, safeFilename);
+      const initRes = await signedTigrisFetch({
+        config,
+        method: 'POST',
+        key,
+        query: { uploads: '' },
+        body: '',
+        contentType: mimeType,
+      });
+      if (!initRes.ok) {
+        throw new HttpError(502, `Unable to start video upload on server (HTTP ${initRes.status}).`);
+      }
+      const xml = await initRes.text();
+      const uploadId = parseMultipartUploadId(xml);
+      if (!uploadId) {
+        throw new HttpError(502, 'Video server did not return a valid upload session.');
+      }
+
+      const { partSize, partCount } = computeMultipartPartSize(size);
+      const initialCount = Math.min(partCount, INITIAL_PRESIGNED_PARTS_BATCH);
+      const partNumbers = Array.from({ length: initialCount }, (_, idx) => idx + 1);
+      const partUrls = signMultipartPartUrls(config, key, uploadId, partNumbers);
+      const singlePutUrl = createTigrisPresignedUrl({
+        config,
+        method: 'PUT',
+        key,
+        expiresInSeconds: UPLOAD_EXPIRES_SECONDS,
+      });
+
+      return jsonResponse(req, {
+        ok: true,
+        bucket: 'server',
+        key,
+        uploadId,
+        partSize,
+        partCount,
+        filename: safeFilename,
+        contentType: mimeType,
+        size,
+        expiresIn: UPLOAD_EXPIRES_SECONDS,
+        partUrls,
+        singlePutUrl,
+        accessUrl: buildTigrisAccessPath(key, safeFilename),
+      });
+    }
+
+    if (action === 'sign-parts') {
+      const key = String(body.key || '').trim();
+      const uploadId = String(body.uploadId || '').trim();
+      if (!isSafeUploadId(uploadId)) {
+        throw new HttpError(400, 'Invalid upload session.');
+      }
+      await assertKeyManageAccess(key, caller);
+
+      const rawNumbers = Array.isArray(body.partNumbers) ? body.partNumbers : [];
+      const partNumbers = rawNumbers
+        .map((n) => Math.floor(Number(n)))
+        .filter((n) => Number.isFinite(n) && n >= 1 && n <= MAX_MULTIPART_PARTS)
+        .slice(0, MAX_SIGN_PARTS_BATCH);
+
+      if (partNumbers.length === 0) {
+        throw new HttpError(400, 'Provide at least one valid part number.');
+      }
+      const uniqueNumbers = Array.from(new Set(partNumbers));
+      const partUrls = signMultipartPartUrls(config, key, uploadId, uniqueNumbers);
+      return jsonResponse(req, { ok: true, key, uploadId, partUrls });
+    }
+
+    if (action === 'complete') {
+      const key = String(body.key || '').trim();
+      const uploadId = String(body.uploadId || '').trim();
+      if (!isSafeUploadId(uploadId)) {
+        throw new HttpError(400, 'Invalid upload session.');
+      }
+      await assertKeyManageAccess(key, caller);
+
+      const rawParts = Array.isArray(body.parts) ? body.parts : [];
+      const parts: MultipartCompletedPart[] = [];
+      const seen = new Set<number>();
+      for (const entry of rawParts) {
+        if (!entry || typeof entry !== 'object') continue;
+        const partNumber = Math.floor(Number((entry as { partNumber?: unknown }).partNumber));
+        const etag = String((entry as { etag?: unknown }).etag || '').trim();
+        if (!Number.isFinite(partNumber) || partNumber < 1 || partNumber > MAX_MULTIPART_PARTS) continue;
+        if (!etag || etag.length > 256 || seen.has(partNumber)) continue;
+        seen.add(partNumber);
+        parts.push({ partNumber, etag });
+      }
+      if (parts.length === 0) {
+        throw new HttpError(400, 'No completed upload parts were provided.');
+      }
+
+      const xmlBody = buildCompleteMultipartXml(parts);
+      const completeRes = await signedTigrisFetch({
+        config,
+        method: 'POST',
+        key,
+        query: { uploadId },
+        body: xmlBody,
+        contentType: 'application/xml',
+      });
+      if (!completeRes.ok) {
+        throw new HttpError(502, `Unable to finalize video upload on server (HTTP ${completeRes.status}).`);
+      }
+
+      const safeFilename = sanitizeUploadFilename(key.split('/').pop() || 'video.mp4');
+      return jsonResponse(req, {
+        ok: true,
+        bucket: 'server',
+        key,
+        filename: safeFilename,
+        accessUrl: buildTigrisAccessPath(key, safeFilename),
+      });
+    }
+
+    if (action === 'abort') {
+      const key = String(body.key || '').trim();
+      const uploadId = String(body.uploadId || '').trim();
+      if (!isSafeUploadId(uploadId)) {
+        throw new HttpError(400, 'Invalid upload session.');
+      }
+      await assertKeyManageAccess(key, caller);
+
+      await signedTigrisFetch({
+        config,
+        method: 'DELETE',
+        key,
+        query: { uploadId },
+      }).catch(() => null);
+
+      return jsonResponse(req, { ok: true, aborted: true, key });
+    }
+
+    throw new HttpError(400, 'Unknown multipart upload action.');
   } catch (err) {
     return formatError(req, err);
   }

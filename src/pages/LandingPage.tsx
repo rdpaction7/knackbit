@@ -3,7 +3,7 @@ import { ArrowLeftRight, ArrowRight, ArrowUpRight } from 'lucide-react';
 import { downloadSkillSwapApk, isInsideAndroidAppWrapper } from '@/src/lib/apkDownload';
 import { useToast } from '@/src/components/ui/Toast';
 import { GENERATED_IMAGES, SHOWCASE_PROFILES } from '@/src/lib/constants';
-import { EMBEDDED_COURSES } from '@/src/lib/embeddedCourses';
+import { FEATURED_EMBEDDED_COURSES } from '@/src/lib/featuredCoursesPreview';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
 import { SkillSwapMark, SkillSwapRibbon } from '@/src/components/ui/BrandMark';
 import { useUiSettings } from '@/src/contexts/UiSettingsContext';
@@ -38,7 +38,7 @@ export function LandingPage({
     const approvedCourses = courses.filter((c) => c.status === 'approved');
     const combined = [
       ...approvedCourses,
-      ...EMBEDDED_COURSES.filter((ec) => !approvedCourses.some((rc) => rc.id === ec.id)),
+      ...FEATURED_EMBEDDED_COURSES.filter((ec) => !approvedCourses.some((rc) => rc.id === ec.id)),
     ];
     return combined.slice(0, 4);
   }, [courses]);
@@ -229,6 +229,7 @@ export function LandingPage({
                 width={960}
                 height={600}
                 referrerPolicy="no-referrer"
+                loading="lazy"
                 decoding="async"
                 className="aspect-[16/10] w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
               />

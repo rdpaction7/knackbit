@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Avatar, type AvatarVariant, type PaletteName, type ProfileReaction } from '@winkfold/avatars';
+import type { AvatarVariant, PaletteName, ProfileReaction } from '@winkfold/avatars';
 import { useUiSettings } from '@/src/contexts/UiSettingsContext';
+import { getCachedWinkfoldAvatar, loadWinkfoldAvatar } from '@/src/lib/winkfoldLoader';
 
 export const WINKFOLD_STYLES: ReadonlyArray<{ id: Exclude<AvatarVariant, 'all'>; label: string }> = [
   { id: 'profiles', label: 'Profiles' },
@@ -121,8 +122,26 @@ export function MemberAvatar({
   const isAnimatingRef = useRef(false);
   const reactionIndexRef = useRef(0);
   const timerRef = useRef<number | null>(null);
+  const [AvatarComp, setAvatarComp] = useState<ReturnType<typeof getCachedWinkfoldAvatar>>(() =>
+    parsed.photoSrc ? null : getCachedWinkfoldAvatar()
+  );
   const [activeReaction, setActiveReaction] = useState<ProfileReaction | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+
+  useEffect(() => {
+    if (parsed.photoSrc || AvatarComp) return;
+    let cancelled = false;
+    void loadWinkfoldAvatar()
+      .then((comp) => {
+        if (!cancelled) setAvatarComp(() => comp);
+      })
+      .catch(() => {
+        // Keep clean initial placeholder if chunk fails to load
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [parsed.photoSrc, AvatarComp]);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -154,9 +173,10 @@ export function MemberAvatar({
     }, durationMs);
   }, [clearTimer, lowAnimations, parsed.photoSrc, parsed.variant]);
 
-  // Play once on enter (mount) or when switching to a different member profile
+  // Play once on enter (mount) or when switching to a different member profile (after avatar chunk is ready)
   useEffect(() => {
     if (!shouldPlayOnEnter || lowAnimations) return;
+    if (!parsed.photoSrc && !AvatarComp) return;
     const raf = window.requestAnimationFrame(() => {
       triggerAnimation();
     });
@@ -165,7 +185,7 @@ export function MemberAvatar({
     };
     // Only re-trigger when entering this avatar / changing person identity, not on every style tweak
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resolvedSeed, shouldPlayOnEnter, lowAnimations]);
+  }, [resolvedSeed, shouldPlayOnEnter, lowAnimations, Boolean(AvatarComp), Boolean(parsed.photoSrc)]);
 
   useEffect(() => {
     return () => {
@@ -204,19 +224,40 @@ export function MemberAvatar({
       style={{ width: size, height: size }}
     >
       <span className="pointer-events-none inline-flex h-full w-full items-center justify-center">
-        <Avatar
-          name={resolvedSeed}
-          src={parsed.photoSrc || null}
-          alt={title || `${name} profile picture`}
-          title={title || name}
-          size={size}
-          variant={parsed.variant}
-          colors={parsed.palette}
-          shape={shape}
-          interactive={false}
-          reaction={activeReaction}
-          motion={lowAnimations || !isPlaying ? 'off' : 'always'}
-        />
+        {parsed.photoSrc ? (
+          <img
+            src={parsed.photoSrc}
+            alt={title || `${name} profile picture`}
+            title={title || name}
+            width={size}
+            height={size}
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover"
+          />
+        ) : AvatarComp ? (
+          <AvatarComp
+            name={resolvedSeed}
+            src={null}
+            alt={title || `${name} profile picture`}
+            title={title || name}
+            size={size}
+            variant={parsed.variant}
+            colors={parsed.palette}
+            shape={shape}
+            interactive={false}
+            reaction={activeReaction}
+            motion={lowAnimations || !isPlaying ? 'off' : 'always'}
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            className="flex h-full w-full items-center justify-center bg-[#004D40]/12 font-semibold text-[#004D40]"
+            style={{ fontSize: Math.max(10, Math.round(size * 0.4)) }}
+          >
+            {(name || 'M').trim().slice(0, 1).toUpperCase()}
+          </span>
+        )}
       </span>
     </span>
   );

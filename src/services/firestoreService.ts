@@ -355,55 +355,111 @@ export async function updateOwnProfile(
   }
 }
 
-export async function listPublicProfiles(): Promise<PublicProfile[]> {
-  const firestore = requireDb();
-  try {
-    const snap = await getDocs(query(collection(firestore, 'publicProfiles'), limit(100)));
-    return snap.docs.map((d) => d.data() as PublicProfile);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'publicProfiles');
+// Short-lived in-memory cache + in-flight request dedupe to eliminate duplicate
+// Firestore reads when switching between Landing, Discover, and Courses views.
+const CATALOG_CACHE_TTL_MS = 60_000;
+interface TimedCacheEntry<T> {
+  data: T;
+  expiresAt: number;
+}
+const catalogCache = new Map<string, TimedCacheEntry<unknown>>();
+const catalogInFlight = new Map<string, Promise<unknown>>();
+
+function readCatalogCache<T>(key: string): T | undefined {
+  const entry = catalogCache.get(key);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    catalogCache.delete(key);
+    return undefined;
   }
+  return entry.data as T;
+}
+
+function runCachedCatalogQuery<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
+  const hit = readCatalogCache<T>(key);
+  if (hit !== undefined) return Promise.resolve(hit);
+  const existing = catalogInFlight.get(key);
+  if (existing) return existing as Promise<T>;
+  const promise = fetcher()
+    .then((data) => {
+      catalogCache.set(key, { data, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS });
+      return data;
+    })
+    .finally(() => {
+      catalogInFlight.delete(key);
+    });
+  catalogInFlight.set(key, promise);
+  return promise;
+}
+
+export function invalidateCatalogCache(prefix?: 'profiles' | 'categories' | 'skills' | 'courses'): void {
+  if (!prefix) {
+    catalogCache.clear();
+    return;
+  }
+  for (const key of catalogCache.keys()) {
+    if (key.startsWith(`${prefix}:`) || key === prefix) {
+      catalogCache.delete(key);
+    }
+  }
+}
+
+export async function listPublicProfiles(): Promise<PublicProfile[]> {
+  return runCachedCatalogQuery('profiles:all', async () => {
+    const firestore = requireDb();
+    try {
+      const snap = await getDocs(query(collection(firestore, 'publicProfiles'), limit(100)));
+      return snap.docs.map((d) => d.data() as PublicProfile);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'publicProfiles');
+    }
+  });
 }
 
 // -----------------------------------------------------------------------------
 // Categories & Skills
 // -----------------------------------------------------------------------------
 export async function listCategories(): Promise<SkillCategory[]> {
-  const firestore = requireDb();
-  try {
-    const snap = await getDocs(query(collection(firestore, 'skillCategories'), limit(100)));
-    const list = snap.docs.map((d) => d.data() as SkillCategory);
-    if (list.length === 0) {
-      return DEFAULT_CATEGORIES.map((c) => ({ ...c, createdAt: null, updatedAt: null }));
+  return runCachedCatalogQuery('categories:all', async () => {
+    const firestore = requireDb();
+    try {
+      const snap = await getDocs(query(collection(firestore, 'skillCategories'), limit(100)));
+      const list = snap.docs.map((d) => d.data() as SkillCategory);
+      if (list.length === 0) {
+        return DEFAULT_CATEGORIES.map((c) => ({ ...c, createdAt: null, updatedAt: null }));
+      }
+      return list.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'skillCategories');
     }
-    return list.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'skillCategories');
-  }
+  });
 }
 
 export async function listApprovedSkills(currentUid?: string): Promise<SkillListing[]> {
-  const firestore = requireDb();
-  try {
-    const approvedSnap = await getDocs(
-      query(collection(firestore, 'skills'), where('status', '==', 'approved'), limit(120))
-    );
-    const results = new Map<string, SkillListing>();
-    for (const d of approvedSnap.docs) {
-      results.set(d.id, d.data() as SkillListing);
-    }
-    if (currentUid) {
-      const ownSnap = await getDocs(
-        query(collection(firestore, 'skills'), where('ownerId', '==', currentUid), limit(50))
-      );
-      for (const d of ownSnap.docs) {
+  const key = `skills:${currentUid || 'anon'}`;
+  return runCachedCatalogQuery(key, async () => {
+    const firestore = requireDb();
+    try {
+      const [approvedSnap, ownSnap] = await Promise.all([
+        getDocs(query(collection(firestore, 'skills'), where('status', '==', 'approved'), limit(120))),
+        currentUid
+          ? getDocs(query(collection(firestore, 'skills'), where('ownerId', '==', currentUid), limit(50)))
+          : Promise.resolve(null),
+      ]);
+      const results = new Map<string, SkillListing>();
+      for (const d of approvedSnap.docs) {
         results.set(d.id, d.data() as SkillListing);
       }
+      if (ownSnap) {
+        for (const d of ownSnap.docs) {
+          results.set(d.id, d.data() as SkillListing);
+        }
+      }
+      return Array.from(results.values());
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'skills');
     }
-    return Array.from(results.values());
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'skills');
-  }
+  });
 }
 
 export async function createSkillListing(params: {
@@ -430,6 +486,7 @@ export async function createSkillListing(params: {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    invalidateCatalogCache('skills');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `skills/${id}`);
@@ -440,6 +497,7 @@ export async function deleteSkillListing(skillId: string): Promise<void> {
   const firestore = requireDb();
   try {
     await deleteDoc(doc(firestore, 'skills', skillId));
+    invalidateCatalogCache('skills');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `skills/${skillId}`);
   }
@@ -449,27 +507,30 @@ export async function deleteSkillListing(skillId: string): Promise<void> {
 // Courses, Views, Enrollment & Atomic Purchases
 // -----------------------------------------------------------------------------
 export async function listApprovedCourses(currentUid?: string): Promise<Course[]> {
-  const firestore = requireDb();
-  try {
-    const approvedSnap = await getDocs(
-      query(collection(firestore, 'courses'), where('status', '==', 'approved'), limit(120))
-    );
-    const map = new Map<string, Course>();
-    for (const d of approvedSnap.docs) {
-      map.set(d.id, d.data() as Course);
-    }
-    if (currentUid) {
-      const ownSnap = await getDocs(
-        query(collection(firestore, 'courses'), where('creatorId', '==', currentUid), limit(50))
-      );
-      for (const d of ownSnap.docs) {
+  const key = `courses:${currentUid || 'anon'}`;
+  return runCachedCatalogQuery(key, async () => {
+    const firestore = requireDb();
+    try {
+      const [approvedSnap, ownSnap] = await Promise.all([
+        getDocs(query(collection(firestore, 'courses'), where('status', '==', 'approved'), limit(120))),
+        currentUid
+          ? getDocs(query(collection(firestore, 'courses'), where('creatorId', '==', currentUid), limit(50)))
+          : Promise.resolve(null),
+      ]);
+      const map = new Map<string, Course>();
+      for (const d of approvedSnap.docs) {
         map.set(d.id, d.data() as Course);
       }
+      if (ownSnap) {
+        for (const d of ownSnap.docs) {
+          map.set(d.id, d.data() as Course);
+        }
+      }
+      return Array.from(map.values());
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'courses');
     }
-    return Array.from(map.values());
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'courses');
-  }
+  });
 }
 
 export async function createOrUpdateCourse(params: {
@@ -534,6 +595,7 @@ export async function createOrUpdateCourse(params: {
         updatedAt: serverTimestamp(),
       });
     }
+    invalidateCatalogCache('courses');
     return id;
   } catch (error) {
     handleFirestoreError(error, isCreate ? OperationType.CREATE : OperationType.UPDATE, `courses/${id}`);
@@ -557,6 +619,7 @@ export async function deleteCourse(courseId: string): Promise<void> {
   const firestore = requireDb();
   try {
     await deleteDoc(doc(firestore, 'courses', courseId));
+    invalidateCatalogCache('courses');
     // Best-effort cleanup of any staged change request
     try {
       const stagedLessons = await getDocs(collection(firestore, 'courseChangeRequests', courseId, 'lessons'));

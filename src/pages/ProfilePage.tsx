@@ -313,7 +313,7 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
                       Revision requested: {myVerification.reviewNote || 'Please upload a clearer skill demo.'}
                     </span>
                   ) : (
-                    'Upload a short demo video saved to GitHub Releases for moderator review to unlock verified skill listings.'
+                    'Upload a short demo video saved to the server for moderator review to unlock verified skill listings.'
                   )}
                 </p>
               </div>

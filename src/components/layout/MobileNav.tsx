@@ -5,6 +5,7 @@ import type { AppPage } from './TopNav';
 interface MobileNavProps {
   activePage: AppPage;
   onNavigate: (page: AppPage) => void;
+  onPrefetch?: (page: AppPage) => void;
   isAdmin?: boolean;
   pendingCount?: number;
 }
@@ -12,6 +13,7 @@ interface MobileNavProps {
 export function MobileNav({
   activePage,
   onNavigate,
+  onPrefetch,
   isAdmin = false,
   pendingCount = 0,
 }: MobileNavProps) {
@@ -51,6 +53,9 @@ export function MobileNav({
             <button
               key={item.id}
               type="button"
+              onMouseEnter={() => onPrefetch?.(item.id)}
+              onFocus={() => onPrefetch?.(item.id)}
+              onTouchStart={() => onPrefetch?.(item.id)}
               onClick={() => onNavigate(item.id)}
               aria-label={item.label}
               aria-current={active ? 'page' : undefined}

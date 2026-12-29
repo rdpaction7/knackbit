@@ -94,6 +94,21 @@ function getCourseFilesUrl(endpointPath: string, isUploadEndpoint = false): stri
   return endpointPath;
 }
 
+/**
+ * Video server endpoints live on the same-origin app server (/api/tigris/*).
+ * Never hijack them with renderServerUrl or cloudflareWorkerUrl, which may only serve legacy routes.
+ */
+function getVideoServerUrl(endpointPath: string): string {
+  const cfg = getPrivateCourseConfig();
+  if (isConfiguredValue(cfg.vercelApiBaseUrl)) {
+    const base = cfg.vercelApiBaseUrl.trim().replace(/\/+$/, '');
+    if (/^https?:\/\//i.test(base)) {
+      return `${base}${endpointPath}`;
+    }
+  }
+  return endpointPath;
+}
+
 export function getUploadSizeLimitInfo(): { maxBytes: number; maxMb: number; isCustomServer: boolean } {
   const cfg = getPrivateCourseConfig();
   const skillCfg = getSkillSwapConfig();
@@ -104,6 +119,34 @@ export function getUploadSizeLimitInfo(): { maxBytes: number; maxMb: number; isC
 
   // Client allows direct uploads up to 100 MB (or 5 GB when Tigris presigned URLs are configured).
   return { maxBytes: 100 * 1024 * 1024, maxMb: 100, isCustomServer };
+}
+
+export interface UploadProgressInfo {
+  pct: number;
+  loadedBytes: number;
+  totalBytes: number;
+  bytesPerSec: number;
+  etaSeconds: number | null;
+}
+
+export function formatUploadStatsLabel(info: UploadProgressInfo | null): string {
+  if (!info || info.totalBytes <= 0) return '';
+  const loadedMb = (info.loadedBytes / (1024 * 1024)).toFixed(1);
+  const totalMb = (info.totalBytes / (1024 * 1024)).toFixed(1);
+  const parts = [`${loadedMb} / ${totalMb} MB`];
+  if (info.bytesPerSec > 0) {
+    parts.push(`${(info.bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`);
+  }
+  if (info.etaSeconds !== null && info.etaSeconds > 0 && info.pct < 99) {
+    if (info.etaSeconds < 60) {
+      parts.push(`~${Math.ceil(info.etaSeconds)}s left`);
+    } else {
+      const mins = Math.floor(info.etaSeconds / 60);
+      const secs = Math.ceil(info.etaSeconds % 60);
+      parts.push(`~${mins}m ${secs}s left`);
+    }
+  }
+  return parts.join(' · ');
 }
 
 interface TigrisPresignUploadResponse {
@@ -118,36 +161,82 @@ interface TigrisPresignUploadResponse {
   accessUrl: string;
 }
 
+interface TigrisMultipartPartUrl {
+  partNumber: number;
+  uploadUrl: string;
+}
+
+interface TigrisMultipartInitResponse {
+  ok: true;
+  bucket: string;
+  key: string;
+  uploadId: string;
+  partSize: number;
+  partCount: number;
+  filename: string;
+  contentType: string;
+  size: number;
+  expiresIn: number;
+  partUrls: TigrisMultipartPartUrl[];
+  singlePutUrl?: string;
+  accessUrl: string;
+}
+
+const MULTIPART_THRESHOLD_BYTES = 8 * 1024 * 1024; // Parallel multipart for videos > 8 MB
+const HIGH_CONCURRENCY_THRESHOLD_BYTES = 40 * 1024 * 1024; // 6 parallel streams for >= 40 MB
+const MAX_PART_RETRIES = 3;
+
 function sendXhrPutRaw(params: {
   url: string;
   file: Blob;
   contentType: string;
   onProgress?: (pct: number) => void;
-}): Promise<void> {
+  onProgressDetail?: (info: UploadProgressInfo) => void;
+}): Promise<{ etag: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const startedAt = performance.now();
+    const totalBytes = params.file.size;
     xhr.open('PUT', params.url);
     xhr.setRequestHeader('Content-Type', toAsciiHeader(params.contentType) || 'application/octet-stream');
     params.onProgress?.(4);
+    params.onProgressDetail?.({ pct: 4, loadedBytes: 0, totalBytes, bytesPerSec: 0, etaSeconds: null });
 
     xhr.upload.onprogress = (evt) => {
       if (evt.lengthComputable && evt.total > 0) {
         const pct = Math.max(5, Math.min(96, Math.round((evt.loaded / evt.total) * 96)));
+        const elapsedSec = Math.max(0.15, (performance.now() - startedAt) / 1000);
+        const bytesPerSec = evt.loaded / elapsedSec;
+        const etaSeconds = bytesPerSec > 0 ? Math.max(0, (evt.total - evt.loaded) / bytesPerSec) : null;
         params.onProgress?.(pct);
+        params.onProgressDetail?.({
+          pct,
+          loadedBytes: evt.loaded,
+          totalBytes: evt.total,
+          bytesPerSec,
+          etaSeconds,
+        });
       }
     };
 
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         params.onProgress?.(100);
-        resolve();
+        params.onProgressDetail?.({
+          pct: 100,
+          loadedBytes: totalBytes,
+          totalBytes,
+          bytesPerSec: totalBytes / Math.max(0.15, (performance.now() - startedAt) / 1000),
+          etaSeconds: 0,
+        });
+        resolve({ etag: (xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '').trim() });
         return;
       }
       reject(
         new CourseFilesApiError(
           xhr.status || 500,
-          `Direct Tigris upload failed (HTTP ${xhr.status}). Verify bucket CORS allows PUT from this origin.`,
-          'TIGRIS_UPLOAD_FAILED'
+          `Video upload to server failed (HTTP ${xhr.status}).`,
+          'SERVER_UPLOAD_FAILED'
         )
       );
     };
@@ -156,8 +245,8 @@ function sendXhrPutRaw(params: {
       reject(
         new CourseFilesApiError(
           0,
-          'Network or CORS error uploading directly to Tigris. Confirm your bucket CORS rule allows PUT from your app domain.',
-          'TIGRIS_CORS_OR_NETWORK'
+          'Network error uploading video to server. Please check your connection and server CORS settings.',
+          'SERVER_UPLOAD_NETWORK'
         )
       );
     };
@@ -166,19 +255,341 @@ function sendXhrPutRaw(params: {
   });
 }
 
+function uploadPartWithXhr(params: {
+  url: string;
+  chunk: Blob;
+  contentType: string;
+  onBytes: (loaded: number) => void;
+}): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', params.url);
+    xhr.setRequestHeader('Content-Type', toAsciiHeader(params.contentType) || 'application/octet-stream');
+
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable) {
+        params.onBytes(Math.min(params.chunk.size, evt.loaded));
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        params.onBytes(params.chunk.size);
+        const etag = (xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '').trim();
+        resolve(etag);
+        return;
+      }
+      reject(
+        new CourseFilesApiError(
+          xhr.status || 500,
+          `Video part upload failed (HTTP ${xhr.status}).`,
+          'SERVER_UPLOAD_FAILED'
+        )
+      );
+    };
+
+    xhr.onerror = () => {
+      reject(
+        new CourseFilesApiError(
+          0,
+          'Network error while uploading video chunk.',
+          'SERVER_UPLOAD_NETWORK'
+        )
+      );
+    };
+
+    xhr.send(params.chunk);
+  });
+}
+
+async function runParallelMultipartUpload(params: {
+  token: string;
+  init: TigrisMultipartInitResponse;
+  file: Blob;
+  onProgress?: (pct: number) => void;
+  onProgressDetail?: (info: UploadProgressInfo) => void;
+}): Promise<TigrisPresignUploadResponse> {
+  const { token, init, file, onProgress, onProgressDetail } = params;
+  const totalBytes = file.size;
+  const partUrlMap = new Map<number, string>();
+  for (const p of init.partUrls) {
+    partUrlMap.set(p.partNumber, p.uploadUrl);
+  }
+
+  const abortBestEffort = () => {
+    void fetch(getVideoServerUrl('/api/tigris/multipart'), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'abort',
+        key: init.key,
+        uploadId: init.uploadId,
+      }),
+    }).catch(() => {});
+  };
+
+  let signBatchPromise: Promise<void> | null = null;
+  const ensurePartUrl = async (partNumber: number): Promise<string> => {
+    const existing = partUrlMap.get(partNumber);
+    if (existing) return existing;
+
+    if (!signBatchPromise) {
+      const missing: number[] = [];
+      for (let p = partNumber; p <= init.partCount && missing.length < 64; p += 1) {
+        if (!partUrlMap.has(p)) missing.push(p);
+      }
+      signBatchPromise = fetch(getVideoServerUrl('/api/tigris/multipart'), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'sign-parts',
+          key: init.key,
+          uploadId: init.uploadId,
+          partNumbers: missing,
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) throw await parseErrorResponse(res, 'Unable to prepare next video chunks.');
+          const data = (await res.json()) as { partUrls?: TigrisMultipartPartUrl[] };
+          for (const item of data.partUrls || []) {
+            partUrlMap.set(item.partNumber, item.uploadUrl);
+          }
+        })
+        .finally(() => {
+          signBatchPromise = null;
+        });
+    }
+    await signBatchPromise;
+    const url = partUrlMap.get(partNumber);
+    if (!url) {
+      throw new CourseFilesApiError(500, 'Missing upload link for video chunk.', 'SERVER_UPLOAD_FAILED');
+    }
+    return url;
+  };
+
+  const partLoaded = new Float64Array(init.partCount);
+  const completedParts: Array<{ partNumber: number; etag: string }> = [];
+  const startedAt = performance.now();
+  let lastEmitAt = 0;
+
+  const emitProgress = (force = false, capPct = 95) => {
+    const now = performance.now();
+    if (!force && now - lastEmitAt < 80) return;
+    lastEmitAt = now;
+    let loadedBytes = 0;
+    for (let i = 0; i < partLoaded.length; i += 1) {
+      loadedBytes += partLoaded[i];
+    }
+    const ratio = totalBytes > 0 ? Math.min(1, loadedBytes / totalBytes) : 0;
+    const pct = Math.max(4, Math.min(capPct, Math.round(ratio * capPct)));
+    const elapsedSec = Math.max(0.2, (now - startedAt) / 1000);
+    const bytesPerSec = loadedBytes / elapsedSec;
+    const etaSeconds = bytesPerSec > 0 ? Math.max(0, (totalBytes - loadedBytes) / bytesPerSec) : null;
+    onProgress?.(pct);
+    onProgressDetail?.({ pct, loadedBytes, totalBytes, bytesPerSec, etaSeconds });
+  };
+
+  const concurrency = Math.min(
+    init.partCount,
+    totalBytes >= HIGH_CONCURRENCY_THRESHOLD_BYTES ? 6 : 4
+  );
+
+  let nextPartNumber = 1;
+  let fatalError: unknown = null;
+  let missingEtag = false;
+
+  const worker = async () => {
+    while (!fatalError) {
+      const partNumber = nextPartNumber;
+      if (partNumber > init.partCount) return;
+      nextPartNumber += 1;
+
+      const start = (partNumber - 1) * init.partSize;
+      const end = Math.min(totalBytes, start + init.partSize);
+      const chunk = file.slice(start, end);
+
+      let lastErr: unknown = null;
+      let uploadedEtag = '';
+      let succeeded = false;
+
+      for (let attempt = 1; attempt <= MAX_PART_RETRIES; attempt += 1) {
+        if (fatalError) return;
+        try {
+          const uploadUrl = await ensurePartUrl(partNumber);
+          partLoaded[partNumber - 1] = 0;
+          uploadedEtag = await uploadPartWithXhr({
+            url: uploadUrl,
+            chunk,
+            contentType: init.contentType || file.type || 'video/mp4',
+            onBytes: (bytes) => {
+              partLoaded[partNumber - 1] = bytes;
+              emitProgress(false);
+            },
+          });
+          succeeded = true;
+          break;
+        } catch (err) {
+          lastErr = err;
+          partLoaded[partNumber - 1] = 0;
+          if (attempt < MAX_PART_RETRIES) {
+            await new Promise((r) => setTimeout(r, 350 * attempt * attempt));
+          }
+        }
+      }
+
+      if (!succeeded) {
+        fatalError = lastErr || new Error('Video chunk upload failed.');
+        return;
+      }
+
+      if (!uploadedEtag) {
+        missingEtag = true;
+        fatalError = new CourseFilesApiError(0, 'Missing ETag header.', 'MISSING_ETAG');
+        return;
+      }
+
+      completedParts.push({ partNumber, etag: uploadedEtag });
+      emitProgress(true);
+    }
+  };
+
+  try {
+    emitProgress(true);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    if (fatalError) {
+      throw fatalError;
+    }
+
+    onProgress?.(97);
+    const completeRes = await fetch(getVideoServerUrl('/api/tigris/multipart'), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'complete',
+        key: init.key,
+        uploadId: init.uploadId,
+        parts: completedParts,
+      }),
+    });
+    if (!completeRes.ok) {
+      throw await parseErrorResponse(completeRes, 'Unable to finalize video upload on server.');
+    }
+
+    const done = (await completeRes.json()) as { accessUrl?: string; filename?: string };
+    onProgress?.(100);
+    onProgressDetail?.({
+      pct: 100,
+      loadedBytes: totalBytes,
+      totalBytes,
+      bytesPerSec: totalBytes / Math.max(0.2, (performance.now() - startedAt) / 1000),
+      etaSeconds: 0,
+    });
+
+    return {
+      ok: true,
+      bucket: init.bucket,
+      key: init.key,
+      filename: done.filename || init.filename,
+      contentType: init.contentType,
+      size: init.size,
+      expiresIn: init.expiresIn,
+      uploadUrl: '',
+      accessUrl: done.accessUrl || init.accessUrl,
+    };
+  } catch (err) {
+    abortBestEffort();
+    if (missingEtag && init.singlePutUrl) {
+      // Bucket CORS didn't expose ETag: fall back seamlessly to single direct PUT using the URL from init.
+      await sendXhrPutRaw({
+        url: init.singlePutUrl,
+        file,
+        contentType: init.contentType || file.type || 'video/mp4',
+        onProgress,
+        onProgressDetail,
+      });
+      return {
+        ok: true,
+        bucket: init.bucket,
+        key: init.key,
+        filename: init.filename,
+        contentType: init.contentType,
+        size: init.size,
+        expiresIn: init.expiresIn,
+        uploadUrl: init.singlePutUrl,
+        accessUrl: init.accessUrl,
+      };
+    }
+    throw err;
+  }
+}
+
 /**
- * Attempts a direct browser-to-Tigris presigned PUT upload (bypasses Vercel's 4.5 MB limit).
- * Returns `null` when Tigris credentials are not configured on the server so callers can fall back.
+ * Uploads videos directly to the private video server.
+ * Uses parallel multipart chunks for videos > 8 MB (4-6 concurrent streams with retries)
+ * and a single direct presigned PUT for smaller clips.
+ * Never falls back to legacy Releases storage for videos.
  */
-async function tryPresignedTigrisUpload(params: {
-  purpose: 'skill_demo' | 'course_file' | 'thumbnail' | 'avatar';
+async function uploadVideoToServer(params: {
+  purpose: 'skill_demo' | 'course_file';
   courseId?: string;
   file: Blob;
   filename: string;
   onProgress?: (pct: number) => void;
-}): Promise<TigrisPresignUploadResponse | null> {
+  onProgressDetail?: (info: UploadProgressInfo) => void;
+}): Promise<TigrisPresignUploadResponse> {
   const token = await getFirebaseAuthToken();
-  const res = await fetch(getCourseFilesUrl('/api/tigris/presign-upload'), {
+  const contentType = params.file.type || 'video/mp4';
+
+  if (params.file.size > MULTIPART_THRESHOLD_BYTES) {
+    const initRes = await fetch(getVideoServerUrl('/api/tigris/multipart'), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'init',
+        purpose: params.purpose,
+        courseId: params.courseId || undefined,
+        filename: params.filename,
+        contentType,
+        size: params.file.size,
+      }),
+    });
+
+    if (initRes.status === 503) {
+      throw new CourseFilesApiError(
+        503,
+        'Video server is not configured yet. Add the ACCESS secret on the server and redeploy.',
+        'SERVER_MEDIA_NOT_CONFIGURED'
+      );
+    }
+    if (initRes.ok) {
+      const initData = (await initRes.json()) as TigrisMultipartInitResponse;
+      if (initData?.uploadId && initData?.key && Array.isArray(initData.partUrls)) {
+        return runParallelMultipartUpload({
+          token,
+          init: initData,
+          file: params.file,
+          onProgress: params.onProgress,
+          onProgressDetail: params.onProgressDetail,
+        });
+      }
+    } else if (initRes.status !== 404) {
+      throw await parseErrorResponse(initRes, 'Unable to initialize video upload to server.');
+    }
+  }
+
+  const res = await fetch(getVideoServerUrl('/api/tigris/presign-upload'), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -188,31 +599,54 @@ async function tryPresignedTigrisUpload(params: {
       purpose: params.purpose,
       courseId: params.courseId || undefined,
       filename: params.filename,
-      contentType: params.file.type || 'application/octet-stream',
+      contentType,
       size: params.file.size,
     }),
   });
 
-  if (res.status === 503 || res.status === 404) {
-    return null;
+  if (res.status === 503) {
+    throw new CourseFilesApiError(
+      503,
+      'Video server is not configured yet. Add the ACCESS secret on the server and redeploy.',
+      'SERVER_MEDIA_NOT_CONFIGURED'
+    );
+  }
+  if (res.status === 404) {
+    throw new CourseFilesApiError(
+      404,
+      'Video upload endpoint is unavailable on this deployment. Please redeploy the server.',
+      'SERVER_MEDIA_UNAVAILABLE'
+    );
   }
   if (!res.ok) {
-    throw await parseErrorResponse(res, 'Unable to initialize Tigris upload.');
+    throw await parseErrorResponse(res, 'Unable to initialize video upload to server.');
   }
   const presign = (await res.json()) as TigrisPresignUploadResponse;
   if (!presign?.uploadUrl || !presign?.key) {
-    return null;
+    throw new CourseFilesApiError(
+      502,
+      'Video server did not return a valid upload link.',
+      'SERVER_MEDIA_INVALID_RESPONSE'
+    );
   }
 
   await sendXhrPutRaw({
     url: presign.uploadUrl,
     file: params.file,
-    contentType: presign.contentType || params.file.type || 'application/octet-stream',
+    contentType: presign.contentType || contentType,
     onProgress: params.onProgress,
+    onProgressDetail: params.onProgressDetail,
   });
 
   return presign;
 }
+
+function isVideoUploadFile(file: File | Blob, filename: string): boolean {
+  if (/\.(mp4|webm|mov|m4v|mkv)$/i.test(filename || '')) return true;
+  return (file.type || '').toLowerCase().startsWith('video/');
+}
+
+const verifiedClaimUids = new Set<string>();
 
 async function getFirebaseAuthToken(forceRefresh = false): Promise<string> {
   const user = auth?.currentUser;
@@ -220,11 +654,14 @@ async function getFirebaseAuthToken(forceRefresh = false): Promise<string> {
     throw new CourseFilesApiError(401, 'Please sign in with your SkillSwap account first.', 'UNAUTHENTICATED');
   }
   let token = await user.getIdToken(forceRefresh);
-  if (!forceRefresh && user.emailVerified) {
+  if (!forceRefresh && user.emailVerified && !verifiedClaimUids.has(user.uid)) {
     try {
       const tokenRes = await user.getIdTokenResult();
-      if (!tokenRes.claims.email_verified) {
+      if (tokenRes.claims.email_verified) {
+        verifiedClaimUids.add(user.uid);
+      } else {
         token = await user.getIdToken(true);
+        verifiedClaimUids.add(user.uid);
       }
     } catch {
       // Keep existing token if claim check fails
@@ -237,7 +674,7 @@ async function parseErrorResponse(res: Response, fallback: string): Promise<Cour
   if (res.status === 413) {
     return new CourseFilesApiError(
       413,
-      'This host rejected the upload size (HTTP 413). If deployed on Vercel Serverless without a worker, set VITE_CLOUDFLARE_WORKER_URL (cloudflare/worker.ts) to stream files up to 100 MB in 1 request.',
+      'The server rejected this file because it exceeds the maximum upload size limit.',
       'PAYLOAD_TOO_LARGE'
     );
   }
@@ -330,7 +767,7 @@ function sendXhrBinary(params: {
         reject(
           new CourseFilesApiError(
             413,
-            'This host rejected the upload size (HTTP 413). If deployed on Vercel Serverless without a worker, set VITE_CLOUDFLARE_WORKER_URL (cloudflare/worker.ts) to stream files up to 100 MB in 1 request.',
+            'The server rejected this file because it exceeds the maximum upload size limit.',
             'PAYLOAD_TOO_LARGE'
           )
         );
@@ -363,29 +800,32 @@ export async function uploadPrivateCourseFile(
   courseId: string,
   file: File,
   courseTitle = '',
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  onProgressDetail?: (info: UploadProgressInfo) => void
 ): Promise<CoursePrivateFileSummary> {
   const filename = file.name || `course_file_${Date.now()}.bin`;
-  const tigrisResult = await tryPresignedTigrisUpload({
-    purpose: 'course_file',
-    courseId,
-    file,
-    filename,
-    onProgress,
-  });
-  if (tigrisResult) {
+  // Videos strictly go to the private video server; all other course files go to Releases.
+  if (isVideoUploadFile(file, filename)) {
+    const videoResult = await uploadVideoToServer({
+      purpose: 'course_file',
+      courseId,
+      file,
+      filename,
+      onProgress,
+      onProgressDetail,
+    });
     const nowIso = new Date().toISOString();
     return {
       id: Date.now(),
-      name: tigrisResult.key,
-      displayName: tigrisResult.filename,
-      size: tigrisResult.size,
-      contentType: tigrisResult.contentType,
-      kind: inferClientKind(tigrisResult.filename),
+      name: videoResult.key,
+      displayName: videoResult.filename,
+      size: videoResult.size,
+      contentType: videoResult.contentType,
+      kind: 'video',
       createdAt: nowIso,
       updatedAt: nowIso,
-      releaseTag: `tigris:${tigrisResult.bucket}`,
-      url: tigrisResult.accessUrl,
+      releaseTag: 'server',
+      url: videoResult.accessUrl,
     };
   }
 
@@ -427,7 +867,8 @@ function inferClientKind(filename: string): CoursePrivateFileKind {
 export async function uploadSkillDemoVideo(
   uid: string,
   file: File,
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  onProgressDetail?: (info: UploadProgressInfo) => void
 ): Promise<CoursePrivateFileSummary> {
   if (!/\.(mp4|webm|mov|m4v|mkv)$/i.test(file.name || '')) {
     throw new CourseFilesApiError(
@@ -437,60 +878,61 @@ export async function uploadSkillDemoVideo(
     );
   }
   const filename = file.name || `skill_demo_${Date.now()}.mp4`;
-  const tigrisResult = await tryPresignedTigrisUpload({
+  const videoResult = await uploadVideoToServer({
     purpose: 'skill_demo',
     courseId: `skill_demo_${uid}`,
     file,
     filename,
     onProgress,
+    onProgressDetail,
   });
-  if (tigrisResult) {
-    const nowIso = new Date().toISOString();
-    return {
-      id: Date.now(),
-      name: tigrisResult.key,
-      displayName: tigrisResult.filename,
-      size: tigrisResult.size,
-      contentType: tigrisResult.contentType,
-      kind: 'video',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      releaseTag: `tigris:${tigrisResult.bucket}`,
-      url: tigrisResult.accessUrl,
-    };
-  }
-
-  const { maxBytes } = getUploadSizeLimitInfo();
-  if (file.size > maxBytes) {
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-    throw new CourseFilesApiError(
-      413,
-      `Video size (${sizeMb} MB) exceeds the 100 MB upload limit.`,
-      'PAYLOAD_TOO_LARGE'
-    );
-  }
-  const token = await getFirebaseAuthToken();
-  const data = await sendXhrBinary({
-    url: getCourseFilesUrl('/api/course-files/skill-demo', true),
-    method: 'POST',
-    token,
-    file,
-    headers: {
-      'x-course-id': toAsciiHeader(`skill_demo_${uid}`),
-      'x-skill-demo': '1',
-      'x-file-name': encodeURIComponent(filename),
-    },
-    onProgress,
-  });
-  return data.file as CoursePrivateFileSummary;
+  const nowIso = new Date().toISOString();
+  return {
+    id: Date.now(),
+    name: videoResult.key,
+    displayName: videoResult.filename,
+    size: videoResult.size,
+    contentType: videoResult.contentType,
+    kind: 'video',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    releaseTag: 'server',
+    url: videoResult.accessUrl,
+  };
 }
 
 export async function replacePrivateCourseFile(
   courseId: string,
   assetId: number | string,
   file: File,
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  onProgressDetail?: (info: UploadProgressInfo) => void
 ): Promise<CoursePrivateFileSummary> {
+  const filename = file.name || `course_file_${Date.now()}.bin`;
+  if (isVideoUploadFile(file, filename)) {
+    const videoResult = await uploadVideoToServer({
+      purpose: 'course_file',
+      courseId,
+      file,
+      filename,
+      onProgress,
+      onProgressDetail,
+    });
+    const nowIso = new Date().toISOString();
+    return {
+      id: Date.now(),
+      name: videoResult.key,
+      displayName: videoResult.filename,
+      size: videoResult.size,
+      contentType: videoResult.contentType,
+      kind: 'video',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      releaseTag: 'server',
+      url: videoResult.accessUrl,
+    };
+  }
+
   const { maxBytes } = getUploadSizeLimitInfo();
   if (file.size > maxBytes) {
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
@@ -509,7 +951,7 @@ export async function replacePrivateCourseFile(
     headers: {
       'x-course-id': toAsciiHeader(courseId),
       'x-asset-id': toAsciiHeader(String(assetId)),
-      'x-file-name': encodeURIComponent(file.name || `course_file_${Date.now()}.bin`),
+      'x-file-name': encodeURIComponent(filename),
     },
     onProgress,
   });
@@ -604,24 +1046,7 @@ export async function uploadPublicImageToSkillswpa(
     ('name' in file && typeof (file as File).name === 'string' && (file as File).name) ||
     `${kind}_${Date.now()}${inferredExt}`;
 
-  if (kind === 'thumbnail' || kind === 'avatar') {
-    const tigrisResult = await tryPresignedTigrisUpload({
-      purpose: kind,
-      courseId: options?.courseId,
-      file,
-      filename: rawName,
-      onProgress: options?.onProgress,
-    });
-    if (tigrisResult) {
-      return {
-        url: tigrisResult.accessUrl,
-        filename: tigrisResult.filename,
-        repo: `tigris:${tigrisResult.bucket}`,
-        releaseTag: `tigris:${tigrisResult.bucket}`,
-        publicKind: kind,
-      };
-    }
-  }
+  // All non-video images (thumbnails, avatars, certificates) remain on Releases storage.
 
   const { maxBytes } = getUploadSizeLimitInfo();
   if (file.size > maxBytes) {
@@ -769,7 +1194,7 @@ export async function authorizeTigrisDownload(
   const token = await getFirebaseAuthToken();
   const params = new URLSearchParams({ key, disposition });
   if (filename) params.set('filename', filename);
-  const res = await fetch(getCourseFilesUrl(`/api/tigris/presign-download?${params.toString()}`), {
+  const res = await fetch(getVideoServerUrl(`/api/tigris/presign-download?${params.toString()}`), {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,

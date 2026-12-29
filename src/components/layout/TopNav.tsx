@@ -21,6 +21,7 @@ export type AppPage =
 interface TopNavProps {
   activePage: AppPage;
   onNavigate: (page: AppPage) => void;
+  onPrefetch?: (page: AppPage) => void;
   onOpenAuth: () => void;
   isSignedIn: boolean;
   isDemo: boolean;
@@ -36,6 +37,7 @@ interface TopNavProps {
 export function TopNav({
   activePage,
   onNavigate,
+  onPrefetch,
   onOpenAuth,
   isSignedIn,
   isDemo,
@@ -62,6 +64,9 @@ export function TopNav({
         <button
           type="button"
           onClick={() => onNavigate('profile')}
+          onMouseEnter={() => onPrefetch?.('profile')}
+          onFocus={() => onPrefetch?.('profile')}
+          onTouchStart={() => onPrefetch?.('profile')}
           className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-[#E2D8C8] bg-[#FFFDF9] py-1 pl-1 pr-3 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2] focus-visible:outline-2 focus-visible:outline-[#008A5B]"
         >
           <MemberAvatar
@@ -131,6 +136,9 @@ export function TopNav({
                   key={item.id}
                   href={`/${item.id}`}
                   aria-current={active ? 'page' : undefined}
+                  onMouseEnter={() => onPrefetch?.(item.id)}
+                  onFocus={() => onPrefetch?.(item.id)}
+                  onTouchStart={() => onPrefetch?.(item.id)}
                   onClick={(e) => {
                     if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                       e.preventDefault();
@@ -147,6 +155,9 @@ export function TopNav({
               <button
                 key={item.id}
                 type="button"
+                onMouseEnter={() => onPrefetch?.(item.id)}
+                onFocus={() => onPrefetch?.(item.id)}
+                onTouchStart={() => onPrefetch?.(item.id)}
                 onClick={() => onNavigate(item.id)}
                 className={cls}
               >
@@ -159,6 +170,9 @@ export function TopNav({
             <>
               <button
                 type="button"
+                onMouseEnter={() => onPrefetch?.('approvals')}
+                onFocus={() => onPrefetch?.('approvals')}
+                onTouchStart={() => onPrefetch?.('approvals')}
                 onClick={() => onNavigate('approvals')}
                 className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap py-1 text-[13px] font-medium transition-colors ${
                   activePage === 'approvals'
@@ -175,6 +189,9 @@ export function TopNav({
               </button>
               <button
                 type="button"
+                onMouseEnter={() => onPrefetch?.('admin')}
+                onFocus={() => onPrefetch?.('admin')}
+                onTouchStart={() => onPrefetch?.('admin')}
                 onClick={() => onNavigate('admin')}
                 className={`shrink-0 whitespace-nowrap py-1 text-[13px] font-medium transition-colors ${
                   activePage === 'admin'

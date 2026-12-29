@@ -97,6 +97,16 @@ export default defineConfig(() => {
                 test: /node_modules[\\/](@capacitor|@capgo)/,
                 priority: 15,
               },
+              {
+                name: 'vendor-winkfold',
+                test: /node_modules[\\/]@winkfold[\\/]avatars/,
+                priority: 18,
+              },
+              {
+                name: 'data-embedded-courses',
+                test: /src[\\/]lib[\\/]embeddedCourses\.ts$/,
+                priority: 12,
+              },
             ],
           },
         },

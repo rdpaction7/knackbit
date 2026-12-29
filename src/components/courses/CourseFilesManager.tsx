@@ -24,12 +24,14 @@ import {
   authorizeCourseFileDownload,
   CourseFilesApiError,
   deletePrivateCourseFile,
+  formatUploadStatsLabel,
   getUploadSizeLimitInfo,
   listPrivateCourseFiles,
   replacePrivateCourseFile,
   uploadPrivateCourseFile,
   type CoursePrivateFileKind,
   type CoursePrivateFileSummary,
+  type UploadProgressInfo,
 } from '@/src/services/courseFilesService';
 
 const COURSE_FILE_ACCEPT =
@@ -121,6 +123,7 @@ export function CourseFilesManager({
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [progressPct, setProgressPct] = useState(0);
+  const [uploadStats, setUploadStats] = useState<UploadProgressInfo | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CoursePrivateFileSummary | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
 
@@ -180,8 +183,15 @@ export function CourseFilesManager({
     setErrorMsg(null);
     setBusyAction('upload');
     setProgressPct(4);
+    setUploadStats(null);
     try {
-      const uploaded = await uploadPrivateCourseFile(courseId, file, courseTitle, setProgressPct);
+      const uploaded = await uploadPrivateCourseFile(
+        courseId,
+        file,
+        courseTitle,
+        setProgressPct,
+        setUploadStats
+      );
       showToast(`Uploaded "${uploaded.displayName}" to private course vault.`, 'success');
       await loadFiles();
     } catch (err) {
@@ -191,6 +201,7 @@ export function CourseFilesManager({
     } finally {
       setBusyAction(null);
       setProgressPct(0);
+      setUploadStats(null);
     }
   };
 
@@ -198,8 +209,15 @@ export function CourseFilesManager({
     setErrorMsg(null);
     setBusyAction(`replace:${target.id}`);
     setProgressPct(4);
+    setUploadStats(null);
     try {
-      const replaced = await replacePrivateCourseFile(courseId, target.id, newFile, setProgressPct);
+      const replaced = await replacePrivateCourseFile(
+        courseId,
+        target.id,
+        newFile,
+        setProgressPct,
+        setUploadStats
+      );
       if (preview?.file.id === target.id) {
         clearPreview();
       }
@@ -212,6 +230,7 @@ export function CourseFilesManager({
     } finally {
       setBusyAction(null);
       setProgressPct(0);
+      setUploadStats(null);
     }
   };
 
@@ -355,7 +374,7 @@ export function CourseFilesManager({
             <ShieldCheck className="h-4 w-4 shrink-0 text-[#4E5D42]" />
             <p className="text-xs font-semibold text-[#231B15]">
               {mode === 'creator'
-                ? 'Private Course Release Files (ZIP, PDF, Video)'
+                ? 'Private Course Files (ZIP, PDF, Video)'
                 : 'Course Downloads & Private Materials'}
             </p>
             <span className="font-mono-tabular rounded bg-[#F3EDE2] px-2 py-0.5 text-[10px] font-semibold text-[#8C6239]">
@@ -364,7 +383,7 @@ export function CourseFilesManager({
           </div>
           <p className="mt-0.5 text-[11px] text-[#5E5044]">
             {mode === 'creator'
-              ? `Stored in your private GitHub Releases vault (${sizeLimitInfo.maxMb} MB max). Public listings stay visible while files stay protected behind purchase verification.`
+              ? `Stored privately on the server (${sizeLimitInfo.maxMb} MB max). Public listings stay visible while files stay protected behind purchase verification.`
               : effectiveCanDownload
               ? 'Verified access — preview or download protected course ZIPs, PDFs, and videos.'
               : 'Course files are protected. Purchase or enroll in this course to unlock downloads.'}
@@ -411,30 +430,33 @@ export function CourseFilesManager({
           <div className="flex items-center justify-between text-[11px] font-medium text-[#231B15]">
             <span>
               {busyAction === 'upload'
-                ? 'Encrypting & uploading to private GitHub Release...'
+                ? 'Uploading securely to server...'
                 : 'Uploading replacement asset...'}
             </span>
             <span className="font-mono-tabular text-[#8C6239]">{progressPct}%</span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F3EDE2]">
             <div
-              className="h-full rounded-full bg-[#8C6239] transition-all duration-200"
+              className="h-full rounded-full bg-[#8C6239] transition-all duration-150"
               style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }}
             />
           </div>
+          {uploadStats && (
+            <p className="font-mono-tabular text-[11px] text-[#847566]">
+              {formatUploadStatsLabel(uploadStats)}
+            </p>
+          )}
         </div>
       )}
 
-      {/* Configuration Notice when GITHUB_SECRET_TOKEN / Private Repo is not set yet */}
+      {/* Configuration Notice when server storage is not set yet */}
       {configured === false && effectiveCanManage && (
         <div className="flex items-start gap-2 rounded-lg border border-[#8C6239]/40 bg-[#F3EDE2] p-3 text-[11px] leading-relaxed text-[#5E5044]">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#8C6239]" />
           <div>
-            <p className="font-semibold text-[#231B15]">Private GitHub Releases Vault Not Configured Yet</p>
+            <p className="font-semibold text-[#231B15]">Server Storage Not Configured Yet</p>
             <p className="mt-0.5">
-              Set <code className="rounded bg-white/80 px-1 font-mono-tabular">GITHUB_SECRET_TOKEN</code> and{' '}
-              <code className="rounded bg-white/80 px-1 font-mono-tabular">GITHUB_PRIVATE_COURSE_REPO</code> in your
-              Vercel Environment Variables to enable private course ZIP, PDF, and video storage.
+              Configure the server storage environment variables to enable private course ZIP, PDF, and video storage.
             </p>
           </div>
         </div>
@@ -564,7 +586,7 @@ export function CourseFilesManager({
                     </div>
                     <p className="mt-0.5 font-mono-tabular text-[10px] text-[#847566]">
                       {formatFileSize(file.size)}
-                      {file.releaseTag ? ` · Release: ${file.releaseTag}` : ''}
+                      {' · Private server'}
                       {file.updatedAt ? ` · Updated ${formatDateShort(file.updatedAt)}` : ''}
                     </p>
                   </div>
@@ -656,7 +678,7 @@ export function CourseFilesManager({
         title="Delete Private Course File"
         description={
           deleteTarget
-            ? `Permanently delete "${deleteTarget.displayName}" from the private course release archive? Enrolled learners will no longer be able to download this file.`
+            ? `Permanently delete "${deleteTarget.displayName}" from the server? Enrolled learners will no longer be able to download this file.`
             : ''
         }
         confirmLabel="Delete File"

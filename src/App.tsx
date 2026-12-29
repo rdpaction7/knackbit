@@ -5,7 +5,6 @@
 
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { AnimatePresence, motion } from 'motion/react';
 import { AuthProvider, useAuth } from '@/src/contexts/AuthContext';
 import { UiSettingsProvider } from '@/src/contexts/UiSettingsContext';
 import { ToastProvider } from '@/src/components/ui/Toast';
@@ -26,7 +25,6 @@ import { applyPageSeo } from '@/src/lib/seo';
 import { TopNav, type AppPage } from '@/src/components/layout/TopNav';
 import { MobileNav } from '@/src/components/layout/MobileNav';
 import { Footer } from '@/src/components/layout/Footer';
-import { LiquidGlassSvgFilters } from '@/src/components/ui/LiquidGlassPrimitives';
 import { LandingPage } from '@/src/pages/LandingPage';
 import {
   adminSubscribePendingCourseChanges,
@@ -43,6 +41,43 @@ import {
 } from '@/src/lib/appConfig';
 import type { Course, PlatformBroadcast } from '@/src/types';
 
+const loadDiscoverPage = () => import('@/src/pages/DiscoverPage');
+const loadCoursesPage = () => import('@/src/pages/CoursesPage');
+const loadSwapsPage = () => import('@/src/pages/SwapsPage');
+const loadMessagesPage = () => import('@/src/pages/MessagesPage');
+const loadWalletRewardsPage = () => import('@/src/pages/WalletRewardsPage');
+const loadProfilePage = () => import('@/src/pages/ProfilePage');
+const loadCourseApprovalsPage = () => import('@/src/pages/CourseApprovalsPage');
+const loadAdminConsolePage = () => import('@/src/pages/AdminConsolePage');
+const loadLegalPage = () => import('@/src/pages/LegalPage');
+const loadCertificateVerifyPage = () => import('@/src/pages/CertificateVerifyPage');
+
+const routeLoaders: Partial<Record<AppPage, () => Promise<unknown>>> = {
+  discover: loadDiscoverPage,
+  courses: loadCoursesPage,
+  swaps: loadSwapsPage,
+  messages: loadMessagesPage,
+  wallet: loadWalletRewardsPage,
+  profile: loadProfilePage,
+  approvals: loadCourseApprovalsPage,
+  admin: loadAdminConsolePage,
+  verify: loadCertificateVerifyPage,
+  privacy: loadLegalPage,
+  terms: loadLegalPage,
+};
+
+const prefetchedPages = new Set<AppPage>();
+
+export function prefetchPage(page: AppPage): void {
+  if (prefetchedPages.has(page)) return;
+  const loader = routeLoaders[page];
+  if (!loader) return;
+  prefetchedPages.add(page);
+  void loader().catch(() => {
+    prefetchedPages.delete(page);
+  });
+}
+
 const AuthModal = lazy(() => import('@/src/pages/AuthModal').then((m) => ({ default: m.AuthModal })));
 const NativeGoogleAuthBridge = lazy(() =>
   import('@/src/pages/NativeGoogleAuthBridge').then((m) => ({ default: m.NativeGoogleAuthBridge }))
@@ -50,33 +85,23 @@ const NativeGoogleAuthBridge = lazy(() =>
 const DisplaySettingsModal = lazy(() =>
   import('@/src/components/ui/DisplaySettingsPanel').then((m) => ({ default: m.DisplaySettingsModal }))
 );
-const DiscoverPage = lazy(() =>
-  import('@/src/pages/DiscoverPage').then((m) => ({ default: m.DiscoverPage }))
-);
-const CoursesPage = lazy(() =>
-  import('@/src/pages/CoursesPage').then((m) => ({ default: m.CoursesPage }))
-);
-const SwapsPage = lazy(() => import('@/src/pages/SwapsPage').then((m) => ({ default: m.SwapsPage })));
-const MessagesPage = lazy(() =>
-  import('@/src/pages/MessagesPage').then((m) => ({ default: m.MessagesPage }))
-);
+const DiscoverPage = lazy(() => loadDiscoverPage().then((m) => ({ default: m.DiscoverPage })));
+const CoursesPage = lazy(() => loadCoursesPage().then((m) => ({ default: m.CoursesPage })));
+const SwapsPage = lazy(() => loadSwapsPage().then((m) => ({ default: m.SwapsPage })));
+const MessagesPage = lazy(() => loadMessagesPage().then((m) => ({ default: m.MessagesPage })));
 const WalletRewardsPage = lazy(() =>
-  import('@/src/pages/WalletRewardsPage').then((m) => ({ default: m.WalletRewardsPage }))
+  loadWalletRewardsPage().then((m) => ({ default: m.WalletRewardsPage }))
 );
-const ProfilePage = lazy(() =>
-  import('@/src/pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
-);
+const ProfilePage = lazy(() => loadProfilePage().then((m) => ({ default: m.ProfilePage })));
 const CourseApprovalsPage = lazy(() =>
-  import('@/src/pages/CourseApprovalsPage').then((m) => ({ default: m.CourseApprovalsPage }))
+  loadCourseApprovalsPage().then((m) => ({ default: m.CourseApprovalsPage }))
 );
 const AdminConsolePage = lazy(() =>
-  import('@/src/pages/AdminConsolePage').then((m) => ({ default: m.AdminConsolePage }))
+  loadAdminConsolePage().then((m) => ({ default: m.AdminConsolePage }))
 );
-const LegalPage = lazy(() =>
-  import('@/src/pages/LegalPage').then((m) => ({ default: m.LegalPage }))
-);
+const LegalPage = lazy(() => loadLegalPage().then((m) => ({ default: m.LegalPage })));
 const CertificateVerifyPage = lazy(() =>
-  import('@/src/pages/CertificateVerifyPage').then((m) => ({ default: m.CertificateVerifyPage }))
+  loadCertificateVerifyPage().then((m) => ({ default: m.CertificateVerifyPage }))
 );
 
 function PageFallback() {
@@ -207,6 +232,7 @@ function SkillSwapShell() {
   const [pendingSkillDemosCount, setPendingSkillDemosCount] = useState(0);
 
   const navigateTo = useCallback((page: AppPage) => {
+    prefetchPage(page);
     setActivePage(page);
     if (typeof window !== 'undefined') {
       const targetPath = getPathnameForPage(page);
@@ -217,8 +243,30 @@ function SkillSwapShell() {
           // ignore restricted history API environments
         }
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo(0, 0);
     }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const warmCorePages = () => {
+      prefetchPage('courses');
+      prefetchPage('discover');
+      prefetchPage('swaps');
+      prefetchPage('messages');
+      prefetchPage('profile');
+      prefetchPage('wallet');
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(warmCorePages, { timeout: 2200 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(warmCorePages, 1200);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -360,10 +408,10 @@ function SkillSwapShell() {
 
   return (
     <div className="flex min-h-screen w-full max-w-full flex-col overflow-x-hidden bg-[#FAF7F2] text-[#231B15]">
-      <LiquidGlassSvgFilters />
       <TopNav
         activePage={activePage}
         onNavigate={navigateTo}
+        onPrefetch={prefetchPage}
         onOpenAuth={() => setAuthModalOpen(true)}
         isSignedIn={Boolean(user)}
         isDemo={isDemo}
@@ -426,14 +474,7 @@ function SkillSwapShell() {
       )}
 
       <main className="flex-1 w-full max-w-full min-w-0">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activePage}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-          >
+        <div key={activePage} className="ss-page-enter">
             {activePage === 'landing' && (
               <LandingPage
                 courses={featuredCourses}
@@ -505,8 +546,7 @@ function SkillSwapShell() {
                 )}
               </Suspense>
             )}
-          </motion.div>
-        </AnimatePresence>
+        </div>
       </main>
 
       <Footer
@@ -518,6 +558,7 @@ function SkillSwapShell() {
       <MobileNav
         activePage={activePage}
         onNavigate={navigateTo}
+        onPrefetch={prefetchPage}
         isAdmin={isAdmin}
         pendingCount={pendingNewCoursesCount + pendingChangesCount + pendingSkillDemosCount}
       />

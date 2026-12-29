@@ -1195,9 +1195,7 @@ function CourseCreatorModal({
         setThumbnailUrl(thumbResult.url);
         setThumbnailName(thumbResult.filename);
         showToast(
-          `Uploaded cover "${thumbResult.filename}" to Skillswpa Releases${
-            thumbResult.releaseTag ? ` (${thumbResult.releaseTag})` : ''
-          }.`,
+          `Uploaded cover "${thumbResult.filename}" to the server.`,
           'success'
         );
       } else {
@@ -1210,7 +1208,7 @@ function CourseCreatorModal({
         setPreviewVideoUrl(uploaded.url);
         setPreviewVideoName(uploaded.displayName);
         showToast(
-          `Uploaded trailer "${uploaded.displayName}" to private course Releases (${uploaded.releaseTag}).`,
+          `Uploaded trailer "${uploaded.displayName}" to the server.`,
           'success'
         );
       }
@@ -1259,7 +1257,7 @@ function CourseCreatorModal({
         })
       );
       showToast(
-        `Uploaded "${uploaded.displayName}" to private course Releases (${uploaded.releaseTag}).`,
+        `Uploaded "${uploaded.displayName}" to the server.`,
         'success'
       );
     } catch (err) {
@@ -1306,7 +1304,7 @@ function CourseCreatorModal({
         })
       );
       showToast(
-        `Added asset "${uploaded.displayName}" to private course Releases (${uploaded.releaseTag}).`,
+        `Added asset "${uploaded.displayName}" to the server.`,
         'success'
       );
     } catch (err) {

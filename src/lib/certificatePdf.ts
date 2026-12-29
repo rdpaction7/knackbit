@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import { buildCertificateVerifyUrl, formatCertificateDate } from '@/src/lib/certificates';
 import type { Certificate } from '@/src/types';
 
@@ -399,7 +398,10 @@ export async function downloadCertificatePng(cert: Certificate): Promise<void> {
 }
 
 export async function downloadCertificatePdf(cert: Certificate): Promise<void> {
-  const canvas = await renderCertificateToCanvas(cert);
+  const [{ jsPDF }, canvas] = await Promise.all([
+    import('jspdf'),
+    renderCertificateToCanvas(cert),
+  ]);
   const dataUrl = canvas.toDataURL('image/png', 1.0);
   const pdf = new jsPDF({
     orientation: 'landscape',

@@ -5,8 +5,10 @@ import { useToast } from '@/src/components/ui/Toast';
 import { ProtectedVideoPlayer } from '@/src/components/ui/ProtectedVideoPlayer';
 import { formatFirestoreErrorMessage } from '@/src/lib/firebase';
 import {
+  formatUploadStatsLabel,
   getUploadSizeLimitInfo,
   uploadSkillDemoVideo,
+  type UploadProgressInfo,
 } from '@/src/services/courseFilesService';
 import { submitSkillDemoVerification } from '@/src/services/firestoreService';
 import type { SkillDemoVerification } from '@/src/types';
@@ -36,6 +38,7 @@ export function SkillDemoVerificationModal({
 
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
+  const [uploadStats, setUploadStats] = useState<UploadProgressInfo | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const uploadLimit = getUploadSizeLimitInfo();
@@ -68,18 +71,20 @@ export function SkillDemoVerificationModal({
 
     setUploading(true);
     setUploadPct(2);
+    setUploadStats(null);
     try {
-      const uploaded = await uploadSkillDemoVideo(user.uid, file, setUploadPct);
+      const uploaded = await uploadSkillDemoVideo(user.uid, file, setUploadPct, setUploadStats);
       setVideoUrl(uploaded.url);
       setVideoFilename(uploaded.displayName || file.name);
       setVideoAssetId(String(uploaded.id));
       setReleaseTag(uploaded.releaseTag);
-      showToast('Demo video saved securely to GitHub Releases.', 'success');
+      showToast('Demo video saved securely to the server.', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Demo video upload failed.', 'error');
     } finally {
       setUploading(false);
       setUploadPct(0);
+      setUploadStats(null);
     }
   };
 
@@ -150,7 +155,7 @@ export function SkillDemoVerificationModal({
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-[#5E5044]">
             To keep SkillSwap authentic, record a brief 30–90 second clip showing your real craft or teaching process.
-            Your video is stored privately in GitHub Releases and reviewed only by moderators.
+            Your video is stored privately on the server and reviewed only by moderators.
           </p>
         </div>
 
@@ -214,7 +219,7 @@ export function SkillDemoVerificationModal({
           <div>
             <div className="flex items-center justify-between">
               <label className="block text-xs font-medium text-[#5E5044]">
-                Demo Video (Private GitHub Release)
+                Demo Video (Private Server)
               </label>
               <span className="font-mono-tabular text-[11px] text-[#847566]">
                 Max {uploadLimit.maxMb} MB · MP4 / WebM / MOV
@@ -232,7 +237,7 @@ export function SkillDemoVerificationModal({
                       {videoFilename || 'No demo video uploaded yet'}
                     </p>
                     <p className="font-mono-tabular truncate text-[11px] text-[#847566]">
-                      {releaseTag ? `Release: ${releaseTag}` : 'Saved to private course repository'}
+                      {releaseTag ? 'Stored securely on server' : 'Uploaded privately to server'}
                     </p>
                   </div>
                 </div>
@@ -251,11 +256,18 @@ export function SkillDemoVerificationModal({
               </div>
 
               {uploading && (
-                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#E2D8C8]">
-                  <div
-                    className="h-full rounded-full bg-[#8C6239] transition-all duration-200"
-                    style={{ width: `${uploadPct}%` }}
-                  />
+                <div className="mt-3 space-y-1.5">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2D8C8]">
+                    <div
+                      className="h-full rounded-full bg-[#8C6239] transition-all duration-150"
+                      style={{ width: `${uploadPct}%` }}
+                    />
+                  </div>
+                  {uploadStats && (
+                    <p className="font-mono-tabular text-[11px] text-[#847566]">
+                      {formatUploadStatsLabel(uploadStats)}
+                    </p>
+                  )}
                 </div>
               )}
             </div>

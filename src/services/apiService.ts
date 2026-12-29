@@ -322,7 +322,7 @@ function uploadViaBackendApi(
       if (xhr.status === 413) {
         reject(
           new Error(
-            'This host rejected the upload size (HTTP 413). If deployed on Vercel Serverless without a worker, set VITE_CLOUDFLARE_WORKER_URL (cloudflare/worker.ts) to stream files up to 100 MB in 1 request.'
+            'The server rejected this file because it exceeds the maximum upload size limit.'
           )
         );
         return;
