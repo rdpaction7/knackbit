@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Award,
   Check,
@@ -282,7 +283,7 @@ export function CourseOwnerCertificateModal({
   const certificatesEnabled = setting ? setting.certificateEnabled !== false : true;
   const previewPrefix = normalizeCertificatePrefix(defaultPrefix);
 
-  return (
+  const modalContent = (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#231B15]/60 p-4 backdrop-blur-xs"
       role="dialog"
@@ -623,4 +624,6 @@ export function CourseOwnerCertificateModal({
       )}
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

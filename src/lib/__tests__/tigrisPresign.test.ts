@@ -29,7 +29,7 @@ test('S3 virtual-hosted URL builder formats Backblaze B2 bucket subdomain proper
 test('SigV4 presigner creates deterministic virtual-hosted presigned PUT/GET URLs', () => {
   const cfg = {
     configured: true,
-    accessKeyId: '0055348d8aeebf00000000001',
+    accessKeyId: '0055348d8aeebf00000000002',
     secretAccessKey: 'K005_test_secret_value',
     bucket: 'skillswapknackbithere',
     endpoint: 'https://s3.us-east-005.backblazeb2.com',
@@ -53,7 +53,7 @@ test('SigV4 presigner creates deterministic virtual-hosted presigned PUT/GET URL
   assert.equal(parsed.searchParams.get('X-Amz-SignedHeaders'), 'host');
   assert.equal(
     parsed.searchParams.get('X-Amz-Credential'),
-    '0055348d8aeebf00000000001/20261228/us-east-005/s3/aws4_request'
+    '0055348d8aeebf00000000002/20261228/us-east-005/s3/aws4_request'
   );
   assert.match(parsed.searchParams.get('X-Amz-Signature') || '', /^[a-f0-9]{64}$/);
 
@@ -130,6 +130,8 @@ test('resolveTigrisConfig reads ACCESS secret env var with Backblaze B2 & CDN de
   const prevTigrisEndpoint = process.env.TIGRIS_ENDPOINT;
   const prevTigrisBucket = process.env.TIGRIS_BUCKET;
   const prevTigrisRegion = process.env.TIGRIS_REGION;
+  const prevB2Bucket = process.env.B2_BUCKET;
+  const prevB2Region = process.env.B2_REGION;
   try {
     delete process.env.TIGRIS_SECRET_ACCESS_KEY;
     delete process.env.ACCESS;
@@ -140,6 +142,8 @@ test('resolveTigrisConfig reads ACCESS secret env var with Backblaze B2 & CDN de
     process.env.TIGRIS_ENDPOINT = 'https://t3.storage.dev';
     process.env.TIGRIS_BUCKET = 'stale-bucket';
     process.env.TIGRIS_REGION = 'auto';
+    process.env.B2_BUCKET = 'Skillswapknackbithere';
+    process.env.B2_REGION = 'US-East';
 
     const cfg = resolveTigrisConfig();
     assert.equal(cfg.configured, true);
@@ -148,7 +152,7 @@ test('resolveTigrisConfig reads ACCESS secret env var with Backblaze B2 & CDN de
     assert.equal(cfg.endpoint, 'https://s3.us-east-005.backblazeb2.com');
     assert.equal(cfg.region, 'us-east-005');
     assert.equal(cfg.cdnBaseUrl, 'https://cdn.luffi.tech');
-    assert.equal(cfg.accessKeyId, '0055348d8aeebf00000000001');
+    assert.equal(cfg.accessKeyId, '0055348d8aeebf00000000002');
   } finally {
     if (prevAccess === undefined) delete process.env.ACCESS;
     else process.env.ACCESS = prevAccess;
@@ -162,6 +166,10 @@ test('resolveTigrisConfig reads ACCESS secret env var with Backblaze B2 & CDN de
     else process.env.TIGRIS_BUCKET = prevTigrisBucket;
     if (prevTigrisRegion === undefined) delete process.env.TIGRIS_REGION;
     else process.env.TIGRIS_REGION = prevTigrisRegion;
+    if (prevB2Bucket === undefined) delete process.env.B2_BUCKET;
+    else process.env.B2_BUCKET = prevB2Bucket;
+    if (prevB2Region === undefined) delete process.env.B2_REGION;
+    else process.env.B2_REGION = prevB2Region;
   }
 });
 

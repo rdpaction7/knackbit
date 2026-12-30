@@ -154,16 +154,14 @@ body {
 @keyframes ss-page-enter {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
   }
 }
 
 .ss-page-enter {
-  animation: ss-page-enter 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ss-page-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :root[data-low-motion="true"] .ss-page-enter {
@@ -242,7 +240,6 @@ h1, h2, h3, .font-serif-display, .font-brand-display {
     inset 0 1px 0 0 var(--lg-rim-top),
     inset 0 -1px 0 0 var(--lg-rim-bottom),
     var(--lg-shadow-elevation);
-  contain: layout style paint;
 }
 
 .lg-dock-pill {

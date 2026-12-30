@@ -190,6 +190,8 @@ function sendXhrPutRaw(params: {
   url: string;
   file: Blob;
   contentType: string;
+  method?: 'PUT' | 'POST';
+  authToken?: string;
   onProgress?: (pct: number) => void;
   onProgressDetail?: (info: UploadProgressInfo) => void;
 }): Promise<{ etag: string }> {
@@ -197,7 +199,10 @@ function sendXhrPutRaw(params: {
     const xhr = new XMLHttpRequest();
     const startedAt = performance.now();
     const totalBytes = params.file.size;
-    xhr.open('PUT', params.url);
+    xhr.open(params.method || 'PUT', params.url);
+    if (params.authToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${toAsciiHeader(params.authToken)}`);
+    }
     xhr.setRequestHeader('Content-Type', toAsciiHeader(params.contentType) || 'application/octet-stream');
     params.onProgress?.(4);
     params.onProgressDetail?.({ pct: 4, loadedBytes: 0, totalBytes, bytesPerSec: 0, etaSeconds: null });
@@ -229,13 +234,45 @@ function sendXhrPutRaw(params: {
           bytesPerSec: totalBytes / Math.max(0.15, (performance.now() - startedAt) / 1000),
           etaSeconds: 0,
         });
-        resolve({ etag: (xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '').trim() });
+        let etag = (xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '').trim();
+        if (!etag && params.authToken && xhr.responseText) {
+          try {
+            const parsed = JSON.parse(xhr.responseText) as { etag?: string };
+            etag = (parsed?.etag || '').trim();
+          } catch {
+            // Ignore non-JSON body
+          }
+        }
+        resolve({ etag });
         return;
+      }
+      if (xhr.status === 413 && params.authToken) {
+        reject(
+          new CourseFilesApiError(
+            413,
+            'Direct browser upload was blocked by storage CORS rules (allow S3 PUT and expose ETag on the bucket).',
+            'SERVER_UPLOAD_CORS_413'
+          )
+        );
+        return;
+      }
+      let detailMsg = `Video upload to server failed (HTTP ${xhr.status}).`;
+      if (xhr.responseText) {
+        try {
+          const parsed = JSON.parse(xhr.responseText) as { error?: string };
+          if (parsed?.error) detailMsg = parsed.error;
+        } catch {
+          const xmlMsg = xhr.responseText.match(/<Message>([^<]+)<\/Message>/i)?.[1]?.trim();
+          const xmlCode = xhr.responseText.match(/<Code>([^<]+)<\/Code>/i)?.[1]?.trim();
+          if (xmlCode || xmlMsg) {
+            detailMsg = `Video upload to server failed (HTTP ${xhr.status}: ${xmlCode || xmlMsg}).`;
+          }
+        }
       }
       reject(
         new CourseFilesApiError(
           xhr.status || 500,
-          `Video upload to server failed (HTTP ${xhr.status}).`,
+          detailMsg,
           'SERVER_UPLOAD_FAILED'
         )
       );
@@ -259,11 +296,16 @@ function uploadPartWithXhr(params: {
   url: string;
   chunk: Blob;
   contentType: string;
+  method?: 'PUT' | 'POST';
+  authToken?: string;
   onBytes: (loaded: number) => void;
 }): Promise<string> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('PUT', params.url);
+    xhr.open(params.method || 'PUT', params.url);
+    if (params.authToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${toAsciiHeader(params.authToken)}`);
+    }
     xhr.setRequestHeader('Content-Type', toAsciiHeader(params.contentType) || 'application/octet-stream');
 
     xhr.upload.onprogress = (evt) => {
@@ -275,14 +317,45 @@ function uploadPartWithXhr(params: {
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         params.onBytes(params.chunk.size);
-        const etag = (xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '').trim();
+        let etag = (xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '').trim();
+        if (!etag && params.authToken && xhr.responseText) {
+          try {
+            const parsed = JSON.parse(xhr.responseText) as { etag?: string };
+            etag = (parsed?.etag || '').trim();
+          } catch {
+            // Ignore non-JSON body
+          }
+        }
         resolve(etag);
         return;
+      }
+      if (xhr.status === 413 && params.authToken) {
+        reject(
+          new CourseFilesApiError(
+            413,
+            'Direct browser upload was blocked by storage CORS rules (allow S3 PUT and expose ETag on the bucket).',
+            'SERVER_UPLOAD_CORS_413'
+          )
+        );
+        return;
+      }
+      let detailMsg = `Video part upload failed (HTTP ${xhr.status}).`;
+      if (xhr.responseText) {
+        try {
+          const parsed = JSON.parse(xhr.responseText) as { error?: string };
+          if (parsed?.error) detailMsg = parsed.error;
+        } catch {
+          const xmlMsg = xhr.responseText.match(/<Message>([^<]+)<\/Message>/i)?.[1]?.trim();
+          const xmlCode = xhr.responseText.match(/<Code>([^<]+)<\/Code>/i)?.[1]?.trim();
+          if (xmlCode || xmlMsg) {
+            detailMsg = `Video part upload failed (HTTP ${xhr.status}: ${xmlCode || xmlMsg}).`;
+          }
+        }
       }
       reject(
         new CourseFilesApiError(
           xhr.status || 500,
-          `Video part upload failed (HTTP ${xhr.status}).`,
+          detailMsg,
           'SERVER_UPLOAD_FAILED'
         )
       );
@@ -403,6 +476,7 @@ async function runParallelMultipartUpload(params: {
   let nextPartNumber = 1;
   let fatalError: unknown = null;
   let missingEtag = false;
+  let useServerProxy = false;
 
   const worker = async () => {
     while (!fatalError) {
@@ -421,22 +495,46 @@ async function runParallelMultipartUpload(params: {
       for (let attempt = 1; attempt <= MAX_PART_RETRIES; attempt += 1) {
         if (fatalError) return;
         try {
-          const uploadUrl = await ensurePartUrl(partNumber);
           partLoaded[partNumber - 1] = 0;
-          uploadedEtag = await uploadPartWithXhr({
-            url: uploadUrl,
-            chunk,
-            contentType: init.contentType || file.type || 'video/mp4',
-            onBytes: (bytes) => {
-              partLoaded[partNumber - 1] = bytes;
-              emitProgress(false);
-            },
-          });
+          if (useServerProxy) {
+            const proxyUrl = getVideoServerUrl(
+              `/api/tigris/proxy-upload?key=${encodeURIComponent(init.key)}&uploadId=${encodeURIComponent(init.uploadId)}&partNumber=${partNumber}`
+            );
+            uploadedEtag = await uploadPartWithXhr({
+              url: proxyUrl,
+              method: 'POST',
+              authToken: token,
+              chunk,
+              contentType: init.contentType || file.type || 'video/mp4',
+              onBytes: (bytes) => {
+                partLoaded[partNumber - 1] = bytes;
+                emitProgress(false);
+              },
+            });
+          } else {
+            const uploadUrl = await ensurePartUrl(partNumber);
+            uploadedEtag = await uploadPartWithXhr({
+              url: uploadUrl,
+              chunk,
+              contentType: init.contentType || file.type || 'video/mp4',
+              onBytes: (bytes) => {
+                partLoaded[partNumber - 1] = bytes;
+                emitProgress(false);
+              },
+            });
+          }
           succeeded = true;
           break;
         } catch (err) {
           lastErr = err;
           partLoaded[partNumber - 1] = 0;
+          if (err instanceof CourseFilesApiError && err.code === 'SERVER_UPLOAD_CORS_413') {
+            break;
+          }
+          if (err instanceof CourseFilesApiError && err.code === 'SERVER_UPLOAD_NETWORK' && !useServerProxy) {
+            useServerProxy = true;
+            continue;
+          }
           if (attempt < MAX_PART_RETRIES) {
             await new Promise((r) => setTimeout(r, 350 * attempt * attempt));
           }
@@ -550,42 +648,57 @@ async function uploadVideoToServer(params: {
   const contentType = params.file.type || 'video/mp4';
 
   if (params.file.size > MULTIPART_THRESHOLD_BYTES) {
-    const initRes = await fetch(getVideoServerUrl('/api/tigris/multipart'), {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        action: 'init',
-        purpose: params.purpose,
-        courseId: params.courseId || undefined,
-        filename: params.filename,
-        contentType,
-        size: params.file.size,
-      }),
-    });
+    try {
+      const initRes = await fetch(getVideoServerUrl('/api/tigris/multipart'), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'init',
+          purpose: params.purpose,
+          courseId: params.courseId || undefined,
+          filename: params.filename,
+          contentType,
+          size: params.file.size,
+        }),
+      });
 
-    if (initRes.status === 503) {
-      throw new CourseFilesApiError(
-        503,
-        'Video server is not configured yet. Add the ACCESS secret on the server and redeploy.',
-        'SERVER_MEDIA_NOT_CONFIGURED'
-      );
-    }
-    if (initRes.ok) {
-      const initData = (await initRes.json()) as TigrisMultipartInitResponse;
-      if (initData?.uploadId && initData?.key && Array.isArray(initData.partUrls)) {
-        return runParallelMultipartUpload({
-          token,
-          init: initData,
-          file: params.file,
-          onProgress: params.onProgress,
-          onProgressDetail: params.onProgressDetail,
-        });
+      if (initRes.status === 503) {
+        throw new CourseFilesApiError(
+          503,
+          'Video server is not configured yet. Add the ACCESS secret on the server and redeploy.',
+          'SERVER_MEDIA_NOT_CONFIGURED'
+        );
       }
-    } else if (initRes.status !== 404) {
-      throw await parseErrorResponse(initRes, 'Unable to initialize video upload to server.');
+      if (initRes.ok) {
+        const initData = (await initRes.json()) as TigrisMultipartInitResponse;
+        if (initData?.uploadId && initData?.key && Array.isArray(initData.partUrls)) {
+          return runParallelMultipartUpload({
+            token,
+            init: initData,
+            file: params.file,
+            onProgress: params.onProgress,
+            onProgressDetail: params.onProgressDetail,
+          });
+        }
+      } else if (initRes.status === 400 || initRes.status === 401 || initRes.status === 403 || initRes.status === 413) {
+        throw await parseErrorResponse(initRes, 'Unable to initialize video upload to server.');
+      }
+      // For 404/500/502/504 from multipart init, seamlessly fall back to single presigned PUT below.
+    } catch (err) {
+      if (
+        err instanceof CourseFilesApiError &&
+        (err.code === 'SERVER_MEDIA_NOT_CONFIGURED' ||
+          err.status === 400 ||
+          err.status === 401 ||
+          err.status === 403 ||
+          err.status === 413)
+      ) {
+        throw err;
+      }
+      // Otherwise fall back seamlessly to single presigned PUT below.
     }
   }
 
@@ -630,13 +743,29 @@ async function uploadVideoToServer(params: {
     );
   }
 
-  await sendXhrPutRaw({
-    url: presign.uploadUrl,
-    file: params.file,
-    contentType: presign.contentType || contentType,
-    onProgress: params.onProgress,
-    onProgressDetail: params.onProgressDetail,
-  });
+  try {
+    await sendXhrPutRaw({
+      url: presign.uploadUrl,
+      file: params.file,
+      contentType: presign.contentType || contentType,
+      onProgress: params.onProgress,
+      onProgressDetail: params.onProgressDetail,
+    });
+  } catch (err) {
+    if (err instanceof CourseFilesApiError && err.code === 'SERVER_UPLOAD_NETWORK') {
+      await sendXhrPutRaw({
+        url: getVideoServerUrl(`/api/tigris/proxy-upload?key=${encodeURIComponent(presign.key)}`),
+        method: 'POST',
+        authToken: token,
+        file: params.file,
+        contentType: presign.contentType || contentType,
+        onProgress: params.onProgress,
+        onProgressDetail: params.onProgressDetail,
+      });
+    } else {
+      throw err;
+    }
+  }
 
   return presign;
 }

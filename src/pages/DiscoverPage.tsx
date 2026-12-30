@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   Clock,
@@ -589,8 +590,9 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
       />
 
       {/* Add Skill Modal */}
-      {showAddSkill && (
-        <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end justify-center bg-[#231B15]/50 sm:items-center sm:p-4">
+      {showAddSkill && (() => {
+        const modal = (
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end justify-center bg-[#231B15]/50 sm:items-center sm:p-4">
           <div className="lg-modal relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[24px] p-6 sm:max-h-[90vh] sm:rounded-[24px]">
             <button
               type="button"
@@ -677,11 +679,14 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
             </form>
           </div>
         </div>
-      )}
+        );
+        return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
+      })()}
 
       {/* Propose Swap Modal */}
-      {swapTarget && (
-        <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end justify-center bg-[#231B15]/50 sm:items-center sm:p-4">
+      {swapTarget && (() => {
+        const modal = (
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end justify-center bg-[#231B15]/50 sm:items-center sm:p-4">
           <div className="lg-modal relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[24px] p-6 sm:max-h-[90vh] sm:rounded-[24px]">
             <button
               type="button"
@@ -739,7 +744,9 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
             </form>
           </div>
         </div>
-      )}
+        );
+        return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
+      })()}
     </div>
   );
 }

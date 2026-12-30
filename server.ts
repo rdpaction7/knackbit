@@ -34,6 +34,7 @@ import {
   handleTigrisMultipart,
   handleTigrisPresignDownload,
   handleTigrisPresignUpload,
+  handleTigrisProxyUpload,
   handleTigrisStatus,
   resolveTigrisConfig,
 } from './api/tigris/_lib.ts';
@@ -527,8 +528,21 @@ async function startServer() {
 
       const webRes = await webHandler(webReq);
       res.status(webRes.status);
+      const hopByHopHeaders = new Set([
+        'connection',
+        'keep-alive',
+        'proxy-authenticate',
+        'proxy-authorization',
+        'proxy-connection',
+        'te',
+        'trailer',
+        'transfer-encoding',
+        'upgrade',
+      ]);
       webRes.headers.forEach((value, key) => {
-        res.setHeader(key, value);
+        if (!hopByHopHeaders.has(key.toLowerCase())) {
+          res.setHeader(key, value);
+        }
       });
       if (!webRes.body) {
         return res.end();
@@ -536,6 +550,7 @@ async function startServer() {
       const arrBuf = await webRes.arrayBuffer();
       return res.send(Buffer.from(arrBuf));
     } catch (err) {
+      if (res.headersSent || res.writableEnded) return undefined;
       return res.status(500).json({
         error: err instanceof Error ? err.message : 'Private course files endpoint error.',
       });
@@ -554,6 +569,7 @@ async function startServer() {
   app.all('/api/users/suspended', (req, res) => void forwardToWebCourseFilesHandler(handleSuspendedUsers, req, res));
   app.all('/api/tigris/status', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisStatus, req, res));
   app.all('/api/tigris/presign-upload', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisPresignUpload, req, res));
+  app.all('/api/tigris/proxy-upload', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisProxyUpload, req, res));
   app.all('/api/tigris/multipart', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisMultipart, req, res));
   app.all('/api/tigris/presign-download', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisPresignDownload, req, res));
   app.all('/api/tigris/delete', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisDelete, req, res));
@@ -3130,9 +3146,12 @@ async function startServer() {
   }
 
   const PORT = Number(process.env.PORT) || 3000;
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`SkillSwap server listening on http://localhost:${PORT}`);
   });
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
+  httpServer.requestTimeout = 300_000;
 }
 
 startServer().catch((err) => {

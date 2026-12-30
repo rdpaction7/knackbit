@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Award, Check, Copy, Download, ExternalLink, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useToast } from '@/src/components/ui/Toast';
 import { buildCertificateVerifyUrl, formatCertificateDate } from '@/src/lib/certificates';
@@ -315,7 +316,7 @@ export function CertificatePreviewModal({
     }
   };
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
@@ -408,4 +409,6 @@ export function CertificatePreviewModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

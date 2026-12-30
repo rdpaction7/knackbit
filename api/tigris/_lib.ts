@@ -47,11 +47,13 @@ export interface TigrisConfig {
   cdnBaseUrl: string;
 }
 
-const DEFAULT_STORAGE_ACCESS_KEY_ID = '0055348d8aeebf00000000001';
+const DEFAULT_STORAGE_ACCESS_KEY_ID = '0055348d8aeebf00000000002';
 const DEFAULT_STORAGE_BUCKET = 'skillswapknackbithere';
 const DEFAULT_STORAGE_ENDPOINT = 'https://s3.us-east-005.backblazeb2.com';
 const DEFAULT_STORAGE_REGION = 'us-east-005';
 const DEFAULT_STORAGE_CDN_URL = 'https://cdn.luffi.tech';
+
+const B2_S3_REGION_RE = /^[a-z]{2}-[a-z]+-\d{3}$/;
 
 export function resolveTigrisConfig(): TigrisConfig {
   const accessKeyId = (
@@ -66,7 +68,9 @@ export function resolveTigrisConfig(): TigrisConfig {
   const bucket = (
     process.env.B2_BUCKET ||
     DEFAULT_STORAGE_BUCKET
-  ).trim();
+  )
+    .trim()
+    .toLowerCase();
   const rawEndpoint = (
     process.env.B2_ENDPOINT ||
     DEFAULT_STORAGE_ENDPOINT
@@ -74,11 +78,12 @@ export function resolveTigrisConfig(): TigrisConfig {
     .trim()
     .replace(/\/+$/, '');
   const endpoint = /^https:\/\//i.test(rawEndpoint) ? rawEndpoint : DEFAULT_STORAGE_ENDPOINT;
+  const endpointRegionMatch = endpoint.match(/s3\.([a-z0-9-]+)\.backblazeb2\.com/i);
+  const envRegion = (process.env.B2_REGION || '').trim().toLowerCase();
   const region =
-    (
-      process.env.B2_REGION ||
-      DEFAULT_STORAGE_REGION
-    ).trim() || DEFAULT_STORAGE_REGION;
+    (endpointRegionMatch ? endpointRegionMatch[1].toLowerCase() : '') ||
+    (B2_S3_REGION_RE.test(envRegion) ? envRegion : '') ||
+    DEFAULT_STORAGE_REGION;
   const rawCdn = (
     process.env.VIDEO_CDN_URL ||
     process.env.B2_CDN_URL ||
@@ -140,10 +145,12 @@ export function buildTigrisVirtualHost(bucket: string, endpoint: string): {
   host: string;
   origin: string;
 } {
+  const cleanBucket = bucket.trim().toLowerCase();
   const parsed = new URL(endpoint);
-  const host = parsed.hostname.startsWith(`${bucket}.`)
-    ? parsed.host
-    : `${bucket}.${parsed.host}`;
+  const rawHost = parsed.host.toLowerCase();
+  const host = rawHost.startsWith(`${cleanBucket}.`)
+    ? rawHost
+    : `${cleanBucket}.${rawHost}`;
   return { host, origin: `${parsed.protocol}//${host}` };
 }
 
@@ -402,6 +409,9 @@ export async function handleTigrisStatus(req: Request): Promise<Response> {
   try {
     await verifyCaller(req);
     const config = resolveTigrisConfig();
+    if (config.configured) {
+      await ensureB2BucketCors(config).catch(() => {});
+    }
     return jsonResponse(req, {
       ok: true,
       configured: config.configured,
@@ -469,6 +479,7 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
     );
 
     const key = buildGeneratedObjectKey(purpose, caller.uid, rawCourseId, safeFilename);
+    await ensureB2BucketCors(config).catch(() => {});
     const uploadUrl = createTigrisPresignedUrl({
       config,
       method: 'PUT',
@@ -494,14 +505,19 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
 
 interface CachedB2Session {
   cacheKey: string;
+  accountId: string;
   apiUrl: string;
   authToken: string;
   bucketId: string;
+  capabilities: string[];
   expiresAt: number;
 }
 
 let cachedB2Session: CachedB2Session | null = null;
 const B2_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const B2_CORS_CHECK_TTL_MS = 6 * 60 * 60 * 1000;
+let lastCorsCheckedKey = '';
+let lastCorsCheckedAt = 0;
 
 export function buildCdnDownloadUrl(params: {
   cdnBaseUrl: string;
@@ -522,16 +538,20 @@ export function buildCdnDownloadUrl(params: {
 }
 
 async function getB2NativeSession(config: TigrisConfig, forceRefresh = false): Promise<{
+  accountId: string;
   apiUrl: string;
   authToken: string;
   bucketId: string;
+  capabilities: string[];
 }> {
   const cacheKey = `${config.accessKeyId}:${config.bucket}:${config.secretAccessKey.slice(-6)}`;
   if (!forceRefresh && cachedB2Session && cachedB2Session.cacheKey === cacheKey && Date.now() < cachedB2Session.expiresAt) {
     return {
+      accountId: cachedB2Session.accountId,
       apiUrl: cachedB2Session.apiUrl,
       authToken: cachedB2Session.authToken,
       bucketId: cachedB2Session.bucketId,
+      capabilities: cachedB2Session.capabilities,
     };
   }
 
@@ -547,7 +567,11 @@ async function getB2NativeSession(config: TigrisConfig, forceRefresh = false): P
     accountId: string;
     apiUrl: string;
     authorizationToken: string;
-    allowed?: { bucketId?: string | null; bucketName?: string | null };
+    allowed?: {
+      bucketId?: string | null;
+      bucketName?: string | null;
+      capabilities?: string[];
+    };
   };
 
   let bucketId =
@@ -574,7 +598,9 @@ async function getB2NativeSession(config: TigrisConfig, forceRefresh = false): P
     const listData = (await listRes.json()) as {
       buckets?: Array<{ bucketId: string; bucketName: string }>;
     };
-    const matched = (listData.buckets || []).find((b) => b.bucketName === config.bucket);
+    const matched = (listData.buckets || []).find(
+      (b) => (b.bucketName || '').toLowerCase() === config.bucket.toLowerCase()
+    );
     bucketId = matched?.bucketId || '';
   }
 
@@ -582,19 +608,147 @@ async function getB2NativeSession(config: TigrisConfig, forceRefresh = false): P
     throw new Error('Target storage bucket was not found for this key.');
   }
 
+  const capabilities = Array.isArray(authData.allowed?.capabilities)
+    ? authData.allowed.capabilities
+    : [];
+
   cachedB2Session = {
     cacheKey,
+    accountId: authData.accountId,
     apiUrl: authData.apiUrl,
     authToken: authData.authorizationToken,
     bucketId,
+    capabilities,
     expiresAt: Date.now() + B2_SESSION_TTL_MS,
   };
 
   return {
+    accountId: authData.accountId,
     apiUrl: authData.apiUrl,
     authToken: authData.authorizationToken,
     bucketId,
+    capabilities,
   };
+}
+
+interface B2CorsRule {
+  corsRuleName: string;
+  allowedOrigins: string[];
+  allowedHeaders?: string[];
+  allowedOperations: string[];
+  exposeHeaders?: string[];
+  maxAgeSeconds: number;
+}
+
+async function ensureB2BucketCors(config: TigrisConfig): Promise<void> {
+  if (!/backblazeb2\.com/i.test(config.endpoint)) return;
+  const checkKey = `${config.accessKeyId}:${config.bucket}`;
+  if (lastCorsCheckedKey === checkKey && Date.now() - lastCorsCheckedAt < B2_CORS_CHECK_TTL_MS) {
+    return;
+  }
+
+  try {
+    let session = await getB2NativeSession(config);
+    if (!session.capabilities.includes('writeBuckets') || !session.capabilities.includes('listBuckets')) {
+      lastCorsCheckedKey = checkKey;
+      lastCorsCheckedAt = Date.now();
+      return;
+    }
+
+    let listRes = await fetch(`${session.apiUrl}/b2api/v2/b2_list_buckets`, {
+      method: 'POST',
+      headers: {
+        Authorization: session.authToken,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        accountId: session.accountId,
+        bucketId: session.bucketId,
+      }),
+    });
+    if (listRes.status === 401) {
+      session = await getB2NativeSession(config, true);
+      listRes = await fetch(`${session.apiUrl}/b2api/v2/b2_list_buckets`, {
+        method: 'POST',
+        headers: {
+          Authorization: session.authToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          accountId: session.accountId,
+          bucketId: session.bucketId,
+        }),
+      });
+    }
+    if (!listRes.ok) return;
+
+    const listData = (await listRes.json()) as {
+      buckets?: Array<{ bucketId: string; revision?: number; corsRules?: B2CorsRule[] }>;
+    };
+    const bucket = (listData.buckets || []).find((b) => b.bucketId === session.bucketId);
+    if (!bucket) return;
+
+    const existingRules = Array.isArray(bucket.corsRules) ? bucket.corsRules : [];
+    const alreadySupportsS3Put = existingRules.some((rule) => {
+      const origins = rule.allowedOrigins || [];
+      const ops = rule.allowedOperations || [];
+      const headers = (rule.allowedHeaders || []).map((h) => h.toLowerCase());
+      const expose = (rule.exposeHeaders || []).map((h) => h.toLowerCase());
+      return (
+        origins.includes('*') &&
+        ops.includes('s3_put') &&
+        ops.includes('s3_get') &&
+        (headers.includes('*') || headers.includes('content-type')) &&
+        expose.includes('etag')
+      );
+    });
+    if (alreadySupportsS3Put) {
+      lastCorsCheckedKey = checkKey;
+      lastCorsCheckedAt = Date.now();
+      return;
+    }
+
+    const updatedRules: B2CorsRule[] = [
+      {
+        corsRuleName: 'skillswap-s3-video-cors',
+        allowedOrigins: ['*'],
+        allowedHeaders: ['*'],
+        allowedOperations: [
+          's3_get',
+          's3_head',
+          's3_put',
+          's3_post',
+          's3_delete',
+          'b2_download_file_by_id',
+          'b2_download_file_by_name',
+          'b2_upload_file',
+          'b2_upload_part',
+        ],
+        exposeHeaders: ['ETag', 'x-bz-content-sha1', 'x-bz-file-name'],
+        maxAgeSeconds: 3600,
+      },
+    ];
+
+    const updateRes = await fetch(`${session.apiUrl}/b2api/v2/b2_update_bucket`, {
+      method: 'POST',
+      headers: {
+        Authorization: session.authToken,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        accountId: session.accountId,
+        bucketId: session.bucketId,
+        corsRules: updatedRules,
+        ...(typeof bucket.revision === 'number' ? { ifRevisionIs: bucket.revision } : {}),
+      }),
+    });
+    if (updateRes.ok) {
+      lastCorsCheckedKey = checkKey;
+      lastCorsCheckedAt = Date.now();
+    }
+  } catch {
+    // Non-fatal: continue with upload flow even if bucket CORS sync hits a transient error
+  }
 }
 
 async function createAuthorizedVideoDownloadUrl(params: {
@@ -878,11 +1032,18 @@ async function signedTigrisFetch(params: {
   }
 
   const url = `${origin}${canonicalUri}${canonicalQueryString ? `?${canonicalQueryString}` : ''}`;
-  return fetch(url, {
-    method,
-    headers,
-    body: method === 'POST' ? body : undefined,
-  });
+  try {
+    return await fetch(url, {
+      method,
+      headers,
+      body: method === 'POST' ? body : undefined,
+    });
+  } catch (err) {
+    throw new HttpError(
+      502,
+      `Video server connection failed: ${err instanceof Error ? err.message : 'upstream unreachable'}.`
+    );
+  }
 }
 
 function signMultipartPartUrls(
@@ -960,6 +1121,7 @@ export async function handleTigrisMultipart(req: Request): Promise<Response> {
       );
 
       const key = buildGeneratedObjectKey(purpose, caller.uid, rawCourseId, safeFilename);
+      await ensureB2BucketCors(config).catch(() => {});
       const initRes = await signedTigrisFetch({
         config,
         method: 'POST',
@@ -1107,6 +1269,104 @@ export async function handleTigrisMultipart(req: Request): Promise<Response> {
     }
 
     throw new HttpError(400, 'Unknown multipart upload action.');
+  } catch (err) {
+    return formatError(req, err);
+  }
+}
+
+export async function handleTigrisProxyUpload(req: Request): Promise<Response> {
+  try {
+    if (req.method !== 'POST' && req.method !== 'PUT') {
+      throw new HttpError(405, 'Method not allowed.');
+    }
+    const caller = await verifyCaller(req);
+    const config = resolveTigrisConfig();
+    if (!config.configured) {
+      return jsonResponse(
+        req,
+        {
+          ok: false,
+          code: 'SERVER_MEDIA_NOT_CONFIGURED',
+          error: 'Video server storage is not configured yet.',
+        },
+        503
+      );
+    }
+
+    const url = new URL(req.url, 'http://localhost');
+    const key = (url.searchParams.get('key') || '').trim();
+    const uploadId = (url.searchParams.get('uploadId') || '').trim();
+    const partNumberRaw = (url.searchParams.get('partNumber') || '').trim();
+
+    await assertKeyManageAccess(key, caller);
+
+    let extraQuery: Record<string, string> | undefined;
+    if (uploadId || partNumberRaw) {
+      if (!isSafeUploadId(uploadId)) {
+        throw new HttpError(400, 'Invalid upload session.');
+      }
+      const partNumber = Math.floor(Number(partNumberRaw));
+      if (!Number.isFinite(partNumber) || partNumber < 1 || partNumber > MAX_MULTIPART_PARTS) {
+        throw new HttpError(400, 'Invalid multipart part number.');
+      }
+      extraQuery = {
+        partNumber: String(partNumber),
+        uploadId,
+      };
+    }
+
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    if (bytes.byteLength === 0) {
+      throw new HttpError(400, 'Video upload payload is empty.');
+    }
+
+    const safeFilename = sanitizeUploadFilename(key.split('/').pop() || 'video.mp4');
+    const mimeType = inferMimeType(
+      safeFilename,
+      req.headers.get('content-type') || undefined
+    );
+
+    const signedPutUrl = createTigrisPresignedUrl({
+      config,
+      method: 'PUT',
+      key,
+      expiresInSeconds: UPLOAD_EXPIRES_SECONDS,
+      extraQuery,
+    });
+
+    let putRes: Response;
+    try {
+      putRes = await fetch(signedPutUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': mimeType },
+        body: Buffer.from(bytes),
+      });
+    } catch (err) {
+      throw new HttpError(
+        502,
+        `Video server connection failed: ${err instanceof Error ? err.message : 'upstream unreachable'}.`
+      );
+    }
+
+    if (!putRes.ok) {
+      const errBody = await putRes.text().catch(() => '');
+      const errCode = errBody.match(/<Code>([^<]+)<\/Code>/i)?.[1]?.trim();
+      throw new HttpError(
+        502,
+        errCode
+          ? `Server storage rejected upload (HTTP ${putRes.status}: ${errCode}).`
+          : `Server storage rejected upload (HTTP ${putRes.status}).`
+      );
+    }
+
+    const etag = (putRes.headers.get('etag') || putRes.headers.get('ETag') || '').trim();
+    return jsonResponse(req, {
+      ok: true,
+      key,
+      filename: safeFilename,
+      etag,
+      accessUrl: buildTigrisAccessPath(key, safeFilename),
+    });
   } catch (err) {
     return formatError(req, err);
   }
