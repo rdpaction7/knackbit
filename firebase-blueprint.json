@@ -591,6 +591,20 @@
         "scheduledDate", "startTime", "durationMinutes", "videoLink",
         "status", "createdAt", "updatedAt"
       ]
+    },
+    "VideoServerSetting": {
+      "title": "VideoServerSetting",
+      "description": "Active video backend selector (Backblaze B2 or Telegram MTProto streamer) managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "provider": { "type": "string", "enum": ["b2", "telegram"] },
+        "telegramStreamBaseUrl": { "type": "string", "maxLength": 500 },
+        "telegramChannelId": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "provider", "telegramStreamBaseUrl", "telegramChannelId", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -721,6 +735,10 @@
     "/scheduledVideoLessons/{lessonId}": {
       "schema": { "$ref": "#/entities/ScheduledVideoLesson" },
       "description": "Scheduled 1-2h/day video lessons between verified swap partners inside a DM thread."
+    },
+    "/platformSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/VideoServerSetting" },
+      "description": "Admin-managed platform configuration such as active video server (b2 or telegram)."
     }
   }
 }

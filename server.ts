@@ -438,6 +438,7 @@ const SERVER_ADMIN_COMMANDS: Array<{
   { command: '/delcategory', usage: '/delcategory <idOrName>', category: 'Platform & Moderation', description: 'Deletes a category matching the specified ID or exact name.' },
   { command: '/notify', usage: '/notify <target|all> <message>', category: 'Platform & Moderation', description: 'Sends a system notification to one user or broadcasts to all users.' },
   { command: '/broadcast', usage: '/broadcast <header|popup|both|off|status> [Title | Message]', category: 'Platform & Moderation', description: 'Publishes a site-wide banner (1. header box at top, 2. popup after credits) or turns it off.' },
+  { command: '/server', usage: '/server <status|set> [b2|telegram] [https://stream-url] [channelId]', category: 'Platform & Moderation', description: 'Switches active video backend between Backblaze B2 (b2) and Telegram MTProto streaming (telegram).' },
   { command: '/audit', usage: '/audit [limit]', category: 'Platform & Moderation', description: 'Lists recent entries recorded in immutable adminAuditLogs.' },
   { command: '/stats', usage: '/stats', category: 'Platform & Moderation', description: 'Displays live platform metrics (users, SC supply, courses, swaps, reports).' },
   { command: '/help', usage: '/help [category]', category: 'Platform & Moderation', description: 'Prints all admin & owner console commands and usage examples.' },
@@ -2110,6 +2111,126 @@ async function startServer() {
           auditId,
           refreshScopes: ['audit'],
           message: `Published broadcast to ${targetModes.map((m) => (m === 'header' ? '1. Header (top box)' : '2. Popup (after credits)')).join(' & ')}.`,
+        });
+      }
+
+      if (cmd === 'server') {
+        const subArg = cleanToken(args[0] || 'status').toLowerCase();
+        const current = await getDocData('platformSettings/videoServer');
+        const currentProvider = String(current?.provider || 'b2').toLowerCase() === 'telegram' ? 'telegram' : 'b2';
+        const currentBaseUrl = String(current?.telegramStreamBaseUrl || '').trim();
+        const currentChannelId = String(current?.telegramChannelId || '-1005962671852').trim() || '-1005962671852';
+
+        if (subArg === 'status' || subArg === 'info' || subArg === 'get') {
+          return res.json({
+            ok: true,
+            action: 'server',
+            message: `Active video server: ${currentProvider === 'telegram' ? 'Telegram MTProto' : 'Backblaze B2'}.`,
+            lines: [
+              `Provider: ${currentProvider}`,
+              `Telegram Stream URL: ${currentBaseUrl || '(not set yet)'}`,
+              `Telegram Channel ID: ${currentChannelId}`,
+              currentBaseUrl
+                ? `Sample test stream: ${currentBaseUrl}/stream/3`
+                : 'Usage: /server set telegram https://your-space.hf.space',
+              'Switch back anytime: /server set b2',
+            ],
+          });
+        }
+
+        const normalizeProvider = (raw: string | undefined): 'b2' | 'telegram' | null => {
+          const clean = String(raw || '').trim().toLowerCase();
+          if (clean === 'b2' || clean === 'backblaze' || clean === 'tigris' || clean === 's3') return 'b2';
+          if (clean === 'telegram' || clean === 'tg' || clean === 'mtproto' || clean === 'hydrogram') return 'telegram';
+          return null;
+        };
+
+        const isSetVerb = subArg === 'set' || subArg === 'use' || subArg === 'switch';
+        const targetProvider = isSetVerb ? normalizeProvider(args[1]) : normalizeProvider(subArg);
+        if (!targetProvider) {
+          throw new AdminCmdError(400, 'Usage: /server <status|set> [b2|telegram] [https://stream-url] [channelId]');
+        }
+
+        const urlArg = isSetVerb ? args[2] : args[1];
+        const channelArg = isSetVerb ? args[3] : args[2];
+        let nextBaseUrl = currentBaseUrl;
+        let nextChannelId = currentChannelId;
+
+        if (urlArg !== undefined) {
+          const trimmedUrl = String(urlArg || '').trim().replace(/\/+$/, '');
+          if (trimmedUrl) {
+            let parsedUrl: URL;
+            try {
+              parsedUrl = new URL(trimmedUrl);
+            } catch {
+              throw new AdminCmdError(400, 'Telegram stream URL must be a valid https:// URL.');
+            }
+            if (parsedUrl.protocol !== 'https:') {
+              throw new AdminCmdError(400, 'Telegram stream URL must use https://.');
+            }
+            nextBaseUrl = `${parsedUrl.origin}${parsedUrl.pathname.replace(/\/+$/, '')}`.slice(0, 500);
+          } else {
+            nextBaseUrl = '';
+          }
+        }
+
+        if (channelArg !== undefined) {
+          const cleanChannel = String(channelArg || '').trim();
+          if (cleanChannel && !/^-?[0-9]{1,24}$/.test(cleanChannel)) {
+            throw new AdminCmdError(400, 'Telegram channel ID must be an integer (e.g. -1005962671852).');
+          }
+          nextChannelId = cleanChannel || '-1005962671852';
+        }
+
+        if (targetProvider === 'telegram' && !nextBaseUrl) {
+          throw new AdminCmdError(
+            400,
+            'Provide your deployed Telegram streamer URL first: /server set telegram https://your-space.hf.space'
+          );
+        }
+
+        await commitWrites([
+          {
+            type: 'set',
+            docPath: 'platformSettings/videoServer',
+            data: {
+              id: 'videoServer',
+              provider: targetProvider,
+              telegramStreamBaseUrl: nextBaseUrl,
+              telegramChannelId: nextChannelId,
+              updatedBy: actorUid,
+              updatedAt: new Date(),
+            },
+            serverTimestampFields: ['updatedAt'],
+          },
+        ]);
+
+        const auditId = await writeAuditOnly({
+          targetLabel: `server:${targetProvider}`,
+          reason:
+            targetProvider === 'telegram'
+              ? `Switched video server to Telegram MTProto (${nextBaseUrl})`
+              : 'Switched video server to Backblaze B2',
+        });
+
+        return res.json({
+          ok: true,
+          action: 'server',
+          auditId,
+          refreshScopes: ['audit'],
+          message:
+            targetProvider === 'telegram'
+              ? `Video server switched to Telegram MTProto (${nextBaseUrl}).`
+              : 'Video server switched to Backblaze B2.',
+          lines:
+            targetProvider === 'telegram'
+              ? [
+                  `Provider: telegram`,
+                  `Stream Base URL: ${nextBaseUrl}`,
+                  `Channel ID: ${nextChannelId}`,
+                  `Test URL: ${nextBaseUrl}/stream/3`,
+                ]
+              : ['Provider: b2 (Backblaze B2 + CDN)'],
         });
       }
 

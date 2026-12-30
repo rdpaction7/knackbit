@@ -329,6 +329,13 @@ export const ADMIN_COMMAND_REFERENCE: AdminCommandDoc[] = [
     description: 'Publishes a site-wide header banner (1 / header) or post-credits popup (2 / popup). Use off to clear.',
   },
   {
+    command: '/server',
+    usage: '/server <status|set> [b2|telegram] [https://stream-url] [channelId]',
+    example: '/server set telegram https://your-space.hf.space',
+    category: 'Platform & Moderation',
+    description: 'Switches the active video backend between Backblaze B2 (b2) and Telegram MTProto streaming (telegram). Use /server status to inspect.',
+  },
+  {
     command: '/audit',
     usage: '/audit [limit]',
     example: '/audit 15',

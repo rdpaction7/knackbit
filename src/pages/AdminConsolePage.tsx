@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { sendEmailVerification } from 'firebase/auth';
-import { Check, Clock, Coins, Copy, Eye, List, Minus, Plus, RefreshCw, ShieldAlert, Terminal, Trash2, X } from 'lucide-react';
+import { Check, Clock, Coins, Copy, Eye, List, Minus, Plus, RefreshCw, Server, ShieldAlert, Terminal, Trash2, X } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { OWNER_EMAIL } from '@/src/lib/constants';
 import { useToast } from '@/src/components/ui/Toast';
@@ -29,8 +29,10 @@ import {
   deleteCourse,
   listCategories,
   subscribeToBroadcasts,
+  subscribeToVideoServerSetting,
 } from '@/src/services/firestoreService';
-import type { AdminAuditLog, Course, CourseChangeRequest, PlatformBroadcast, Report, SkillCategory, SkillListing } from '@/src/types';
+import { DEFAULT_TELEGRAM_CHANNEL_ID, resolveVideoServerLabel } from '@/src/lib/videoServer';
+import type { AdminAuditLog, Course, CourseChangeRequest, PlatformBroadcast, Report, SkillCategory, SkillListing, VideoServerSetting } from '@/src/types';
 
 interface ConsoleEntry {
   id: string;
@@ -96,6 +98,11 @@ export function AdminConsolePage() {
     header: PlatformBroadcast | null;
     popup: PlatformBroadcast | null;
   }>({ header: null, popup: null });
+
+  // Video Server Switcher State (/server set b2 | telegram)
+  const [videoServer, setVideoServer] = useState<VideoServerSetting | null>(null);
+  const [tgUrlDraft, setTgUrlDraft] = useState('');
+  const [tgChannelDraft, setTgChannelDraft] = useState(DEFAULT_TELEGRAM_CHANNEL_ID);
 
   // Data Tabs State
   const [users, setUsers] = useState<
@@ -217,10 +224,20 @@ export function AdminConsolePage() {
     const unsubBroadcasts = subscribeToBroadcasts((slots) => {
       setBroadcastSlots(slots);
     });
+    const unsubVideoServer = subscribeToVideoServerSetting((setting) => {
+      setVideoServer(setting);
+      if (setting?.telegramStreamBaseUrl) {
+        setTgUrlDraft((prev) => prev || setting.telegramStreamBaseUrl);
+      }
+      if (setting?.telegramChannelId) {
+        setTgChannelDraft(setting.telegramChannelId);
+      }
+    });
     return () => {
       unsubPending();
       unsubChanges();
       unsubBroadcasts();
+      unsubVideoServer();
     };
   }, [serverVerified]);
 
@@ -630,6 +647,87 @@ export function AdminConsolePage() {
                   </button>
                 </div>
               </div>
+            </div>
+
+            {/* Video Server Switcher (/server set b2 | telegram) */}
+            <div className="w-full min-w-0 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2D8C8]/70 pb-3">
+                <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-[#231B15]">
+                  <Server className="h-4 w-4 shrink-0 text-[#8C6239]" />
+                  <span className="truncate">Video Streaming Server</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                      videoServer?.provider === 'telegram'
+                        ? 'bg-[#EEF2EB] text-[#3F4D34]'
+                        : 'bg-[#F3EDE2] text-[#6B4A2B]'
+                    }`}
+                  >
+                    Active: {resolveVideoServerLabel(videoServer)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={runningCmd}
+                    onClick={() => void runParsedCommand('/server status')}
+                    className="inline-flex shrink-0 items-center rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-2.5 py-1 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2] disabled:opacity-50"
+                  >
+                    /server status
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-3 grid min-w-0 gap-2.5 sm:grid-cols-12">
+                <div className="min-w-0 sm:col-span-6">
+                  <label className="block text-[11px] font-medium text-[#5E5044]">
+                    Telegram Stream Base URL (HTTPS)
+                  </label>
+                  <input
+                    type="url"
+                    value={tgUrlDraft}
+                    onChange={(e) => setTgUrlDraft(e.target.value)}
+                    placeholder="https://your-space.hf.space"
+                    className="mt-1 w-full min-w-0 rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs text-[#231B15] focus:border-[#8C6239] focus:outline-none"
+                  />
+                </div>
+                <div className="min-w-0 sm:col-span-3">
+                  <label className="block text-[11px] font-medium text-[#5E5044]">
+                    Channel ID
+                  </label>
+                  <input
+                    type="text"
+                    value={tgChannelDraft}
+                    onChange={(e) => setTgChannelDraft(e.target.value)}
+                    placeholder={DEFAULT_TELEGRAM_CHANNEL_ID}
+                    className="font-mono-tabular mt-1 w-full min-w-0 rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs text-[#231B15] focus:border-[#8C6239] focus:outline-none"
+                  />
+                </div>
+                <div className="flex min-w-0 items-end gap-2 sm:col-span-3">
+                  <button
+                    type="button"
+                    disabled={runningCmd || !tgUrlDraft.trim()}
+                    onClick={() => {
+                      const cleanUrl = tgUrlDraft.trim().replace(/\/+$/, '');
+                      const cleanChan = tgChannelDraft.trim() || DEFAULT_TELEGRAM_CHANNEL_ID;
+                      void runParsedCommand(`/server set telegram ${cleanUrl} ${cleanChan}`);
+                    }}
+                    className="inline-flex min-h-[38px] flex-1 items-center justify-center rounded-lg bg-[#4E5D42] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#3F4D34] disabled:opacity-50"
+                  >
+                    Use TG
+                  </button>
+                  <button
+                    type="button"
+                    disabled={runningCmd}
+                    onClick={() => void runParsedCommand('/server set b2')}
+                    className="inline-flex min-h-[38px] flex-1 items-center justify-center rounded-lg border border-[#D8CBB8] bg-[#FAF7F2] px-2.5 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2] disabled:opacity-50"
+                  >
+                    Use B2
+                  </button>
+                </div>
+              </div>
+              <p className="mt-2 font-mono-tabular text-[11px] text-[#7A6B5C]">
+                CLI: /server set telegram https://your-space.hf.space · /server set b2
+              </p>
             </div>
 
             {/* SML & Text Broadcast Studio (/broadcast with 1. Header Top Box & 2. Popup After Credits) */}

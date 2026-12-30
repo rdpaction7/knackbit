@@ -35,6 +35,12 @@ import {
   DEFAULT_DAILY_VIDEO_SWAP_SECONDS,
   getTodayUtcDateKey,
 } from '@/src/lib/ratingsAndQuota';
+import {
+  DEFAULT_TELEGRAM_CHANNEL_ID,
+  normalizeHttpsBaseUrl,
+  normalizeTelegramChannelId,
+  normalizeVideoServerProvider,
+} from '@/src/lib/videoServer';
 import type {
   AdminAuditLog,
   AnnouncementDraft,
@@ -78,6 +84,7 @@ import type {
   SwapStatus,
   UserAccount,
   VerifiedMember,
+  VideoServerSetting,
   VideoSwapQuota,
   Wallet,
 } from '@/src/types';
@@ -1682,6 +1689,32 @@ export function subscribeToBroadcasts(
     },
     (error) => {
       console.warn('Broadcast listener error:', error);
+    }
+  );
+}
+
+export async function getVideoServerSetting(): Promise<VideoServerSetting | null> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDoc(doc(firestore, 'platformSettings', 'videoServer'));
+    return snap.exists() ? (snap.data() as VideoServerSetting) : null;
+  } catch (error) {
+    console.warn('Unable to read video server setting:', error);
+    return null;
+  }
+}
+
+export function subscribeToVideoServerSetting(
+  onData: (setting: VideoServerSetting | null) => void
+): Unsubscribe {
+  const firestore = requireDb();
+  return onSnapshot(
+    doc(firestore, 'platformSettings', 'videoServer'),
+    (snap) => {
+      onData(snap.exists() ? (snap.data() as VideoServerSetting) : null);
+    },
+    (error) => {
+      console.warn('Video server setting listener error:', error);
     }
   );
 }
@@ -3478,6 +3511,103 @@ export async function adminExecuteCommandViaFirestore(
         auditId,
         refreshScopes: ['audit'],
         message: `Published broadcast to ${targetModes.map((m) => (m === 'header' ? '1. Header (top box)' : '2. Popup (after credits)')).join(' & ')}.`,
+      };
+    }
+
+    // 37c. /server <status|set> [b2|telegram] [https://stream-url] [channelId]
+    if (cmd === 'server') {
+      const subArg = cleanToken(args[0] || 'status').toLowerCase();
+      const settingRef = doc(firestore, 'platformSettings', 'videoServer');
+      const existingSnap = await getDoc(settingRef);
+      const current = existingSnap.exists() ? (existingSnap.data() as VideoServerSetting) : null;
+
+      if (subArg === 'status' || subArg === 'info' || subArg === 'get') {
+        const provider = current?.provider === 'telegram' ? 'telegram' : 'b2';
+        const baseUrl = current?.telegramStreamBaseUrl || '';
+        const channelId = current?.telegramChannelId || DEFAULT_TELEGRAM_CHANNEL_ID;
+        return {
+          ok: true,
+          action: 'server',
+          message: `Active video server: ${provider === 'telegram' ? 'Telegram MTProto' : 'Backblaze B2'}.`,
+          lines: [
+            `Provider: ${provider}`,
+            `Telegram Stream URL: ${baseUrl || '(not set yet)'}`,
+            `Telegram Channel ID: ${channelId}`,
+            baseUrl ? `Sample test stream: ${baseUrl}/stream/3` : 'Usage: /server set telegram https://your-space.hf.space',
+            'Switch back anytime: /server set b2',
+          ],
+        };
+      }
+
+      const directProvider = normalizeVideoServerProvider(subArg);
+      const isSetVerb = subArg === 'set' || subArg === 'use' || subArg === 'switch';
+      const targetProvider = isSetVerb ? normalizeVideoServerProvider(args[1]) : directProvider;
+      if (!targetProvider) {
+        throw new CommandValidationError(
+          'Usage: /server <status|set> [b2|telegram] [https://stream-url] [channelId]'
+        );
+      }
+
+      const urlArg = isSetVerb ? args[2] : args[1];
+      const channelArg = isSetVerb ? args[3] : args[2];
+      let nextBaseUrl = current?.telegramStreamBaseUrl || '';
+      let nextChannelId = current?.telegramChannelId || DEFAULT_TELEGRAM_CHANNEL_ID;
+
+      if (urlArg !== undefined) {
+        try {
+          nextBaseUrl = normalizeHttpsBaseUrl(urlArg);
+        } catch (err) {
+          throw new CommandValidationError(err instanceof Error ? err.message : 'Invalid Telegram stream URL.');
+        }
+      }
+      if (channelArg !== undefined) {
+        try {
+          nextChannelId = normalizeTelegramChannelId(channelArg);
+        } catch (err) {
+          throw new CommandValidationError(err instanceof Error ? err.message : 'Invalid Telegram channel ID.');
+        }
+      }
+      if (targetProvider === 'telegram' && !nextBaseUrl) {
+        throw new CommandValidationError(
+          'Provide your deployed Telegram streamer URL first: /server set telegram https://your-space.hf.space'
+        );
+      }
+
+      await setDoc(settingRef, {
+        id: 'videoServer',
+        provider: targetProvider,
+        telegramStreamBaseUrl: nextBaseUrl,
+        telegramChannelId: nextChannelId,
+        updatedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      const auditId = await writeAuditLog({
+        targetLabel: `server:${targetProvider}`,
+        reason:
+          targetProvider === 'telegram'
+            ? `Switched video server to Telegram MTProto (${nextBaseUrl})`
+            : 'Switched video server to Backblaze B2',
+      });
+
+      return {
+        ok: true,
+        action: 'server',
+        auditId,
+        refreshScopes: ['audit'],
+        message:
+          targetProvider === 'telegram'
+            ? `Video server switched to Telegram MTProto (${nextBaseUrl}).`
+            : 'Video server switched to Backblaze B2.',
+        lines:
+          targetProvider === 'telegram'
+            ? [
+                `Provider: telegram`,
+                `Stream Base URL: ${nextBaseUrl}`,
+                `Channel ID: ${nextChannelId}`,
+                `Test URL: ${nextBaseUrl}/stream/3`,
+              ]
+            : ['Provider: b2 (Backblaze B2 + CDN)'],
       };
     }
 

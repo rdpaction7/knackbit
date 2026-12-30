@@ -66,6 +66,10 @@ export async function POST(request: Request): Promise<Response> {
   return dispatch(request);
 }
 
+export async function PUT(request: Request): Promise<Response> {
+  return dispatch(request);
+}
+
 export async function DELETE(request: Request): Promise<Response> {
   return dispatch(request);
 }

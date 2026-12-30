@@ -2,21 +2,161 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
-import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
-import { buildSuspendedUsersArchive } from '../../src/lib/suspendedUsers.js';
-import {
-  MAX_GITHUB_RELEASE_ASSETS,
-  findNextAvailableRolloverTag,
-  getMatchingReleasesForBaseTag,
-  selectReleaseOrNextTag,
-} from '../../src/lib/releaseRollover.js';
 
 const OWNER_EMAIL = 'tanishqlalwani202@gmail.com';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const SAFE_REPO_PART_RE = /^[a-zA-Z0-9._-]{1,100}$/;
 const SAFE_ASSET_ID_RE = /^[0-9]{1,20}$/;
+
+// Inlined pure helpers (avoids cross-directory src/lib imports on Vercel serverless)
+const MAX_GITHUB_RELEASE_ASSETS = 1000;
+
+interface ReleaseSummaryLike {
+  id: number;
+  tag_name: string;
+  draft?: boolean;
+  created_at?: string;
+  assets?: Array<{ id: number; name: string }>;
+}
+
+function escapeRegExp(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function parseReleaseBucketNumber(tagName: string, baseTag: string): number | null {
+  const cleanTag = (tagName || '').trim();
+  const cleanBase = (baseTag || '').trim();
+  if (!cleanTag || !cleanBase) return null;
+  if (cleanTag.toLowerCase() === cleanBase.toLowerCase()) return 1;
+  const re = new RegExp(`^${escapeRegExp(cleanBase)}-v(\\d+)$`, 'i');
+  const match = cleanTag.match(re);
+  if (!match) return null;
+  const num = Number(match[1]);
+  return Number.isSafeInteger(num) && num >= 1 ? num : null;
+}
+
+function buildRolloverTagName(baseTag: string, bucketNumber: number): string {
+  const cleanBase = (baseTag || '').trim();
+  if (bucketNumber <= 1) return cleanBase;
+  return `${cleanBase}-v${bucketNumber}`;
+}
+
+function findNextAvailableRolloverTag(
+  baseTag: string,
+  startingBucket: number,
+  existingTagsLower: Set<string>
+): { tag: string; bucketNumber: number } {
+  let bucket = Math.max(1, startingBucket);
+  let candidate = buildRolloverTagName(baseTag, bucket);
+  while (existingTagsLower.has(candidate.toLowerCase())) {
+    bucket += 1;
+    candidate = buildRolloverTagName(baseTag, bucket);
+  }
+  return { tag: candidate, bucketNumber: bucket };
+}
+
+function getMatchingReleasesForBaseTag<T extends ReleaseSummaryLike>(
+  releases: T[],
+  baseTag: string
+): T[] {
+  return releases
+    .map((release) => ({
+      release,
+      bucket: parseReleaseBucketNumber(release.tag_name, baseTag),
+    }))
+    .filter((entry): entry is { release: T; bucket: number } => !entry.release.draft && entry.bucket !== null)
+    .sort((a, b) => a.bucket - b.bucket)
+    .map((entry) => entry.release);
+}
+
+type ReleaseRolloverDecision<T extends ReleaseSummaryLike> =
+  | { action: 'reuse'; release: T; bucketNumber: number; currentAssetCount: number }
+  | { action: 'create'; targetTag: string; bucketNumber: number; currentAssetCount: number };
+
+function selectReleaseOrNextTag<T extends ReleaseSummaryLike>(
+  releases: T[],
+  baseTag: string,
+  maxAssets = MAX_GITHUB_RELEASE_ASSETS
+): ReleaseRolloverDecision<T> {
+  const existingTagsLower = new Set(releases.map((r) => String(r.tag_name || '').trim().toLowerCase()));
+  const matching = releases
+    .map((release) => ({
+      release,
+      bucket: parseReleaseBucketNumber(release.tag_name, baseTag),
+    }))
+    .filter((entry): entry is { release: T; bucket: number } => !entry.release.draft && entry.bucket !== null)
+    .sort((a, b) => b.bucket - a.bucket);
+
+  if (matching.length === 0) {
+    const first = findNextAvailableRolloverTag(baseTag, 1, existingTagsLower);
+    return { action: 'create', targetTag: first.tag, bucketNumber: first.bucketNumber, currentAssetCount: 0 };
+  }
+  const latest = matching[0];
+  const count = Array.isArray(latest.release.assets) ? latest.release.assets.length : 0;
+  if (count < maxAssets) {
+    return { action: 'reuse', release: latest.release, bucketNumber: latest.bucket, currentAssetCount: count };
+  }
+  const next = findNextAvailableRolloverTag(baseTag, latest.bucket + 1, existingTagsLower);
+  return { action: 'create', targetTag: next.tag, bucketNumber: next.bucketNumber, currentAssetCount: count };
+}
+
+interface SuspendedUserRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: 'member' | 'admin' | 'owner';
+  status: 'suspended';
+  updatedAt: string;
+}
+
+function clampStr(value: unknown, maxLen: number, fallback = ''): string {
+  const str = typeof value === 'string' ? value.trim() : '';
+  return (str || fallback).slice(0, maxLen);
+}
+
+function normalizeUserRole(raw: unknown): 'member' | 'admin' | 'owner' {
+  const lower = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (lower === 'owner') return 'owner';
+  if (lower === 'admin') return 'admin';
+  return 'member';
+}
+
+function buildSuspendedUsersArchive(
+  records: Array<{
+    uid?: unknown;
+    email?: unknown;
+    displayName?: unknown;
+    role?: unknown;
+    status?: unknown;
+    updatedAt?: unknown;
+  }>,
+  updatedBy = 'admin',
+  updatedAt = new Date().toISOString()
+): { updatedAt: string; updatedBy: string; count: number; suspendedUsers: SuspendedUserRecord[] } {
+  const byUid = new Map<string, SuspendedUserRecord>();
+  for (const row of records) {
+    if (!row) continue;
+    const uid = clampStr(row.uid, 128);
+    if (!uid) continue;
+    const status = typeof row.status === 'string' ? row.status.trim().toLowerCase() : 'suspended';
+    if (status !== 'suspended') continue;
+    const email = clampStr(row.email, 256).toLowerCase();
+    if (email === OWNER_EMAIL) continue;
+    byUid.set(uid, {
+      uid,
+      email,
+      displayName: clampStr(row.displayName, 80, 'Member'),
+      role: normalizeUserRole(row.role),
+      status: 'suspended',
+      updatedAt: clampStr(row.updatedAt, 64, updatedAt),
+    });
+  }
+  const suspendedUsers = Array.from(byUid.values()).sort((a, b) => {
+    const cmp = a.email.localeCompare(b.email);
+    return cmp !== 0 ? cmp : a.uid.localeCompare(b.uid);
+  });
+  return { updatedAt, updatedBy: clampStr(updatedBy, 128, 'admin'), count: suspendedUsers.length, suspendedUsers };
+}
 
 const ALLOWED_COURSE_EXTENSIONS = new Set([
   '.zip',
@@ -104,32 +244,144 @@ function loadFirebaseAppletConfig(): FirebaseAppletConfig {
 
 const FIREBASE_APPLET_CONFIG = loadFirebaseAppletConfig();
 
-function getAdminServices() {
-  let hasCreds = false;
-  if (getApps().length === 0) {
-    const saRaw = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
-    if (saRaw && saRaw.trim().startsWith('{')) {
-      try {
-        const parsed = JSON.parse(saRaw);
-        initializeApp({
-          credential: cert(parsed),
-          projectId: FIREBASE_APPLET_CONFIG.projectId,
-        });
-        hasCreds = true;
-      } catch {
-        initializeApp({ projectId: FIREBASE_APPLET_CONFIG.projectId });
-      }
-    } else {
-      initializeApp({ projectId: FIREBASE_APPLET_CONFIG.projectId });
-    }
-  } else {
-    hasCreds = Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_KEY?.trim().startsWith('{'));
+// Zero-dependency Firebase ID token verifier (RS256 against Google public x509 certs)
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  if (!forceRefresh && cachedFirebaseCerts && Date.now() < cachedFirebaseCerts.expiresAt) {
+    return cachedFirebaseCerts.certs;
+  }
+  const res = await fetch(FIREBASE_CERTS_URL);
+  if (!res.ok) {
+    throw new Error(`Unable to fetch Firebase verification keys (${res.status}).`);
+  }
+  const certs = (await res.json()) as Record<string, string>;
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.min(Math.max(Number(maxAgeMatch[1]), 60), 21600) : 3600;
+  cachedFirebaseCerts = {
+    certs,
+    expiresAt: Date.now() + maxAgeSec * 1000,
+  };
+  return certs;
+}
+
+function decodeBase64UrlJson(segment: string): Record<string, unknown> {
+  const buf = Buffer.from(segment, 'base64url');
+  const parsed = JSON.parse(buf.toString('utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Malformed JWT segment.');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+interface VerifiedJwtClaims {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+}
+
+async function verifyFirebaseIdTokenRS256(idToken: string, projectId: string): Promise<VerifiedJwtClaims> {
+  const segments = idToken.split('.');
+  if (segments.length !== 3 || !segments[0] || !segments[1] || !segments[2]) {
+    throw new Error('Invalid JWT format.');
+  }
+  const [headerB64, payloadB64, sigB64] = segments;
+  const header = decodeBase64UrlJson(headerB64);
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('Unsupported JWT algorithm or missing key ID.');
+  }
+  const payload = decodeBase64UrlJson(payloadB64);
+
+  let certs = await getFirebasePublicCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await getFirebasePublicCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error('Unknown JWT signing key.');
   }
 
-  const app = getApp();
-  const auth = getAuth(app);
-  const db = hasCreds ? getAdminFirestore(app, FIREBASE_APPLET_CONFIG.firestoreDatabaseId) : null;
-  return { auth, db };
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const signatureValid = verifier.verify(certPem, Buffer.from(sigB64, 'base64url'));
+  if (!signatureValid) {
+    throw new Error('Invalid JWT signature.');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const skewSec = 5;
+  const exp = Number(payload.exp);
+  const iat = Number(payload.iat);
+  if (!Number.isFinite(exp) || exp + skewSec <= nowSec) {
+    throw new Error('Firebase ID token has expired.');
+  }
+  if (!Number.isFinite(iat) || iat - skewSec > nowSec) {
+    throw new Error('Firebase ID token issued-at time is invalid.');
+  }
+  if (payload.auth_time !== undefined) {
+    const authTime = Number(payload.auth_time);
+    if (!Number.isFinite(authTime) || authTime - skewSec > nowSec) {
+      throw new Error('Firebase ID token auth_time is invalid.');
+    }
+  }
+  if (payload.aud !== projectId) {
+    throw new Error('Firebase ID token audience mismatch.');
+  }
+  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
+    throw new Error('Firebase ID token issuer mismatch.');
+  }
+  const uid = typeof payload.sub === 'string' ? payload.sub.trim() : '';
+  if (!uid || uid.length > 128) {
+    throw new Error('Firebase ID token missing valid subject.');
+  }
+
+  return {
+    uid,
+    email: typeof payload.email === 'string' ? payload.email.toLowerCase() : '',
+    emailVerified: Boolean(payload.email_verified),
+  };
+}
+
+// Lazily loads firebase-admin ONLY when FIREBASE_SERVICE_ACCOUNT_KEY JSON is provided
+interface MinimalAdminFirestore {
+  doc(docPath: string): { get(): Promise<{ exists: boolean; id: string; data(): Record<string, unknown> | undefined }> };
+  collection(name: string): {
+    limit(n: number): {
+      get(): Promise<{ docs: Array<{ id: string; data(): Record<string, unknown> | undefined }> }>;
+    };
+  };
+}
+
+let cachedAdminDb: MinimalAdminFirestore | null | undefined;
+
+async function getOptionalAdminDb(): Promise<MinimalAdminFirestore | null> {
+  if (cachedAdminDb !== undefined) return cachedAdminDb;
+  const saRaw = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
+  if (!saRaw || !saRaw.trim().startsWith('{')) {
+    cachedAdminDb = null;
+    return null;
+  }
+  try {
+    const [{ cert, getApp, getApps, initializeApp }, { getFirestore }] = await Promise.all([
+      import('firebase-admin/app'),
+      import('firebase-admin/firestore'),
+    ]);
+    const parsed = JSON.parse(saRaw);
+    const app =
+      getApps().length === 0
+        ? initializeApp({ credential: cert(parsed), projectId: FIREBASE_APPLET_CONFIG.projectId })
+        : getApp();
+    cachedAdminDb = getFirestore(app, FIREBASE_APPLET_CONFIG.firestoreDatabaseId) as unknown as MinimalAdminFirestore;
+    return cachedAdminDb;
+  } catch {
+    cachedAdminDb = null;
+    return null;
+  }
 }
 
 export interface ServerGithubRepoConfig {
@@ -454,14 +706,13 @@ export async function verifyCaller(
     throw new HttpError(401, 'Empty Firebase authentication token.');
   }
 
-  const { auth } = getAdminServices();
   let caller: VerifiedCaller;
   try {
-    const decoded = await auth.verifyIdToken(idToken);
+    const decoded = await verifyFirebaseIdTokenRS256(idToken, FIREBASE_APPLET_CONFIG.projectId);
     caller = {
       uid: decoded.uid,
-      email: (decoded.email || '').toLowerCase(),
-      emailVerified: Boolean(decoded.email_verified),
+      email: decoded.email,
+      emailVerified: decoded.emailVerified,
       idToken,
     };
   } catch {
@@ -521,7 +772,7 @@ function decodeFirestoreValue(val: FirestoreValue | undefined): unknown {
 }
 
 export async function readFirestoreDoc(docPath: string, idToken: string): Promise<Record<string, unknown> | null> {
-  const { db } = getAdminServices();
+  const db = await getOptionalAdminDb();
   if (db) {
     try {
       const snap = await db.doc(docPath).get();
@@ -552,7 +803,7 @@ async function listFirestoreCollection(
   idToken: string,
   maxDocs = 500
 ): Promise<Record<string, unknown>[]> {
-  const { db } = getAdminServices();
+  const db = await getOptionalAdminDb();
   if (db) {
     try {
       const snap = await db.collection(collectionName).limit(maxDocs).get();

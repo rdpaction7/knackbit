@@ -452,3 +452,13 @@ export interface ScheduledVideoLesson {
   updatedAt: unknown;
 }
 
+export type VideoServerProvider = 'b2' | 'telegram';
+
+export interface VideoServerSetting {
+  id: 'videoServer';
+  provider: VideoServerProvider;
+  telegramStreamBaseUrl: string;
+  telegramChannelId: string;
+  updatedBy: string;
+  updatedAt: unknown;
+}

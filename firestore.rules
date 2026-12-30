@@ -305,6 +305,25 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidVideoServerSetting(data) {
+      return data.keys().hasAll([
+          'id', 'provider', 'telegramStreamBaseUrl', 'telegramChannelId', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'provider', 'telegramStreamBaseUrl', 'telegramChannelId', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.id == 'videoServer' &&
+        data.provider in ['b2', 'telegram'] &&
+        data.telegramStreamBaseUrl is string &&
+        data.telegramStreamBaseUrl.size() <= 500 &&
+        (data.telegramStreamBaseUrl == '' || data.telegramStreamBaseUrl.matches('^https://.*')) &&
+        data.telegramChannelId is string &&
+        data.telegramChannelId.size() <= 64 &&
+        (data.telegramChannelId == '' || data.telegramChannelId.matches('^-?[0-9]{1,24}$')) &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidSwapRequest(data) {
       return data.keys().hasAll([
           'id', 'fromUserId', 'fromUserName', 'toUserId', 'toUserName',
@@ -2178,6 +2197,18 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(lessonId) && isAdmin();
+    }
+
+    match /platformSettings/{settingId} {
+      allow get: if settingId == 'videoServer';
+      allow list: if request.query.limit <= 10;
+      allow create, update: if settingId == 'videoServer' &&
+        isAdmin() &&
+        isValidVideoServerSetting(incoming()) &&
+        incoming().id == settingId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if settingId == 'videoServer' && isAdmin();
     }
   }
 }
