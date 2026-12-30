@@ -42,7 +42,7 @@ export function MobileNav({
   return (
     <nav
       aria-label="Mobile navigation"
-      className="fixed inset-x-0 bottom-0 z-50 border-t border-[#E2D8C8] px-1 py-1.5 md:hidden"
+      className="fixed inset-x-0 bottom-0 z-50 border-t border-[#E2D8C8] px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:hidden"
       style={{ backgroundColor: 'var(--lg-mobile-nav-bg)' }}
     >
       <div className={`mx-auto grid max-w-lg ${isAdmin ? 'grid-cols-7' : 'grid-cols-6'}`}>

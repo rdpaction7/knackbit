@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Award,
   Check,
+  ChevronDown,
   Copy,
   Paperclip,
   Plus,
@@ -446,12 +447,12 @@ export function CoursesPage({
       </header>
 
       {/* Clean Underline Tab Navigation */}
-      <div className="mt-10 flex flex-col gap-5 border-b border-[var(--lg-border)] pb-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="mt-10 flex flex-col gap-4 border-b border-[var(--lg-border)] pb-4 lg:flex-row lg:items-center lg:justify-between lg:pb-0">
         <div className="flex items-center gap-6 overflow-x-auto">
           <button
             type="button"
             onClick={() => setTab('marketplace')}
-            className={`relative shrink-0 whitespace-nowrap pb-1 text-sm font-medium transition-colors ${
+            className={`relative shrink-0 whitespace-nowrap pb-3 text-sm font-medium transition-colors ${
               tab === 'marketplace'
                 ? 'text-[var(--text-espresso)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-espresso)]'
@@ -459,13 +460,13 @@ export function CoursesPage({
           >
             Browse All
             {tab === 'marketplace' && (
-              <span className="absolute -bottom-[17px] left-0 right-0 h-[2.5px] rounded-full bg-[#00D68F]" />
+              <span className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-full bg-[#00D68F]" />
             )}
           </button>
           <button
             type="button"
             onClick={() => setTab('enrolled')}
-            className={`relative shrink-0 whitespace-nowrap pb-1 text-sm font-medium transition-colors ${
+            className={`relative shrink-0 whitespace-nowrap pb-3 text-sm font-medium transition-colors ${
               tab === 'enrolled'
                 ? 'text-[var(--text-espresso)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-espresso)]'
@@ -473,13 +474,13 @@ export function CoursesPage({
           >
             Library ({enrolledCoursesList.length})
             {tab === 'enrolled' && (
-              <span className="absolute -bottom-[17px] left-0 right-0 h-[2.5px] rounded-full bg-[#00D68F]" />
+              <span className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-full bg-[#00D68F]" />
             )}
           </button>
           <button
             type="button"
             onClick={() => setTab('manage')}
-            className={`relative shrink-0 whitespace-nowrap pb-1 text-sm font-medium transition-colors ${
+            className={`relative shrink-0 whitespace-nowrap pb-3 text-sm font-medium transition-colors ${
               tab === 'manage'
                 ? 'text-[var(--text-espresso)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-espresso)]'
@@ -487,14 +488,14 @@ export function CoursesPage({
           >
             Manage ({myCreatedCourses.length})
             {tab === 'manage' && (
-              <span className="absolute -bottom-[17px] left-0 right-0 h-[2.5px] rounded-full bg-[#00D68F]" />
+              <span className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-full bg-[#00D68F]" />
             )}
           </button>
         </div>
 
         {tab === 'marketplace' && (
-          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-            <div className="relative col-span-2 w-full sm:w-56">
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center lg:pb-2.5">
+            <div className="relative col-span-2 w-full sm:w-52">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
               <input
                 type="search"
@@ -506,40 +507,49 @@ export function CoursesPage({
               />
             </div>
 
-            <select
-              aria-label="Filter by category"
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              className="col-span-2 min-h-[40px] w-full rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-espresso)] sm:w-auto"
-            >
-              <option value="All">All categories</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.name}>{c.name}</option>
-              ))}
-            </select>
+            <div className="relative col-span-2 w-full sm:w-auto">
+              <select
+                aria-label="Filter by category"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="min-h-[40px] w-full appearance-none rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] py-1.5 pl-3.5 pr-9 text-xs font-medium text-[var(--text-espresso)] focus:outline-none sm:w-auto"
+              >
+                <option value="All">All categories</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.name}>{c.name}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+            </div>
 
-            <select
-              aria-label="Filter by price"
-              value={priceFilter}
-              onChange={(e) => setPriceFilter(e.target.value as 'all' | 'free' | 'paid')}
-              className="min-h-[40px] w-full rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-espresso)] sm:w-auto"
-            >
-              <option value="all">All prices</option>
-              <option value="free">Free</option>
-              <option value="paid">Paid</option>
-            </select>
+            <div className="relative w-full sm:w-auto">
+              <select
+                aria-label="Filter by price"
+                value={priceFilter}
+                onChange={(e) => setPriceFilter(e.target.value as 'all' | 'free' | 'paid')}
+                className="min-h-[40px] w-full appearance-none rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] py-1.5 pl-3.5 pr-9 text-xs font-medium text-[var(--text-espresso)] focus:outline-none sm:w-auto"
+              >
+                <option value="all">All prices</option>
+                <option value="free">Free</option>
+                <option value="paid">Paid</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+            </div>
 
-            <select
-              aria-label="Sort courses"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as 'newest' | 'popular' | 'price-asc' | 'price-desc')}
-              className="min-h-[40px] w-full rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-espresso)] sm:w-auto"
-            >
-              <option value="newest">Newest</option>
-              <option value="popular">Popular</option>
-              <option value="price-asc">Price: Low</option>
-              <option value="price-desc">Price: High</option>
-            </select>
+            <div className="relative w-full sm:w-auto">
+              <select
+                aria-label="Sort courses"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as 'newest' | 'popular' | 'price-asc' | 'price-desc')}
+                className="min-h-[40px] w-full appearance-none rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] py-1.5 pl-3.5 pr-9 text-xs font-medium text-[var(--text-espresso)] focus:outline-none sm:w-auto"
+              >
+                <option value="newest">Newest</option>
+                <option value="popular">Popular</option>
+                <option value="price-asc">Price: Low</option>
+                <option value="price-desc">Price: High</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+            </div>
           </div>
         )}
       </div>

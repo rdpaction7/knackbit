@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Ban,
   CalendarClock,
+  Check,
+  Clock,
+  FileVideo,
   Flag,
   Lock,
   Search,
@@ -27,9 +30,11 @@ import {
   makeRatingTargetKey,
 } from '@/src/lib/ratingsAndQuota';
 import {
+  computeScheduledLessonWindowMs,
   createSafetyReport,
   listPublicRatings,
   listVerifiedMemberBadges,
+  respondToScheduledVideoLesson,
   sendMessage,
   subscribeToConversationScheduledLessons,
   subscribeToConversations,
@@ -69,6 +74,7 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [busyInviteId, setBusyInviteId] = useState<string | null>(null);
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [mobileShowChat, setMobileShowChat] = useState(Boolean(initialConversationId));
   const [showLessonsPanel, setShowLessonsPanel] = useState(false);
@@ -142,17 +148,17 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
 
   if (!user || isDemo) {
     return (
-      <div className="mx-auto max-w-4xl px-4 py-16 text-center sm:px-6 sm:py-24">
-        <h1 className="text-4xl font-semibold tracking-[-0.03em] text-[#231B15] sm:text-5xl">
+      <div className="mx-auto max-w-4xl px-4 py-16 pb-24 text-center sm:px-6 sm:py-24">
+        <h1 className="text-4xl font-semibold tracking-[-0.03em] text-[var(--text-espresso)] sm:text-5xl">
           Direct Messages
         </h1>
-        <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[#5E5044]">
+        <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--text-umber)]">
           Sign in with your SkillSwap account for private, real-time messaging and verified-only scheduled video lessons.
         </p>
         <button
           type="button"
           onClick={onOpenAuth}
-          className="mt-7 rounded-full bg-[#231B15] px-7 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90"
+          className="mt-7 rounded-full bg-[var(--lg-cta-bg)] px-7 py-2.5 text-sm font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)]"
         >
           Sign In to Open Messages
         </button>
@@ -219,39 +225,68 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
     }
   };
 
+  const handleRespondToInvite = async (
+    lesson: ScheduledVideoLesson,
+    action: 'accept' | 'decline'
+  ) => {
+    if (!activeOther) return;
+    setBusyInviteId(lesson.id);
+    try {
+      const nextStatus = await respondToScheduledVideoLesson({
+        lesson,
+        actorUid: user.uid,
+        actorName: profile?.displayName || user.displayName || 'Member',
+        action,
+      });
+      if (action === 'decline') {
+        showToast('Lesson invite declined.', 'info');
+      } else if (nextStatus === 'scheduled') {
+        showToast('Both accepted! Lesson confirmed for its scheduled window.', 'success');
+      } else {
+        showToast(`You accepted. Waiting for ${activeOther.name} to tap Accept.`, 'info');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to respond to lesson invite.', 'error');
+    } finally {
+      setBusyInviteId(null);
+    }
+  };
+
   return (
-    <div className="mx-auto max-w-6xl px-0 sm:px-6 lg:px-8">
-      <div className="grid h-[calc(100dvh-64px)] min-h-[560px] border-t border-[#E2D8C8] sm:my-6 sm:h-[78dvh] sm:rounded-2xl sm:border md:grid-cols-12">
+    <div className="mx-auto w-full max-w-6xl min-w-0 px-0 sm:px-6 lg:px-8">
+      <div className="grid h-[calc(100dvh-124px)] min-h-[420px] w-full min-w-0 overflow-hidden border-t border-[var(--lg-border)] bg-[var(--lg-surface)] sm:my-4 sm:h-[calc(100dvh-100px)] sm:rounded-2xl sm:border md:grid-cols-12">
         {/* Left Clean Inbox Sidebar */}
         <aside
           className={`${
             mobileShowChat && activeConv ? 'hidden md:flex' : 'flex'
-          } flex-col border-b border-[#E2D8C8] md:col-span-4 md:border-b-0 md:border-r`}
+          } h-full min-w-0 flex-col overflow-hidden border-b border-[var(--lg-border)] md:col-span-4 md:border-b-0 md:border-r`}
         >
-          <div className="px-5 pb-4 pt-5">
+          <div className="shrink-0 px-4 pb-3.5 pt-4 sm:px-5">
             <div className="flex items-baseline justify-between gap-2">
-              <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[#231B15]">Messages</h1>
-              <span className="font-mono-tabular text-[11px] font-medium text-[#847566]">
+              <h1 className="text-xl font-semibold tracking-[-0.03em] text-[var(--text-espresso)] sm:text-2xl">
+                Messages
+              </h1>
+              <span className="font-mono-tabular shrink-0 text-[11px] font-medium text-[var(--text-muted)]">
                 {formatSwapQuotaDuration(remainingSwapSec)} left
               </span>
             </div>
-            <div className="relative mt-4">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#847566]" />
+            <div className="relative mt-3.5">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search threads..."
-                className="w-full rounded-full bg-[#F3EDE2] py-2 pl-9 pr-4 text-xs text-[#231B15] placeholder:text-[#847566] focus:outline-none focus:ring-1 focus:ring-[#8C6239]"
+                className="w-full min-w-0 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] py-2 pl-9 pr-4 text-xs text-[var(--text-espresso)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)]"
               />
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto px-2 pb-4">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4">
             {loadingThreads ? (
-              <div className="p-4 text-xs text-[#847566]">Loading conversations...</div>
+              <div className="p-4 text-xs text-[var(--text-muted)]">Loading conversations...</div>
             ) : filteredConvs.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#5E5044]">
+              <div className="p-6 text-center text-xs text-[var(--text-umber)]">
                 No conversations yet. Message any creator or mentor from Discover!
               </div>
             ) : (
@@ -267,8 +302,10 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                       setSelectedId(conv.id);
                       setMobileShowChat(true);
                     }}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors ${
-                      selected ? 'bg-[#F3EDE2]' : 'hover:bg-[#F3EDE2]/55'
+                    className={`flex w-full min-w-0 items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors ${
+                      selected
+                        ? 'bg-[var(--lg-surface-subtle)]'
+                        : 'hover:bg-[var(--lg-surface-hover)]'
                     }`}
                   >
                     <MemberAvatar
@@ -276,17 +313,17 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                       seed={other.uid}
                       size={40}
                       interactive={false}
-                      className="shrink-0 ring-1 ring-[#E2D8C8]"
+                      className="shrink-0 ring-1 ring-[var(--lg-border)]"
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[#231B15]">
+                      <p className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[var(--text-espresso)]">
                         <span className="truncate">{other.name}</span>
                         <MemberNameBadges
                           roleBadge={badge.roleBadge}
                           isVerified={badge.isVerified}
                         />
                       </p>
-                      <p className="mt-0.5 truncate text-xs text-[#5E5044]">
+                      <p className="mt-0.5 truncate text-xs text-[var(--text-umber)]">
                         {conv.lastMessage || 'Start your conversation'}
                       </p>
                     </div>
@@ -301,16 +338,16 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
         <section
           className={`${
             mobileShowChat && activeConv ? 'flex' : 'hidden md:flex'
-          } flex-col md:col-span-8`}
+          } h-full min-w-0 flex-col overflow-hidden md:col-span-8`}
         >
           {activeConv && activeOther ? (
             <>
-              <div className="flex flex-col gap-2.5 border-b border-[#E2D8C8] px-4 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
-                <div className="flex min-w-0 items-center gap-3">
+              <div className="flex shrink-0 flex-col gap-2.5 border-b border-[var(--lg-border)] px-3.5 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
                   <button
                     type="button"
                     onClick={() => setMobileShowChat(false)}
-                    className="shrink-0 rounded-full border border-[#E2D8C8] px-3 py-1 text-xs font-medium text-[#5E5044] md:hidden"
+                    className="min-h-[34px] shrink-0 rounded-full border border-[var(--lg-border)] px-3 py-1 text-xs font-medium text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)] md:hidden"
                   >
                     Back
                   </button>
@@ -319,11 +356,11 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                     seed={activeOther.uid}
                     size={38}
                     interactive={false}
-                    className="shrink-0 ring-1 ring-[#E2D8C8]"
+                    className="shrink-0 ring-1 ring-[var(--lg-border)]"
                   />
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <h2 className="truncate text-sm font-semibold text-[#231B15]">
+                      <h2 className="truncate text-sm font-semibold text-[var(--text-espresso)]">
                         {activeOther.name}
                       </h2>
                       <MemberNameBadges
@@ -332,18 +369,18 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                       />
                       <StarRatingBadge summary={partnerRatingSummary} />
                     </div>
-                    <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[#847566]">
+                    <p className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-[var(--text-muted)]">
                       {bothVerified ? (
                         <span className="truncate font-medium text-[var(--brand-mint-ink)]">
-                          Verified swap pair · 1–2h/day video lessons unlocked
+                          Verified swap pair · Upload &amp; schedule 1–2h/day lessons
                         </span>
                       ) : (
                         <>
-                          <Lock className="h-3 w-3 shrink-0 text-[#8C6239]" />
+                          <Lock className="h-3 w-3 shrink-0 text-[var(--brand-coral-ink)]" />
                           <span className="truncate">
                             {!selfVerified
-                              ? 'Verify your demo to unlock video swaps'
-                              : 'Partner not verified for video swaps yet'}
+                              ? 'Verify your demo to unlock video lessons'
+                              : 'Partner not verified for video lessons yet'}
                           </span>
                         </>
                       )}
@@ -353,25 +390,23 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(() => {
-                    const upcomingLessons = scheduledLessons.filter((l) => l.status === 'scheduled').length;
+                    const activeLessons = scheduledLessons.filter(
+                      (l) => l.status === 'scheduled' || l.status === 'pending_acceptance'
+                    ).length;
                     return (
                       <button
                         type="button"
                         onClick={() => {
-                          setShowLessonsPanel((v) => !v);
+                          setShowLessonsPanel(true);
                           setShowRatingPanel(false);
                         }}
-                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                          showLessonsPanel
-                            ? 'border-[#00D68F]/50 bg-[#00D68F]/14 text-[#231B15]'
-                            : 'border-[#E2D8C8] text-[#231B15] hover:bg-[#F3EDE2]'
-                        }`}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
                       >
                         <CalendarClock className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
                         <span>Lessons</span>
-                        {upcomingLessons > 0 && (
+                        {activeLessons > 0 && (
                           <span className="font-mono-tabular rounded-full bg-[#00D68F] px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#041B16]">
-                            {upcomingLessons}
+                            {activeLessons}
                           </span>
                         )}
                       </button>
@@ -379,14 +414,11 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                   })()}
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowRatingPanel((v) => !v);
-                      setShowLessonsPanel(false);
-                    }}
+                    onClick={() => setShowRatingPanel((v) => !v)}
                     className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                       showRatingPanel
-                        ? 'border-amber-500/45 bg-amber-500/14 text-[#231B15]'
-                        : 'border-[#E2D8C8] text-[#5E5044] hover:bg-[#F3EDE2] hover:text-[#231B15]'
+                        ? 'border-amber-500/45 bg-amber-500/14 text-[var(--text-espresso)]'
+                        : 'border-[var(--lg-border)] text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]'
                     }`}
                   >
                     <Star className="ss-star-color h-3.5 w-3.5" />
@@ -399,9 +431,13 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                       await toggleBlockConversation(activeConv.id, nextBlocked);
                       showToast(nextBlocked ? 'Conversation blocked.' : 'Conversation unblocked.', 'info');
                     }}
-                    className="inline-flex items-center gap-1 rounded-full border border-[#E2D8C8] px-3 py-1.5 text-xs font-medium text-[#5E5044] hover:bg-[#F3EDE2]"
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[var(--lg-border)] px-3 py-1 text-xs font-medium text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)]"
                   >
-                    {activeConv.blockedBy ? <ShieldCheck className="h-3.5 w-3.5" /> : <Ban className="h-3.5 w-3.5" />}
+                    {activeConv.blockedBy ? (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    ) : (
+                      <Ban className="h-3.5 w-3.5" />
+                    )}
                     {activeConv.blockedBy === user.uid ? 'Unblock' : 'Block'}
                   </button>
                   <button
@@ -416,7 +452,7 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                       });
                       showToast('Conversation reported to moderators.', 'success');
                     }}
-                    className="inline-flex items-center gap-1 rounded-full border border-[#E2D8C8] px-3 py-1.5 text-xs font-medium text-[#A1452C] hover:bg-[#FDF3EF]"
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[var(--lg-border)] px-3 py-1 text-xs font-medium text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)]"
                   >
                     <Flag className="h-3.5 w-3.5" />
                     Report
@@ -424,26 +460,8 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                 </div>
               </div>
 
-              {showLessonsPanel && (
-                <ScheduledLessonsPanel
-                  conversationId={activeConv.id}
-                  myUid={user.uid}
-                  myName={profile?.displayName || user.displayName || 'Member'}
-                  partnerUid={activeOther.uid}
-                  partnerName={activeOther.name}
-                  bothVerified={bothVerified}
-                  selfVerified={selfVerified}
-                  partnerVerified={partnerVerified}
-                  blocked={Boolean(activeConv.blockedBy)}
-                  quota={todayQuota}
-                  lessons={scheduledLessons}
-                  onOpenVerification={() => setShowDemoModal(true)}
-                  onClose={() => setShowLessonsPanel(false)}
-                />
-              )}
-
               {showRatingPanel && (
-                <div className="border-b border-[#E2D8C8] bg-[#F3EDE2]/45 px-5 py-4">
+                <div className="shrink-0 border-b border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-3.5 sm:px-5">
                   <RateTargetPanel
                     targetType="user"
                     targetId={activeOther.uid}
@@ -461,26 +479,160 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                 </div>
               )}
 
-              <div className="flex-1 space-y-2.5 overflow-y-auto px-5 py-6">
+              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5 sm:py-5">
                 {messages.length === 0 ? (
-                  <p className="py-14 text-center text-xs text-[#847566]">
-                    Send the first message below or open Lessons to schedule a verified video swap.
+                  <p className="py-12 text-center text-xs text-[var(--text-muted)]">
+                    Send a message below or tap Lessons to upload and schedule a one-time video lesson.
                   </p>
                 ) : (
                   messages.map((m) => {
                     const mine = m.senderId === user.uid;
                     const isVideoSwap = m.kind === 'video_swap' && Boolean(m.videoUrl);
+                    const isLessonInvite = m.kind === 'lesson_invite' && Boolean(m.lessonId);
+                    const linkedLesson = isLessonInvite
+                      ? scheduledLessons.find((l) => l.id === m.lessonId) || null
+                      : null;
+
+                    if (isLessonInvite) {
+                      const acceptedBy = linkedLesson?.acceptedBy || [];
+                      const iAccepted = acceptedBy.includes(user.uid);
+                      const isPending = linkedLesson?.status === 'pending_acceptance';
+                      const isConfirmed = linkedLesson?.status === 'scheduled';
+                      const isDeclined = linkedLesson?.status === 'declined';
+                      const isCancelled = linkedLesson?.status === 'cancelled';
+                      const isCompleted = linkedLesson?.status === 'completed';
+                      const endLabel = linkedLesson
+                        ? computeScheduledLessonWindowMs(
+                            linkedLesson.scheduledDate,
+                            linkedLesson.startTime,
+                            linkedLesson.durationMinutes
+                          ).endTimeLabel
+                        : '';
+
+                      return (
+                        <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                          <div className="w-full max-w-[92%] space-y-2.5 rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-3.5 text-xs text-[var(--text-espresso)] sm:max-w-[78%]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--brand-mint-ink)]">
+                                <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                                Lesson Invite
+                              </span>
+                              <span className="font-mono-tabular text-[11px] font-medium text-[var(--text-muted)]">
+                                {linkedLesson
+                                  ? `${acceptedBy.length}/2 accepted`
+                                  : 'Check Lessons'}
+                              </span>
+                            </div>
+
+                            <p className="text-sm font-semibold leading-snug text-[var(--text-espresso)]">
+                              {linkedLesson?.topic || m.swapTopic || 'Scheduled Lesson'}
+                            </p>
+
+                            {linkedLesson ? (
+                              <>
+                                <div className="font-mono-tabular flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-umber)]">
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock className="h-3 w-3 text-[var(--text-muted)]" />
+                                    {linkedLesson.scheduledDate} · {linkedLesson.startTime}–{endLabel}
+                                  </span>
+                                  <span>· {linkedLesson.durationMinutes} min</span>
+                                  <span>· Runs once</span>
+                                </div>
+
+                                {linkedLesson.videoFilename && (
+                                  <p className="inline-flex max-w-full items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                                    <FileVideo className="h-3 w-3 shrink-0" />
+                                    <span className="truncate">{linkedLesson.videoFilename}</span>
+                                  </p>
+                                )}
+
+                                {linkedLesson.notes && (
+                                  <p className="text-[11px] leading-relaxed text-[var(--text-umber)]">
+                                    {linkedLesson.notes}
+                                  </p>
+                                )}
+
+                                <div className="flex flex-wrap items-center gap-2 pt-1">
+                                  {isPending && !iAccepted && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={busyInviteId === linkedLesson.id}
+                                        onClick={() => void handleRespondToInvite(linkedLesson, 'accept')}
+                                        className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[#00D68F] px-4 py-1.5 text-xs font-semibold text-[#041B16] transition-opacity hover:opacity-90 disabled:opacity-50"
+                                      >
+                                        <Check className="h-3.5 w-3.5" />
+                                        Accept
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyInviteId === linkedLesson.id}
+                                        onClick={() => void handleRespondToInvite(linkedLesson, 'decline')}
+                                        className="min-h-[36px] rounded-full border border-[var(--lg-border)] px-3.5 py-1.5 text-xs font-medium text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)] disabled:opacity-50"
+                                      >
+                                        Decline
+                                      </button>
+                                    </>
+                                  )}
+
+                                  {isPending && iAccepted && (
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-umber)]">
+                                      <ShieldCheck className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+                                      You accepted · Waiting for {activeOther.name} to tap Accept
+                                    </span>
+                                  )}
+
+                                  {isConfirmed && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setShowLessonsPanel(true)}
+                                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-4 py-1 text-xs font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
+                                    >
+                                      <CalendarClock className="h-3.5 w-3.5" />
+                                      Both Accepted · Open Lesson
+                                    </button>
+                                  )}
+
+                                  {isDeclined && (
+                                    <span className="text-[11px] font-semibold text-[var(--lg-danger-text)]">
+                                      Invite declined
+                                    </span>
+                                  )}
+
+                                  {isCancelled && (
+                                    <span className="text-[11px] font-semibold text-[var(--lg-danger-text)]">
+                                      Lesson cancelled
+                                    </span>
+                                  )}
+
+                                  {isCompleted && (
+                                    <span className="text-[11px] font-semibold text-[var(--lg-success-text)]">
+                                      Lesson completed
+                                    </span>
+                                  )}
+                                </div>
+                              </>
+                            ) : (
+                              <p className="text-[11px] leading-relaxed text-[var(--text-umber)]">
+                                {m.text}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+
                     return (
                       <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                         <div
-                          className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed sm:max-w-[74%] ${
+                          className={`max-w-[88%] break-words rounded-2xl px-4 py-2.5 text-sm leading-relaxed sm:max-w-[74%] ${
                             isVideoSwap
                               ? mine
-                                ? 'border border-[#00D68F]/30 bg-[#231B15] text-[#FAF7F2]'
-                                : 'border border-[#E2D8C8] bg-[#FFFDF9] text-[#231B15]'
+                                ? 'border border-[#00D68F]/35 bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)]'
+                                : 'border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
                               : mine
-                              ? 'bg-[#231B15] text-[#FAF7F2]'
-                              : 'bg-[#F3EDE2] text-[#231B15]'
+                              ? 'bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)]'
+                              : 'bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
                           }`}
                         >
                           {isVideoSwap && m.videoUrl ? (
@@ -510,7 +662,10 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                 <div ref={bottomRef} />
               </div>
 
-              <form onSubmit={handleSend} className="flex items-center gap-2.5 border-t border-[#E2D8C8] px-4 py-3.5 sm:px-5">
+              <form
+                onSubmit={handleSend}
+                className="flex min-w-0 shrink-0 items-center gap-2 border-t border-[var(--lg-border)] bg-[var(--lg-surface)] px-3.5 py-3 sm:gap-2.5 sm:px-5"
+              >
                 <input
                   type="text"
                   maxLength={2000}
@@ -518,13 +673,13 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder={activeConv.blockedBy ? 'Conversation is blocked' : 'Message...'}
-                  className="min-h-[42px] flex-1 rounded-full bg-[#F3EDE2] px-4 py-2 text-sm text-[#231B15] placeholder:text-[#847566] focus:outline-none focus:ring-1 focus:ring-[#8C6239] disabled:opacity-50"
+                  className="min-h-[42px] min-w-0 flex-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-2 text-sm text-[var(--text-espresso)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)] disabled:opacity-50"
                 />
                 <button
                   type="submit"
                   disabled={sending || !draft.trim() || Boolean(activeConv.blockedBy)}
                   aria-label="Send message"
-                  className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-full bg-[#231B15] px-5 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-45"
+                  className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-4 py-2 text-sm font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45 sm:px-5"
                 >
                   <Send className="h-3.5 w-3.5" />
                   Send
@@ -532,12 +687,34 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
               </form>
             </>
           ) : (
-            <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-[#847566]">
+            <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-[var(--text-muted)]">
               Select a conversation to read messages or schedule a verified video lesson.
             </div>
           )}
         </section>
       </div>
+
+      {activeConv && activeOther && (
+        <ScheduledLessonsPanel
+          open={showLessonsPanel}
+          conversationId={activeConv.id}
+          myUid={user.uid}
+          myName={profile?.displayName || user.displayName || 'Member'}
+          partnerUid={activeOther.uid}
+          partnerName={activeOther.name}
+          bothVerified={bothVerified}
+          selfVerified={selfVerified}
+          partnerVerified={partnerVerified}
+          blocked={Boolean(activeConv.blockedBy)}
+          quota={todayQuota}
+          lessons={scheduledLessons}
+          onOpenVerification={() => {
+            setShowLessonsPanel(false);
+            setShowDemoModal(true);
+          }}
+          onClose={() => setShowLessonsPanel(false)}
+        />
+      )}
 
       <SkillDemoVerificationModal
         open={showDemoModal}
@@ -547,4 +724,3 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
     </div>
   );
 }
-

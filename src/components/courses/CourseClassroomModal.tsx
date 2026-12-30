@@ -811,7 +811,7 @@ export function CourseClassroomModal({
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-umber)]">
                 <span>By {course.creatorName}</span>
                 {canInspectCourseId && (
-                  <>
+                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
                     <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
                     <button
                       type="button"
@@ -826,19 +826,19 @@ export function CourseClassroomModal({
                       )}
                       <span>{course.id}</span>
                     </button>
-                  </>
+                  </span>
                 )}
                 {approvedByFromDesc && (
-                  <>
+                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
                     <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
                     <span className="text-[var(--lg-success-text)]">Verified by {approvedByFromDesc}</span>
-                  </>
+                  </span>
                 )}
                 {canAccessAll && (
-                  <>
+                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
                     <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
                     <span className="font-medium text-[var(--brand-mint-ink)]">Unlocked</span>
-                  </>
+                  </span>
                 )}
               </div>
             </div>
@@ -1321,7 +1321,9 @@ export function CourseClassroomModal({
                     Curriculum
                   </h3>
                   <span className="font-mono-tabular text-xs text-[var(--text-muted)]">
-                    {canTrackCompletion ? `${completedCount}/${lessons.length} done` : `${lessons.length} lessons`}
+                    {canTrackCompletion
+                      ? `${completedCount}/${lessons.length} done`
+                      : `${lessons.length} ${lessons.length === 1 ? 'lesson' : 'lessons'}`}
                   </span>
                 </div>
 

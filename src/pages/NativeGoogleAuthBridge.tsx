@@ -8,6 +8,8 @@ import {
   type UserCredential,
 } from 'firebase/auth';
 import { auth } from '@/src/lib/firebase';
+import { SkillSwapMark } from '@/src/components/ui/BrandMark';
+import { useUiSettings } from '@/src/contexts/UiSettingsContext';
 
 function validateGmailOnly(emailVal: string): string {
   const clean = emailVal.trim().toLowerCase();
@@ -22,6 +24,7 @@ function validateGmailOnly(emailVal: string): string {
 }
 
 export function NativeGoogleAuthBridge() {
+  const { isDark } = useUiSettings();
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [returnUrl, setReturnUrl] = useState<string | null>(null);
@@ -99,15 +102,10 @@ export function NativeGoogleAuthBridge() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center px-4 py-10 text-[#231B15]">
       <div className="lg-modal w-full max-w-md p-7 text-center sm:p-8">
-        <img
-          src="/favicon.png"
-          alt="SkillSwap Logo"
-          width={64}
-          height={64}
-          decoding="async"
-          className="mx-auto h-16 w-16 rounded-2xl border border-[#E2D8C8] object-cover shadow-sm"
-        />
-        <h1 className="mt-4 font-serif-display text-2xl font-semibold text-[#231B15]">
+        <div className="flex justify-center">
+          <SkillSwapMark size={52} tone={isDark ? 'dark' : 'light'} />
+        </div>
+        <h1 className="mt-4 font-serif-display text-2xl font-semibold text-[var(--text-espresso)]">
           Sign in to SkillSwap
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-[#5E5044]">

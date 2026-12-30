@@ -856,7 +856,7 @@ html[data-theme="dark"] .bg-\[\#231B15\].text-white {
 }
 
 /* Crisp Form Inputs */
-input:not([type="range"]),
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]),
 textarea,
 select {
   background-color: var(--lg-input-bg) !important;
@@ -877,8 +877,8 @@ select:focus {
   box-shadow: 0 0 0 3px rgba(0, 214, 143, 0.20);
 }
 
-/* Solid-surface crisp header (no Glass mode) */
-header {
+/* Solid-surface crisp top sticky header (do not leak onto <main> masthead headers) */
+header.sticky.top-0 {
   background-color: var(--lg-header-bg) !important;
 }
 

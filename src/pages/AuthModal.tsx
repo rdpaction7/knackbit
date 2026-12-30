@@ -4,6 +4,8 @@ import { X } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
 import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
+import { SkillSwapMark } from '@/src/components/ui/BrandMark';
+import { useUiSettings } from '@/src/contexts/UiSettingsContext';
 
 interface AuthModalProps {
   open: boolean;
@@ -15,6 +17,7 @@ type AuthTab = 'signin' | 'signup' | 'reset';
 export function AuthModal({ open, onClose }: AuthModalProps) {
   const { signInWithEmail, signUpWithEmail, signInWithGoogle, sendPasswordReset } = useAuth();
   const { showToast } = useToast();
+  const { isDark } = useUiSettings();
 
   const [tab, setTab] = useState<AuthTab>('signin');
   const [email, setEmail] = useState('');
@@ -97,16 +100,9 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
         </button>
 
         <div className="flex items-center gap-3 pr-8">
-          <img
-            src="/favicon.png"
-            alt="SkillSwap Logo"
-            width={44}
-            height={44}
-            decoding="async"
-            className="h-11 w-11 shrink-0 rounded-full border border-[#E2D8C8] object-cover shadow-xs"
-          />
+          <SkillSwapMark size={36} tone={isDark ? 'dark' : 'light'} />
           <div>
-            <h2 id="auth-modal-title" className="font-serif-display text-2xl font-semibold text-[#231B15]">
+            <h2 id="auth-modal-title" className="font-serif-display text-2xl font-semibold text-[var(--text-espresso)]">
               {tab === 'signup' ? 'Join SkillSwap' : tab === 'reset' ? 'Reset Password' : 'Sign in to SkillSwap'}
             </h2>
           </div>

@@ -5228,6 +5228,22 @@ export function subscribeToConversationScheduledLessons(
   );
 }
 
+export function computeScheduledLessonWindowMs(
+  scheduledDate: string,
+  startTime: string,
+  durationMinutes: number
+): { startsAtMs: number; endsAtMs: number; endTimeLabel: string } {
+  const [y, m, d] = scheduledDate.split('-').map((n) => Number(n));
+  const [hh, mm] = startTime.split(':').map((n) => Number(n));
+  const startDt = new Date(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0, 0);
+  const startsAtMs = startDt.getTime();
+  const safeDur = Math.max(15, Math.min(120, Math.round(Number(durationMinutes || 60))));
+  const endsAtMs = startsAtMs + safeDur * 60_000;
+  const endDt = new Date(endsAtMs);
+  const endTimeLabel = `${String(endDt.getHours()).padStart(2, '0')}:${String(endDt.getMinutes()).padStart(2, '0')}`;
+  return { startsAtMs, endsAtMs, endTimeLabel };
+}
+
 export async function createScheduledVideoLesson(params: {
   conversationId: string;
   proposedBy: string;
@@ -5239,7 +5255,9 @@ export async function createScheduledVideoLesson(params: {
   scheduledDate: string;
   startTime: string;
   durationMinutes: number;
-  videoLink?: string;
+  videoUrl: string;
+  videoKey: string;
+  videoFilename: string;
 }): Promise<string> {
   const firestore = requireDb();
   const cleanTopic = clampStr(params.topic, 120);
@@ -5253,15 +5271,25 @@ export async function createScheduledVideoLesson(params: {
     throw new Error('Please choose a valid start time.');
   }
   const durationMinutes = Math.max(15, Math.min(120, Math.round(Number(params.durationMinutes || 60))));
-  const cleanLink = clampStr(params.videoLink || '', 500);
-  if (cleanLink && !/^https:\/\/.+/i.test(cleanLink)) {
-    throw new Error('Optional meeting/video link must start with https://');
+  const cleanVideoUrl = clampStr(params.videoUrl || '', 1000);
+  const cleanVideoKey = clampStr(params.videoKey || '', 300);
+  const cleanVideoFilename = clampStr(params.videoFilename || 'lesson.mp4', 255);
+  if (!cleanVideoUrl.startsWith('/api/tigris/presign-download?key=') || !cleanVideoKey) {
+    throw new Error('Please upload your lesson video before sending the invite.');
+  }
+  const { startsAtMs, endsAtMs, endTimeLabel } = computeScheduledLessonWindowMs(
+    params.scheduledDate,
+    params.startTime,
+    durationMinutes
+  );
+  if (!Number.isFinite(startsAtMs) || !Number.isFinite(endsAtMs) || endsAtMs <= startsAtMs) {
+    throw new Error('Invalid lesson start/end time window.');
   }
   const cleanNotes = clampStr(params.notes || '', 500);
   const lessonId = makeId('lesson');
   const msgId = makeId('msg');
   const notifId = makeId('notif');
-  const summaryText = `Scheduled video lesson: "${cleanTopic}" on ${params.scheduledDate} at ${params.startTime} (${durationMinutes} min)${cleanLink ? ` · Link attached` : ''}`;
+  const summaryText = `Lesson invite: "${cleanTopic}" · ${params.scheduledDate} ${params.startTime}–${endTimeLabel} (${durationMinutes} min, runs once). Tap Accept to confirm.`;
 
   try {
     const batch = writeBatch(firestore);
@@ -5278,8 +5306,16 @@ export async function createScheduledVideoLesson(params: {
       scheduledDate: params.scheduledDate,
       startTime: params.startTime,
       durationMinutes,
-      videoLink: cleanLink,
-      status: 'scheduled',
+      videoLink: '',
+      videoUrl: cleanVideoUrl,
+      videoKey: cleanVideoKey,
+      videoFilename: cleanVideoFilename,
+      startsAtMs: Math.round(startsAtMs),
+      endsAtMs: Math.round(endsAtMs),
+      runOnce: true,
+      acceptedBy: [params.proposedBy],
+      videoPlayedBy: [],
+      status: 'pending_acceptance',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -5287,6 +5323,9 @@ export async function createScheduledVideoLesson(params: {
       id: msgId,
       conversationId: params.conversationId,
       senderId: params.proposedBy,
+      kind: 'lesson_invite',
+      lessonId,
+      swapTopic: cleanTopic,
       text: clampStr(summaryText, 2000),
       createdAt: serverTimestamp(),
     });
@@ -5299,7 +5338,7 @@ export async function createScheduledVideoLesson(params: {
       id: notifId,
       userId: params.partnerId,
       type: 'message',
-      title: `Video lesson scheduled by ${clampStr(params.proposedByName, 40)}`,
+      title: `Lesson invite from ${clampStr(params.proposedByName, 40)}`,
       body: clampStr(summaryText, 120),
       read: false,
       relatedId: params.conversationId,
@@ -5309,6 +5348,96 @@ export async function createScheduledVideoLesson(params: {
     return lessonId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `scheduledVideoLessons/${lessonId}`);
+  }
+}
+
+export async function respondToScheduledVideoLesson(params: {
+  lesson: ScheduledVideoLesson;
+  actorUid: string;
+  actorName: string;
+  action: 'accept' | 'decline';
+}): Promise<'pending_acceptance' | 'scheduled' | 'declined'> {
+  const firestore = requireDb();
+  const ref = doc(firestore, 'scheduledVideoLessons', params.lesson.id);
+  const existingAccepted = Array.isArray(params.lesson.acceptedBy) ? params.lesson.acceptedBy : [];
+  const nextAccepted = existingAccepted.includes(params.actorUid)
+    ? existingAccepted
+    : [...existingAccepted, params.actorUid].filter((uid) =>
+        params.lesson.participantIds.includes(uid)
+      );
+
+  const bothAccepted = params.lesson.participantIds.every((uid) => nextAccepted.includes(uid));
+  const nextStatus: ScheduledVideoLessonStatus =
+    params.action === 'decline'
+      ? 'declined'
+      : bothAccepted
+      ? 'scheduled'
+      : 'pending_acceptance';
+
+  const { endTimeLabel } = computeScheduledLessonWindowMs(
+    params.lesson.scheduledDate,
+    params.lesson.startTime,
+    params.lesson.durationMinutes
+  );
+
+  const statusText =
+    params.action === 'decline'
+      ? `${clampStr(params.actorName, 40) || 'Member'} declined lesson "${params.lesson.topic}".`
+      : bothAccepted
+      ? `Both accepted! Lesson "${params.lesson.topic}" is confirmed for ${params.lesson.scheduledDate}, ${params.lesson.startTime}–${endTimeLabel} (runs once).`
+      : `${clampStr(params.actorName, 40) || 'Member'} accepted lesson "${params.lesson.topic}". Waiting for the other participant to accept.`;
+
+  try {
+    const batch = writeBatch(firestore);
+    const updatePayload: Record<string, unknown> = {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    };
+    if (params.action === 'accept') {
+      updatePayload.acceptedBy = nextAccepted;
+    }
+    batch.update(ref, updatePayload);
+
+    const msgId = makeId('msg');
+    batch.set(doc(firestore, 'conversations', params.lesson.conversationId, 'messages', msgId), {
+      id: msgId,
+      conversationId: params.lesson.conversationId,
+      senderId: params.actorUid,
+      text: clampStr(statusText, 2000),
+      createdAt: serverTimestamp(),
+    });
+    batch.update(doc(firestore, 'conversations', params.lesson.conversationId), {
+      lastMessage: clampStr(statusText, 500),
+      lastSenderId: params.actorUid,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return nextStatus;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `scheduledVideoLessons/${params.lesson.id}`);
+  }
+}
+
+export async function markScheduledVideoLessonPlayed(params: {
+  lesson: ScheduledVideoLesson;
+  actorUid: string;
+}): Promise<void> {
+  const firestore = requireDb();
+  const existingPlayed = Array.isArray(params.lesson.videoPlayedBy)
+    ? params.lesson.videoPlayedBy
+    : [];
+  if (existingPlayed.includes(params.actorUid)) return;
+  const nextPlayed = [...existingPlayed, params.actorUid].filter((uid) =>
+    params.lesson.participantIds.includes(uid)
+  );
+  const ref = doc(firestore, 'scheduledVideoLessons', params.lesson.id);
+  try {
+    await updateDoc(ref, {
+      videoPlayedBy: nextPlayed,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `scheduledVideoLessons/${params.lesson.id}`);
   }
 }
 
@@ -5335,6 +5464,7 @@ export async function updateScheduledVideoLessonStatus(params: {
     handleFirestoreError(error, OperationType.UPDATE, `scheduledVideoLessons/${params.lesson.id}`);
   }
 }
+
 
 
 

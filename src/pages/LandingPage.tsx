@@ -67,7 +67,7 @@ export function LandingPage({
   };
 
   return (
-    <div className="w-full">
+    <div className="w-full pb-24 md:pb-12">
       {/* Chapter 1: Unmistakable SkillSwap Hero (Pine · Mint · Coral on Studio White) */}
       <section className="mx-auto max-w-6xl px-5 pb-14 pt-14 text-center sm:px-8 sm:pt-20 lg:pt-24">
         <div className="flex justify-center">

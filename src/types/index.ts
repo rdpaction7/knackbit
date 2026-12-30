@@ -92,7 +92,8 @@ export interface ChatMessage {
   conversationId: string;
   senderId: string;
   text: string;
-  kind?: 'text' | 'video_swap';
+  kind?: 'text' | 'video_swap' | 'lesson_invite';
+  lessonId?: string;
   videoUrl?: string;
   videoKey?: string;
   videoFilename?: string;
@@ -431,7 +432,12 @@ export interface RatingSummary {
   breakdown: [number, number, number, number, number];
 }
 
-export type ScheduledVideoLessonStatus = 'scheduled' | 'completed' | 'cancelled';
+export type ScheduledVideoLessonStatus =
+  | 'pending_acceptance'
+  | 'scheduled'
+  | 'completed'
+  | 'cancelled'
+  | 'declined';
 
 export interface ScheduledVideoLesson {
   id: string;
@@ -446,7 +452,15 @@ export interface ScheduledVideoLesson {
   scheduledDate: string; // YYYY-MM-DD
   startTime: string; // HH:MM
   durationMinutes: number; // 15..120
-  videoLink: string; // '' or https://...
+  videoLink: string; // legacy field ('' for uploaded lessons)
+  videoUrl?: string; // /api/tigris/presign-download?key=...
+  videoKey?: string; // swap-videos/{conversationId}/...
+  videoFilename?: string;
+  startsAtMs?: number;
+  endsAtMs?: number;
+  runOnce?: boolean;
+  acceptedBy?: string[];
+  videoPlayedBy?: string[];
   status: ScheduledVideoLessonStatus;
   createdAt: unknown;
   updatedAt: unknown;

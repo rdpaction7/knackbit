@@ -24,7 +24,6 @@ import {
 import { applyPageSeo } from '@/src/lib/seo';
 import { TopNav, type AppPage } from '@/src/components/layout/TopNav';
 import { MobileNav } from '@/src/components/layout/MobileNav';
-import { Footer } from '@/src/components/layout/Footer';
 import { LandingPage } from '@/src/pages/LandingPage';
 import {
   adminSubscribePendingCourseChanges,
@@ -81,9 +80,6 @@ export function prefetchPage(page: AppPage): void {
 const AuthModal = lazy(() => import('@/src/pages/AuthModal').then((m) => ({ default: m.AuthModal })));
 const NativeGoogleAuthBridge = lazy(() =>
   import('@/src/pages/NativeGoogleAuthBridge').then((m) => ({ default: m.NativeGoogleAuthBridge }))
-);
-const DisplaySettingsModal = lazy(() =>
-  import('@/src/components/ui/DisplaySettingsPanel').then((m) => ({ default: m.DisplaySettingsModal }))
 );
 const DiscoverPage = lazy(() => loadDiscoverPage().then((m) => ({ default: m.DiscoverPage })));
 const CoursesPage = lazy(() => loadCoursesPage().then((m) => ({ default: m.CoursesPage })));
@@ -180,7 +176,6 @@ function SkillSwapShell() {
       return false;
     }
   });
-  const [displaySettingsOpen, setDisplaySettingsOpen] = useState(false);
   const [featuredCourses, setFeaturedCourses] = useState<Course[]>([]);
   const [initialCourse, setInitialCourse] = useState<Course | null>(null);
   const [initialConversationId, setInitialConversationId] = useState<string | null>(null);
@@ -527,12 +522,6 @@ function SkillSwapShell() {
         </div>
       </main>
 
-      <Footer
-        onNavigate={navigateTo}
-        onOpenDisplaySettings={() => setDisplaySettingsOpen(true)}
-        onOpenApkPopup={() => setManualApkPopupOpen(true)}
-        isAdmin={isAdmin}
-      />
       <MobileNav
         activePage={activePage}
         onNavigate={navigateTo}
@@ -546,15 +535,6 @@ function SkillSwapShell() {
         </Suspense>
       )}
       <EmailVerificationModal />
-      {displaySettingsOpen && (
-        <Suspense fallback={null}>
-          <DisplaySettingsModal
-            open={displaySettingsOpen}
-            onClose={() => setDisplaySettingsOpen(false)}
-            onNavigate={navigateTo}
-          />
-        </Suspense>
-      )}
       <CreditPopup open={creditOpen} onClose={() => setCreditOpen(false)} />
       {/* Browser-only APK prompt: strictly after Credits modal closes and before Announcement popup */}
       <ApkDownloadPopup open={showApkPopup} onClose={handleDismissApkPopup} />

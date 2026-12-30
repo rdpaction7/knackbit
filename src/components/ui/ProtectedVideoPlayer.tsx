@@ -24,6 +24,8 @@ export interface ProtectedVideoPlayerProps {
   title?: string;
   viewerLabel?: string;
   compact?: boolean;
+  onFirstPlay?: () => void;
+  onEnded?: () => void;
 }
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
@@ -127,11 +129,14 @@ export function ProtectedVideoPlayer({
   poster,
   title,
   compact = false,
+  onFirstPlay,
+  onEnded,
 }: ProtectedVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hideTimerRef = useRef<number | null>(null);
   const pendingRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
+  const reportedPlayRef = useRef(false);
 
   const [hasStarted, setHasStarted] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -228,6 +233,7 @@ export function ProtectedVideoPlayer({
     isScrubbingRef.current = false;
     scrubPreviewRef.current = null;
     pendingRestoreRef.current = null;
+    reportedPlayRef.current = false;
   }, [src]);
 
   useEffect(() => {
@@ -515,7 +521,7 @@ export function ProtectedVideoPlayer({
 
   const wrapperClasses = isTheaterExpanded
     ? 'video-theater-active fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-black no-media-save'
-    : 'relative w-full overflow-hidden rounded-2xl border border-[var(--lg-border)] bg-black shadow-sm no-media-save';
+    : 'relative w-full overflow-hidden rounded-xl bg-black ring-1 ring-black/10 dark:ring-white/10 no-media-save';
 
   const stageSizeClasses =
     isFullscreen || isTheaterExpanded
@@ -597,6 +603,10 @@ export function ProtectedVideoPlayer({
             setHasStarted(true);
             setIsPlaying(true);
             setIsBuffering(false);
+            if (!reportedPlayRef.current) {
+              reportedPlayRef.current = true;
+              onFirstPlay?.();
+            }
           }}
           onPause={() => {
             setIsPlaying(false);
@@ -607,6 +617,7 @@ export function ProtectedVideoPlayer({
           onEnded={() => {
             setIsPlaying(false);
             setControlsVisible(true);
+            onEnded?.();
           }}
           onError={() => {
             setIsBuffering(false);
@@ -616,11 +627,11 @@ export function ProtectedVideoPlayer({
           className="no-media-save h-full w-full object-contain"
         />
 
-        {/* Protective anti-context-menu / anti-drag glass shield */}
+        {/* Protective anti-context-menu / anti-drag surface */}
         <div
           role="button"
           tabIndex={-1}
-          aria-label={!hasStarted ? 'Tap to Play' : isPlaying ? 'Pause video' : 'Play video'}
+          aria-label={!hasStarted ? 'Play video' : isPlaying ? 'Pause video' : 'Play video'}
           onClick={handleSurfaceClick}
           onDoubleClick={() => void handleToggleFullscreen()}
           onContextMenu={blockContextAndDrag}
@@ -628,60 +639,47 @@ export function ProtectedVideoPlayer({
           className="no-media-save absolute inset-0 z-10 cursor-pointer"
         />
 
-        {/* Initial "Tap to Play" Curtain (Image 4 Style) */}
+        {/* Minimalistic Start Play Overlay */}
         {!hasStarted && !mediaError && !activeAuth.error && (
           <button
             type="button"
             disabled={activeAuth.loading || !activeSourceUrl}
             onClick={() => void togglePlay()}
             onContextMenu={blockContextAndDrag}
-            className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-gradient-to-b from-black/80 via-black/75 to-black/85 px-4 text-center transition-colors hover:bg-black/70 disabled:cursor-wait"
+            aria-label={activeAuth.loading ? 'Unlocking video' : 'Play video'}
+            className="group absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/35 px-4 transition-colors hover:bg-black/25 disabled:cursor-wait"
           >
-            <div className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-white/55 bg-white/10 text-white shadow-lg transition-transform hover:scale-105">
+            <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/25 bg-black/55 text-white backdrop-blur-sm transition-transform duration-150 group-hover:scale-105 sm:h-14 sm:w-14">
               {activeAuth.loading ? (
-                <Loader2 className="h-7 w-7 animate-spin text-white" />
+                <Loader2 className="h-5 w-5 animate-spin text-white" />
               ) : (
-                <Play className="ml-1 h-7 w-7 fill-white/90 text-white" />
+                <Play className="ml-0.5 h-5 w-5 fill-white text-white sm:h-6 sm:w-6" />
               )}
-            </div>
-            <span className="mt-4 text-xl font-bold tracking-tight text-white sm:text-2xl">
-              {activeAuth.loading ? 'Unlocking Video...' : 'Tap to Play'}
             </span>
-            <span className="mt-1 text-xs font-normal text-white/65">
-              {activeAuth.loading ? 'Authorizing private stream' : 'Start watching'}
-            </span>
+            {activeAuth.loading && (
+              <span className="mt-2.5 text-[11px] font-medium tracking-wide text-white/75">
+                Loading video...
+              </span>
+            )}
           </button>
         )}
 
-        {/* Top-Right Quality Readout inside HUD ("Quality: Auto [360p]") */}
-        {hasStarted && !mediaError && !activeAuth.error && (
+        {/* Quiet Title Header (Fullscreen / Theater only) */}
+        {hasStarted && !mediaError && !activeAuth.error && (isFullscreen || isTheaterExpanded) && title && (
           <div
-            className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 bg-gradient-to-b from-black/70 via-black/25 to-transparent px-3.5 py-2.5 transition-opacity duration-200 ${
+            className={`pointer-events-none absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/65 to-transparent px-4 py-3 transition-opacity duration-200 ${
               hudShowing ? 'opacity-100' : 'opacity-0'
             }`}
           >
-            <div className="flex min-w-0 items-center gap-2">
-              {(isFullscreen || isTheaterExpanded) && title && (
-                <p className="truncate text-xs font-medium text-white/90">{title}</p>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-white drop-shadow-xs">
-              <span>Quality:</span>
-              <span className="font-semibold">
-                {qualityId === 'auto' ? 'Auto' : qualityId}
-              </span>
-              <span className="rounded-md bg-[#00D68F] px-1.5 py-0.5 font-mono-tabular text-[11px] font-bold leading-none text-[#041B16]">
-                {activeResolutionBadge}
-              </span>
-            </div>
+            <p className="truncate text-xs font-medium text-white/90">{title}</p>
           </div>
         )}
 
-        {/* Center Error / Buffering / Rewind 10 - Play/Pause - Forward 10 Overlay */}
+        {/* Minimal Center State (Error, Buffering, or Quiet Paused Play) */}
         {mediaError || activeAuth.error ? (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/85 px-4 text-center">
-            <AlertCircle className="h-8 w-8 text-[#FF5A36]" />
-            <p className="mt-2 max-w-xs text-xs text-white">{mediaError || activeAuth.error}</p>
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/80 px-4 text-center">
+            <AlertCircle className="h-6 w-6 text-[#FF5A36]" />
+            <p className="mt-2 max-w-xs text-xs text-white/85">{mediaError || activeAuth.error}</p>
             {!activeAuth.unauthenticated && (
               <button
                 type="button"
@@ -689,69 +687,43 @@ export function ProtectedVideoPlayer({
                   setMediaError(null);
                   videoRef.current?.load();
                 }}
-                className="mt-3 rounded-full bg-[#00D68F] px-5 py-2 text-xs font-semibold text-[#041B16] hover:bg-[#2EE4A6]"
+                className="mt-3 rounded-full bg-white/15 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/25"
               >
-                Retry Video
+                Retry
               </button>
             )}
           </div>
         ) : hasStarted && isBuffering ? (
           <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-            <Loader2 className="h-10 w-10 animate-spin text-white drop-shadow-md" />
+            <Loader2 className="h-7 w-7 animate-spin text-white/90" />
           </div>
-        ) : hasStarted && hudShowing ? (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center gap-10 sm:gap-14"
-          >
+        ) : hasStarted && !isPlaying && !isScrubbing ? (
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
             <button
               type="button"
-              onClick={() => seekBy(-10)}
-              aria-label="Rewind 10 seconds"
-              className={`pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full text-white/95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)] transition-transform hover:scale-110 active:scale-95 ${
-                isFullscreen || isTheaterExpanded ? 'hidden' : 'sm:hidden'
-              }`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void togglePlay();
+              }}
+              aria-label="Resume video"
+              className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white backdrop-blur-sm transition-transform hover:scale-105 active:scale-95"
             >
-              <SkipBack10Icon className="h-8 w-8" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void togglePlay()}
-              aria-label={isPlaying ? 'Pause video' : 'Play video'}
-              className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-full text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.85)] transition-transform hover:scale-110 active:scale-95"
-            >
-              {isPlaying ? (
-                <Pause className="h-10 w-10 fill-white text-white" />
-              ) : (
-                <Play className="ml-1 h-11 w-11 fill-white text-white" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => seekBy(10)}
-              aria-label="Forward 10 seconds"
-              className={`pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full text-white/95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)] transition-transform hover:scale-110 active:scale-95 ${
-                isFullscreen || isTheaterExpanded ? 'hidden' : 'sm:hidden'
-              }`}
-            >
-              <SkipForward10Icon className="h-8 w-8" />
+              <Play className="ml-0.5 h-5 w-5 fill-white text-white" />
             </button>
           </div>
         ) : null}
 
-        {/* Bottom Scrubber + Control Bar (NO CC, NO PiP, NO Servers) */}
+        {/* Minimal Bottom Scrubber + Control Bar */}
         {hasStarted && (
           <div
             onClick={(e) => e.stopPropagation()}
             onContextMenu={blockContextAndDrag}
-            className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black via-black/85 to-transparent pt-3 transition-opacity duration-200 ${
+            className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/85 via-black/40 to-transparent pt-6 transition-opacity duration-200 ${
               hudShowing ? 'opacity-100' : 'pointer-events-none opacity-0'
             }`}
           >
-            {/* Full-Width Scrubber Track with Pointer-Capture Touch/Mouse Sliding */}
-            <div className="px-2 sm:px-3">
+            {/* Slim Scrubber Track */}
+            <div className="px-3">
               <div
                 ref={scrubberTrackRef}
                 role="slider"
@@ -775,18 +747,18 @@ export function ProtectedVideoPlayer({
                     seekBy(5);
                   }
                 }}
-                className="group relative flex h-8 w-full touch-none select-none cursor-pointer items-center focus:outline-none"
+                className="group relative flex h-6 w-full touch-none select-none cursor-pointer items-center focus:outline-none"
               >
                 <div
-                  className={`relative w-full overflow-hidden rounded-full bg-white/25 transition-all ${
-                    isScrubbing ? 'h-1.5' : 'h-1 group-hover:h-1.5'
+                  className={`relative w-full overflow-hidden rounded-full bg-white/25 transition-all duration-150 ${
+                    isScrubbing ? 'h-[5px]' : 'h-[3px] group-hover:h-[5px]'
                   }`}
                 >
                   <progress
                     max={duration || 1}
                     value={bufferedEnd}
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 h-full w-full [&::-moz-progress-bar]:bg-white/35 [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-white/35"
+                    className="pointer-events-none absolute inset-0 h-full w-full [&::-moz-progress-bar]:bg-white/30 [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-white/30"
                   />
                   <progress
                     max={duration || 1}
@@ -804,30 +776,28 @@ export function ProtectedVideoPlayer({
                   max={duration > 0 ? duration : 1}
                   step={0.05}
                   value={Math.min(scrubPreviewTime ?? currentTime, duration > 0 ? duration : 1)}
-                  className={`pointer-events-none absolute inset-0 m-0 h-full w-full appearance-none bg-transparent [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-[#00D68F] [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#00D68F] [&::-webkit-slider-thumb]:shadow-md ${
+                  className={`pointer-events-none absolute inset-0 m-0 h-full w-full appearance-none bg-transparent opacity-0 transition-opacity group-hover:opacity-100 [&::-moz-range-thumb]:h-3 [&::-moz-range-thumb]:w-3 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-[#00D68F] [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#00D68F] ${
                     isScrubbing
-                      ? '[&::-moz-range-thumb]:scale-125 [&::-webkit-slider-thumb]:scale-125'
+                      ? 'opacity-100 [&::-moz-range-thumb]:scale-125 [&::-webkit-slider-thumb]:scale-125'
                       : ''
                   }`}
                 />
               </div>
             </div>
 
-            {/* Bottom Controls Strip */}
-            <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5 text-white sm:px-3 sm:pb-2">
-              <div className="flex items-center gap-0.5 sm:gap-1.5">
+            {/* Clean Single-Row Controls */}
+            <div className="flex items-center justify-between gap-2 px-2 pb-2 text-white/90 sm:px-3">
+              <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
                 <button
                   type="button"
                   onClick={() => void togglePlay()}
                   aria-label={isPlaying ? 'Pause' : 'Play'}
-                  className={`${
-                    isFullscreen || isTheaterExpanded ? 'flex' : 'hidden sm:flex'
-                  } h-10 w-10 items-center justify-center rounded-lg hover:bg-white/15`}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-white transition-colors hover:bg-white/10"
                 >
                   {isPlaying ? (
-                    <Pause className="h-5 w-5 fill-white text-white" />
+                    <Pause className="h-[18px] w-[18px] fill-white text-white" />
                   ) : (
-                    <Play className="h-5 w-5 fill-white text-white" />
+                    <Play className="ml-0.5 h-[18px] w-[18px] fill-white text-white" />
                   )}
                 </button>
 
@@ -835,36 +805,32 @@ export function ProtectedVideoPlayer({
                   type="button"
                   onClick={() => seekBy(-10)}
                   aria-label="Rewind 10 seconds"
-                  className={`${
-                    isFullscreen || isTheaterExpanded ? 'flex' : 'hidden sm:flex'
-                  } h-10 w-10 items-center justify-center rounded-lg hover:bg-white/15`}
+                  className="hidden h-9 w-9 items-center justify-center rounded-lg text-white/85 transition-colors hover:bg-white/10 hover:text-white sm:flex"
                 >
-                  <SkipBack10Icon className="h-5 w-5" />
+                  <SkipBack10Icon className="h-[18px] w-[18px]" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => seekBy(10)}
                   aria-label="Forward 10 seconds"
-                  className={`${
-                    isFullscreen || isTheaterExpanded ? 'flex' : 'hidden sm:flex'
-                  } h-10 w-10 items-center justify-center rounded-lg hover:bg-white/15`}
+                  className="hidden h-9 w-9 items-center justify-center rounded-lg text-white/85 transition-colors hover:bg-white/10 hover:text-white sm:flex"
                 >
-                  <SkipForward10Icon className="h-5 w-5" />
+                  <SkipForward10Icon className="h-[18px] w-[18px]" />
                 </button>
 
-                {/* Volume / Mute */}
-                <div className="flex items-center gap-1">
+                {/* Hover-reveal Volume */}
+                <div className="group/vol flex items-center">
                   <button
                     type="button"
                     onClick={() => setIsMuted((m) => !m)}
                     aria-label={isMuted || volume === 0 ? 'Unmute' : 'Mute'}
-                    className="flex h-10 w-10 items-center justify-center rounded-lg hover:bg-white/15"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-white/85 transition-colors hover:bg-white/10 hover:text-white"
                   >
                     {isMuted || volume === 0 ? (
-                      <VolumeX className="h-5 w-5" />
+                      <VolumeX className="h-[18px] w-[18px]" />
                     ) : (
-                      <Volume2 className="h-5 w-5" />
+                      <Volume2 className="h-[18px] w-[18px]" />
                     )}
                   </button>
                   <input
@@ -879,68 +845,68 @@ export function ProtectedVideoPlayer({
                       setVolume(v);
                       if (v > 0 && isMuted) setIsMuted(false);
                     }}
-                    className="hidden w-16 cursor-pointer accent-[#00D68F] md:block"
+                    className="hidden w-0 cursor-pointer accent-[#00D68F] opacity-0 transition-all duration-200 focus-visible:w-16 focus-visible:opacity-100 group-hover/vol:w-16 group-hover/vol:opacity-100 md:block"
                   />
                 </div>
 
-                {/* Timestamps */}
-                <span className="font-mono-tabular ml-0.5 text-xs font-medium text-white/95 sm:text-sm">
-                  {formatTime(scrubPreviewTime ?? currentTime)}{' '}
-                  <span className="text-white/55">/</span>{' '}
-                  {formatTime(duration)}
+                {/* Crisp Tabular Time */}
+                <span className="font-mono-tabular ml-1 truncate text-[11px] font-medium text-white/85 sm:text-xs">
+                  {formatTime(scrubPreviewTime ?? currentTime)}
+                  <span className="mx-1 text-white/40">/</span>
+                  <span className="text-white/60">{formatTime(duration)}</span>
                 </span>
               </div>
 
-              {/* Right Side: ONLY Gear Settings (Speed + Quality) & Fullscreen */}
-              <div className="relative flex items-center gap-1">
+              {/* Right Side: Minimal Settings & Fullscreen */}
+              <div className="relative flex shrink-0 items-center gap-0.5">
                 <div className="relative">
                   <button
                     type="button"
                     onClick={() =>
                       setSettingsView((v) => (v === 'closed' ? 'root' : 'closed'))
                     }
-                    aria-label="Playback settings: speed and quality"
+                    aria-label="Playback settings"
                     aria-expanded={settingsView !== 'closed'}
-                    className="flex h-10 w-10 items-center justify-center rounded-lg hover:bg-white/15"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-white/85 transition-colors hover:bg-white/10 hover:text-white"
                   >
                     <Settings
-                      className={`h-5 w-5 transition-transform duration-200 ${
+                      className={`h-[17px] w-[17px] transition-transform duration-200 ${
                         settingsView !== 'closed' ? 'rotate-45 text-[#00D68F]' : ''
                       }`}
                     />
                   </button>
 
                   {settingsView !== 'closed' && (
-                    <div className="absolute bottom-12 right-0 z-50 w-56 overflow-hidden rounded-2xl border border-white/15 bg-[#071311]/95 p-1.5 text-white shadow-2xl backdrop-blur-md">
+                    <div className="absolute bottom-11 right-0 z-50 w-44 overflow-hidden rounded-xl border border-white/10 bg-[#071311]/95 p-1 text-white shadow-xl backdrop-blur-md">
                       {settingsView === 'root' && (
-                        <div className="space-y-1">
+                        <div className="space-y-0.5">
                           <button
                             type="button"
                             onClick={() => setSettingsView('quality')}
-                            className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-white/10"
+                            className="flex min-h-[36px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-white/10"
                           >
-                            <span className="flex items-center gap-2 font-medium">
-                              <Settings2 className="h-4 w-4 text-[#00D68F]" />
+                            <span className="flex items-center gap-2 font-medium text-white/90">
+                              <Settings2 className="h-3.5 w-3.5 text-white/60" />
                               Quality
                             </span>
-                            <span className="flex items-center gap-1 font-mono-tabular text-[11px] text-white/75">
-                              {qualityId === 'auto' ? `Auto (${activeResolutionBadge})` : qualityId}
-                              <ChevronRight className="h-3.5 w-3.5" />
+                            <span className="flex items-center gap-1 font-mono-tabular text-[11px] text-white/60">
+                              {qualityId === 'auto' ? activeResolutionBadge : qualityId}
+                              <ChevronRight className="h-3 w-3" />
                             </span>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => setSettingsView('speed')}
-                            className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-white/10"
+                            className="flex min-h-[36px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-white/10"
                           >
-                            <span className="flex items-center gap-2 font-medium">
-                              <Gauge className="h-4 w-4 text-[#FF5A36]" />
+                            <span className="flex items-center gap-2 font-medium text-white/90">
+                              <Gauge className="h-3.5 w-3.5 text-white/60" />
                               Speed
                             </span>
-                            <span className="flex items-center gap-1 font-mono-tabular text-[11px] text-white/75">
-                              {playbackSpeed === 1 ? 'Normal (1x)' : `${playbackSpeed}x`}
-                              <ChevronRight className="h-3.5 w-3.5" />
+                            <span className="flex items-center gap-1 font-mono-tabular text-[11px] text-white/60">
+                              {playbackSpeed === 1 ? '1x' : `${playbackSpeed}x`}
+                              <ChevronRight className="h-3 w-3" />
                             </span>
                           </button>
                         </div>
@@ -951,7 +917,7 @@ export function ProtectedVideoPlayer({
                           <button
                             type="button"
                             onClick={() => setSettingsView('root')}
-                            className="mb-1 flex min-h-[36px] w-full items-center gap-1.5 border-b border-white/10 px-2 pb-1.5 text-xs font-semibold text-white/90 hover:text-white"
+                            className="mb-1 flex min-h-[32px] w-full items-center gap-1.5 border-b border-white/10 px-2 pb-1 text-[11px] font-semibold text-white/75 hover:text-white"
                           >
                             <ChevronLeft className="h-3.5 w-3.5" />
                             Quality
@@ -961,16 +927,16 @@ export function ProtectedVideoPlayer({
                               key={opt.id}
                               type="button"
                               onClick={() => handleSelectQuality(opt.id)}
-                              className={`flex min-h-[36px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs ${
+                              className={`flex min-h-[32px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-xs ${
                                 qualityId === opt.id
-                                  ? 'bg-[#00D68F] font-semibold text-[#041B16]'
-                                  : 'text-white/90 hover:bg-white/10'
+                                  ? 'bg-white/10 font-semibold text-[#00D68F]'
+                                  : 'text-white/85 hover:bg-white/10'
                               }`}
                             >
                               <span className="font-mono-tabular">{opt.label}</span>
-                              <span className="flex items-center gap-1 text-[10px] opacity-85">
+                              <span className="flex items-center gap-1 text-[10px] opacity-80">
                                 {opt.hint}
-                                {qualityId === opt.id && <Check className="h-3.5 w-3.5" />}
+                                {qualityId === opt.id && <Check className="h-3 w-3 text-[#00D68F]" />}
                               </span>
                             </button>
                           ))}
@@ -982,10 +948,10 @@ export function ProtectedVideoPlayer({
                           <button
                             type="button"
                             onClick={() => setSettingsView('root')}
-                            className="mb-1 flex min-h-[36px] w-full items-center gap-1.5 border-b border-white/10 px-2 pb-1.5 text-xs font-semibold text-white/90 hover:text-white"
+                            className="mb-1 flex min-h-[32px] w-full items-center gap-1.5 border-b border-white/10 px-2 pb-1 text-[11px] font-semibold text-white/75 hover:text-white"
                           >
                             <ChevronLeft className="h-3.5 w-3.5" />
-                            Playback Speed
+                            Speed
                           </button>
                           {SPEED_OPTIONS.map((rate) => (
                             <button
@@ -995,16 +961,16 @@ export function ProtectedVideoPlayer({
                                 setPlaybackSpeed(rate);
                                 setSettingsView('closed');
                               }}
-                              className={`flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs ${
+                              className={`flex min-h-[32px] w-full items-center justify-between rounded-lg px-2.5 py-1 text-xs ${
                                 playbackSpeed === rate
-                                  ? 'bg-[#00D68F] font-semibold text-[#041B16]'
-                                  : 'text-white/90 hover:bg-white/10'
+                                  ? 'bg-white/10 font-semibold text-[#00D68F]'
+                                  : 'text-white/85 hover:bg-white/10'
                               }`}
                             >
                               <span className="font-mono-tabular">
-                                {rate === 1 ? 'Normal (1x)' : `${rate}x`}
+                                {rate === 1 ? '1x' : `${rate}x`}
                               </span>
-                              {playbackSpeed === rate && <Check className="h-3.5 w-3.5" />}
+                              {playbackSpeed === rate && <Check className="h-3 w-3 text-[#00D68F]" />}
                             </button>
                           ))}
                         </div>
@@ -1013,17 +979,17 @@ export function ProtectedVideoPlayer({
                   )}
                 </div>
 
-                {/* Fullscreen / Auto-Landscape Rotate Button */}
+                {/* Fullscreen Toggle */}
                 <button
                   type="button"
                   onClick={() => void handleToggleFullscreen()}
-                  aria-label={isFullscreen || isTheaterExpanded ? 'Exit fullscreen' : 'Fullscreen landscape'}
-                  className="flex h-10 w-10 items-center justify-center rounded-lg hover:bg-white/15"
+                  aria-label={isFullscreen || isTheaterExpanded ? 'Exit fullscreen' : 'Fullscreen'}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-white/85 transition-colors hover:bg-white/10 hover:text-white"
                 >
                   {isFullscreen || isTheaterExpanded ? (
-                    <Minimize className="h-5 w-5" />
+                    <Minimize className="h-[17px] w-[17px]" />
                   ) : (
-                    <Maximize className="h-5 w-5" />
+                    <Maximize className="h-[17px] w-[17px]" />
                   )}
                 </button>
               </div>

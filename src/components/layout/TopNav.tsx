@@ -67,7 +67,7 @@ export function TopNav({
           onMouseEnter={() => onPrefetch?.('profile')}
           onFocus={() => onPrefetch?.('profile')}
           onTouchStart={() => onPrefetch?.('profile')}
-          className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-[#E2D8C8] bg-[#FFFDF9] py-1 pl-1 pr-3 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2] focus-visible:outline-2 focus-visible:outline-[#008A5B]"
+          className="inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2D8C8] bg-[#FFFDF9] py-1 pl-1 pr-2.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2] focus-visible:outline-2 focus-visible:outline-[#008A5B] sm:gap-2 sm:pr-3"
         >
           <MemberAvatar
             name={displayName}
@@ -76,9 +76,9 @@ export function TopNav({
             size={24}
             interactive={false}
           />
-          <span className="inline-block max-w-[110px] truncate">{displayName}</span>
-          <span aria-hidden="true" className="text-[#847566]">·</span>
-          <span className="font-mono-tabular font-semibold text-[#8C6239]">{balance} SC</span>
+          <span className="inline-block max-w-[74px] truncate sm:max-w-[110px]">{displayName}</span>
+          <span aria-hidden="true" className="hidden text-[#847566] min-[390px]:inline">·</span>
+          <span className="font-mono-tabular hidden shrink-0 font-semibold text-[#8C6239] min-[390px]:inline">{balance} SC</span>
         </button>
       );
     }
@@ -109,7 +109,7 @@ export function TopNav({
   return (
     <header className="sticky top-0 z-40 border-b border-[#E2D8C8]">
       <SkillSwapRibbon />
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:gap-6 sm:px-6 lg:gap-8 lg:px-8">
         <a
           href="/"
           onClick={(e) => {
@@ -205,7 +205,7 @@ export function TopNav({
           )}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 shrink items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={toggleTheme}

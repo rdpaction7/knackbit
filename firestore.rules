@@ -269,18 +269,23 @@ service cloud.firestore {
     }
 
     function isValidScheduledVideoLesson(data) {
-      return data.keys().hasAll([
-          'id', 'conversationId', 'proposedBy', 'proposedByName',
-          'partnerId', 'partnerName', 'participantIds', 'topic', 'notes',
-          'scheduledDate', 'startTime', 'durationMinutes', 'videoLink',
-          'status', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'conversationId', 'proposedBy', 'proposedByName',
-          'partnerId', 'partnerName', 'participantIds', 'topic', 'notes',
-          'scheduledDate', 'startTime', 'durationMinutes', 'videoLink',
-          'status', 'createdAt', 'updatedAt'
-        ]) &&
+      let requiredKeys = [
+        'id', 'conversationId', 'proposedBy', 'proposedByName',
+        'partnerId', 'partnerName', 'participantIds', 'topic', 'notes',
+        'scheduledDate', 'startTime', 'durationMinutes', 'videoLink',
+        'status', 'createdAt', 'updatedAt'
+      ];
+      let allowedKeys = [
+        'id', 'conversationId', 'proposedBy', 'proposedByName',
+        'partnerId', 'partnerName', 'participantIds', 'topic', 'notes',
+        'scheduledDate', 'startTime', 'durationMinutes', 'videoLink',
+        'videoUrl', 'videoKey', 'videoFilename',
+        'startsAtMs', 'endsAtMs', 'runOnce',
+        'acceptedBy', 'videoPlayedBy',
+        'status', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(requiredKeys) &&
+        data.keys().hasOnly(allowedKeys) &&
         isValidId(data.id) &&
         isValidId(data.conversationId) &&
         isValidId(data.proposedBy) &&
@@ -300,7 +305,32 @@ service cloud.firestore {
         data.durationMinutes is int && data.durationMinutes >= 15 && data.durationMinutes <= 120 &&
         data.videoLink is string && data.videoLink.size() <= 500 &&
         (data.videoLink == '' || data.videoLink.matches('^https://.*')) &&
-        data.status in ['scheduled', 'completed', 'cancelled'] &&
+        (!('videoUrl' in data.keys()) || (
+          data.videoUrl is string &&
+          data.videoUrl.size() <= 1000 &&
+          (data.videoUrl == '' || data.videoUrl.matches('^/api/tigris/presign-download\\?key=.*'))
+        )) &&
+        (!('videoKey' in data.keys()) || (
+          data.videoKey is string &&
+          data.videoKey.size() <= 300 &&
+          (data.videoKey == '' || data.videoKey.matches('^swap-videos/' + data.conversationId + '/[a-zA-Z0-9._/-]+$'))
+        )) &&
+        (!('videoFilename' in data.keys()) || (data.videoFilename is string && data.videoFilename.size() <= 255)) &&
+        (!('startsAtMs' in data.keys()) || (data.startsAtMs is int && data.startsAtMs >= 0)) &&
+        (!('endsAtMs' in data.keys()) || (data.endsAtMs is int && data.endsAtMs >= 0)) &&
+        (!('startsAtMs' in data.keys()) || !('endsAtMs' in data.keys()) || data.endsAtMs > data.startsAtMs) &&
+        (!('runOnce' in data.keys()) || data.runOnce is bool) &&
+        (!('acceptedBy' in data.keys()) || (
+          data.acceptedBy is list &&
+          data.acceptedBy.size() <= 2 &&
+          data.acceptedBy.hasOnly(data.participantIds)
+        )) &&
+        (!('videoPlayedBy' in data.keys()) || (
+          data.videoPlayedBy is list &&
+          data.videoPlayedBy.size() <= 2 &&
+          data.videoPlayedBy.hasOnly(data.participantIds)
+        )) &&
+        data.status in ['pending_acceptance', 'scheduled', 'completed', 'cancelled', 'declined'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -374,7 +404,7 @@ service cloud.firestore {
     function isValidChatMessage(data) {
       let allowedKeys = [
         'id', 'conversationId', 'senderId', 'text', 'createdAt',
-        'kind', 'videoUrl', 'videoKey', 'videoFilename', 'videoDurationSec', 'swapTopic'
+        'kind', 'lessonId', 'videoUrl', 'videoKey', 'videoFilename', 'videoDurationSec', 'swapTopic'
       ];
       let hasVideo = ('kind' in data.keys() && data.kind == 'video_swap') ||
         'videoUrl' in data.keys() ||
@@ -386,7 +416,8 @@ service cloud.firestore {
         isValidId(data.senderId) &&
         data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
         data.createdAt is timestamp &&
-        (!('kind' in data.keys()) || data.kind in ['text', 'video_swap']) &&
+        (!('kind' in data.keys()) || data.kind in ['text', 'video_swap', 'lesson_invite']) &&
+        (!('lessonId' in data.keys()) || isValidId(data.lessonId)) &&
         (!('swapTopic' in data.keys()) || (data.swapTopic is string && data.swapTopic.size() <= 120)) &&
         (!('videoDurationSec' in data.keys()) || (data.videoDurationSec is int && data.videoDurationSec >= 0 && data.videoDurationSec <= 7200)) &&
         (!hasVideo || (
@@ -1200,7 +1231,7 @@ service cloud.firestore {
           request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds &&
           get(/databases/$(database)/documents/conversations/$(conversationId)).data.blockedBy == '' &&
           (
-            !('kind' in incoming().keys() && incoming().kind == 'video_swap') ||
+            !('kind' in incoming().keys() && incoming().kind in ['video_swap', 'lesson_invite']) ||
             (
               isVerifiedSwapper(get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantA) &&
               isVerifiedSwapper(get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantB)
@@ -2162,7 +2193,12 @@ service cloud.firestore {
         isValidScheduledVideoLesson(incoming()) &&
         incoming().id == lessonId &&
         incoming().proposedBy == request.auth.uid &&
-        incoming().status == 'scheduled' &&
+        incoming().status == 'pending_acceptance' &&
+        (!('acceptedBy' in incoming().keys()) || (
+          incoming().acceptedBy.size() <= 1 &&
+          incoming().acceptedBy.hasOnly([request.auth.uid])
+        )) &&
+        (!('videoPlayedBy' in incoming().keys()) || incoming().videoPlayedBy.size() == 0) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         exists(/databases/$(database)/documents/conversations/$(incoming().conversationId)) &&
@@ -2189,8 +2225,38 @@ service cloud.firestore {
             isVerifiedSwapper(get(/databases/$(database)/documents/conversations/$(existing().conversationId)).data.participantA) &&
             isVerifiedSwapper(get(/databases/$(database)/documents/conversations/$(existing().conversationId)).data.participantB) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'scheduledDate', 'startTime', 'durationMinutes', 'videoLink', 'notes', 'updatedAt'
-            ])
+              'status', 'acceptedBy', 'videoPlayedBy', 'notes', 'updatedAt'
+            ]) &&
+            (
+              !('acceptedBy' in incoming().diff(existing()).affectedKeys()) ||
+              (
+                (!('acceptedBy' in existing().keys()) || incoming().acceptedBy.hasAll(existing().acceptedBy)) &&
+                request.auth.uid in incoming().acceptedBy &&
+                (
+                  !('acceptedBy' in existing().keys()) ||
+                  incoming().acceptedBy.size() <= existing().acceptedBy.size() + 1
+                )
+              )
+            ) &&
+            (
+              !('videoPlayedBy' in incoming().diff(existing()).affectedKeys()) ||
+              (
+                (!('videoPlayedBy' in existing().keys()) || incoming().videoPlayedBy.hasAll(existing().videoPlayedBy)) &&
+                request.auth.uid in incoming().videoPlayedBy &&
+                (
+                  !('videoPlayedBy' in existing().keys()) ||
+                  incoming().videoPlayedBy.size() <= existing().videoPlayedBy.size() + 1
+                )
+              )
+            ) &&
+            (
+              incoming().status != 'scheduled' ||
+              existing().status == 'scheduled' ||
+              (
+                'acceptedBy' in incoming().keys() &&
+                incoming().acceptedBy.hasAll(existing().participantIds)
+              )
+            )
           )
         );
       allow delete: if isValidId(lessonId) && isAdmin();
