@@ -4,6 +4,7 @@ import { downloadSkillSwapApk, isInsideAndroidAppWrapper } from '@/src/lib/apkDo
 import { useToast } from '@/src/components/ui/Toast';
 import { GENERATED_IMAGES, SHOWCASE_PROFILES } from '@/src/lib/constants';
 import { FEATURED_EMBEDDED_COURSES } from '@/src/lib/featuredCoursesPreview';
+import { isEmbeddedCourseId } from '@/src/lib/embeddedCourses';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
 import { SkillSwapMark, SkillSwapRibbon } from '@/src/components/ui/BrandMark';
 import { useUiSettings } from '@/src/contexts/UiSettingsContext';
@@ -36,8 +37,11 @@ export function LandingPage({
 
   const featured = useMemo(() => {
     const approvedCourses = courses.filter((c) => c.status === 'approved');
+    const realApproved = approvedCourses.filter((c) => !isEmbeddedCourseId(c.id));
+    const embeddedApproved = approvedCourses.filter((c) => isEmbeddedCourseId(c.id));
     const combined = [
-      ...approvedCourses,
+      ...realApproved,
+      ...embeddedApproved,
       ...FEATURED_EMBEDDED_COURSES.filter((ec) => !approvedCourses.some((rc) => rc.id === ec.id)),
     ];
     return combined.slice(0, 4);

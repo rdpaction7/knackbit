@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/src/components/ui/Toast';
 import { CertificatePreviewModal } from '@/src/components/certificates/CertificatePreviewCard';
+import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 import {
   formatCertificateDate,
   isValidCertificateIdFormat,
@@ -51,6 +52,12 @@ interface CertRowDraft {
   certificateCode: string;
 }
 
+const INPUT_CLASS =
+  'mt-1.5 min-h-[40px] w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3 py-2 text-xs text-[var(--text-espresso)] outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--brand-pine)]';
+
+const SECONDARY_BTN_CLASS =
+  'inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-50';
+
 export function CourseOwnerCertificateModal({
   course,
   creatorUid,
@@ -58,6 +65,8 @@ export function CourseOwnerCertificateModal({
   onClose,
 }: CourseOwnerCertificateModalProps) {
   const { showToast } = useToast();
+
+  useBodyScrollLock(true, onClose);
 
   const [loading, setLoading] = useState(true);
   const [setting, setSetting] = useState<CourseCertificateSetting | null>(null);
@@ -285,335 +294,355 @@ export function CourseOwnerCertificateModal({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#231B15]/60 p-4 backdrop-blur-xs"
+      className="ss-modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="owner-cert-modal-title"
+      onClick={onClose}
     >
-      <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-6 shadow-2xl">
-        {/* Header */}
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2D8C8] pb-4">
-          <div>
-            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#8C6239]">
-              <Award className="h-3.5 w-3.5" /> Course Owner Certificate Controls
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="lg-modal ss-modal-frame max-w-4xl rounded-[24px]"
+      >
+        {/* Sticky Editorial Header */}
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-4 sm:px-6">
+          <div className="min-w-0">
+            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--brand-mint-ink)]">
+              <Award className="h-3.5 w-3.5 shrink-0" />
+              Course Certificate Settings
             </p>
-            <h2 id="owner-cert-modal-title" className="mt-1 font-serif-display text-2xl font-bold text-[#231B15]">
+            <h2
+              id="owner-cert-modal-title"
+              className="mt-1 truncate font-serif-display text-xl font-bold text-[var(--text-espresso)] sm:text-2xl"
+            >
               {course.title}
             </h2>
-            <p className="mt-1 text-xs text-[#5E5044]">
-              Edit <strong>Course Name</strong>, <strong>Category</strong>, and <strong>Certificate ID / Prefix</strong> for this course only. Student names, completion dates, templates, and enablement stay locked.
+            <p className="mt-1 text-xs leading-relaxed text-[var(--text-umber)]">
+              Edit course name, category, and certificate ID or prefix. Learner names, completion dates, templates, and enablement stay locked.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close certificate settings"
-            className="rounded-lg border border-[#E2D8C8] p-2 text-[#5E5044] hover:bg-[#F3EDE2] hover:text-[#231B15]"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] text-[var(--text-umber)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Read-only Admin Enablement Banner */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2D8C8] bg-[#FAF7F2] px-4 py-2.5 text-xs">
-          <div className="flex items-center gap-2 text-[#5E5044]">
-            <Lock className="h-3.5 w-3.5 text-[#847566]" />
-            <span>
-              Course Certificate Status:{' '}
+        {/* Scrollable Body */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+          {/* Read-only Admin Enablement Summary */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--lg-border)] pb-4 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-[var(--text-umber)]">
+              <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+              <span>Certificate status:</span>
               {certificatesEnabled ? (
-                <span className="inline-flex items-center gap-1 font-semibold text-[#324028]">
-                  <ShieldCheck className="h-3.5 w-3.5" /> Enabled by SkillSwap Admin
+                <span className="inline-flex items-center gap-1 font-semibold text-[var(--brand-mint-ink)]">
+                  <ShieldCheck className="h-3.5 w-3.5" /> Enabled by admin
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 font-semibold text-[#A1452C]">
-                  <ShieldAlert className="h-3.5 w-3.5" /> Disabled by SkillSwap Admin
+                <span className="inline-flex items-center gap-1 font-semibold text-[var(--lg-danger-text)]">
+                  <ShieldAlert className="h-3.5 w-3.5" /> Disabled by admin
                 </span>
-              )}
-            </span>
-          </div>
-          <span className="text-[11px] text-[#847566]">
-            Issued &amp; updated certificates sync metadata and PNG images automatically to the server.
-          </span>
-        </div>
-
-        {loading ? (
-          <div className="py-12 text-center text-sm text-[#5E5044]">
-            Loading course certificate configuration...
-          </div>
-        ) : (
-          <div className="mt-5 space-y-6">
-            {/* Section 1: Future Certificate Defaults */}
-            <form
-              onSubmit={handleSaveDefaults}
-              className="rounded-xl border border-[#E2D8C8] bg-[#FAF7F2]/70 p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-serif-display text-lg font-semibold text-[#231B15]">
-                    New Certificate Defaults
-                  </h3>
-                  <p className="text-xs text-[#5E5044]">
-                    Controls the Course Name, Category, and ID Prefix stamped on newly earned certificates for this course.
-                  </p>
-                </div>
-                <span className="font-mono-tabular rounded-full border border-[#E2D8C8] bg-[#FFFDF9] px-2.5 py-1 text-[11px] text-[#8C6239]">
-                  Sample ID: {previewPrefix}-9X7K2M4P1Q
-                </span>
-              </div>
-
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5E5044]">
-                    Certificate Course Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={140}
-                    value={defaultTitle}
-                    onChange={(e) => setDefaultTitle(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3 py-2 text-xs text-[#231B15] outline-none focus:border-[#8C6239]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5E5044]">
-                    Certificate Category
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={80}
-                    list="owner-cert-category-options"
-                    value={defaultCategory}
-                    onChange={(e) => setDefaultCategory(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3 py-2 text-xs text-[#231B15] outline-none focus:border-[#8C6239]"
-                  />
-                  <datalist id="owner-cert-category-options">
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={cat.name} />
-                    ))}
-                  </datalist>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5E5044]">
-                    Certificate ID Prefix (2–16 chars)
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={16}
-                    value={defaultPrefix}
-                    onChange={(e) => setDefaultPrefix(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
-                    placeholder="KB"
-                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3 py-2 text-xs uppercase text-[#231B15] outline-none focus:border-[#8C6239]"
-                  />
-                </div>
-              </div>
-
-              <div className="mt-3 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={savingDefaults}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#231B15] px-4 py-2 text-xs font-semibold text-[#FFFDF9] hover:bg-[#3A2E25] disabled:opacity-50"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  {savingDefaults ? 'Saving...' : 'Save Course Certificate Defaults'}
-                </button>
-              </div>
-            </form>
-
-            {/* Section 2: Issued Certificates */}
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="font-serif-display text-lg font-semibold text-[#231B15]">
-                    Issued Certificates ({issuedCerts.length})
-                  </h3>
-                  <p className="text-xs text-[#5E5044]">
-                    Update Course Name, Category, or Certificate ID on individual learner credentials. Changes sync automatically to the server.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1">
-                    <input
-                      type="text"
-                      value={lookupId}
-                      onChange={(e) => setLookupId(e.target.value)}
-                      placeholder="Lookup by Certificate ID..."
-                      className="font-mono-tabular w-48 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-2.5 py-1.5 text-xs text-[#231B15] outline-none focus:border-[#8C6239]"
-                    />
-                    <button
-                      type="button"
-                      disabled={lookingUp || !lookupId.trim()}
-                      onClick={() => void handleLookupById()}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-2.5 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2] disabled:opacity-50"
-                    >
-                      <Search className="h-3.5 w-3.5" />
-                      Find
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void loadData()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-2.5 py-1.5 text-xs font-medium text-[#5E5044] hover:text-[#231B15]"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Refresh
-                  </button>
-                </div>
-              </div>
-
-              {issuedCerts.length === 0 ? (
-                <div className="mt-3 rounded-xl border border-dashed border-[#E2D8C8] bg-[#FAF7F2]/60 p-6 text-center text-xs text-[#5E5044]">
-                  No issued certificates found for this course yet. Once a learner completes all lessons, their certificate will appear here automatically. You can also load an older certificate by entering its Certificate ID above.
-                </div>
-              ) : (
-                <div className="mt-3 space-y-3">
-                  {issuedCerts.map((cert) => {
-                    const draft = rowDrafts[cert.id] || {
-                      courseTitle: cert.courseTitle,
-                      courseCategory: cert.courseCategory,
-                      certificateCode: cert.certificateCode,
-                    };
-                    const isDirty =
-                      draft.courseTitle.trim() !== cert.courseTitle ||
-                      draft.courseCategory.trim() !== cert.courseCategory ||
-                      draft.certificateCode.trim() !== cert.certificateCode;
-                    const busy = savingCertId === cert.id;
-
-                    return (
-                      <div
-                        key={cert.id}
-                        className="rounded-xl border border-[#E2D8C8] bg-[#FFFDF9] p-4 shadow-xs"
-                      >
-                        {/* Locked summary row */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2D8C8]/70 pb-2.5 text-xs">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-semibold text-[#231B15]">
-                              Learner: {cert.studentName}
-                            </span>
-                            <span className="text-[#847566]">·</span>
-                            <span className="text-[#5E5044]">
-                              Completed {formatCertificateDate(cert.completionDate)}
-                            </span>
-                            <span className="text-[#847566]">·</span>
-                            <span className="text-[#847566]">Template: {cert.templateName}</span>
-                            {cert.revoked && (
-                              <span className="rounded-full bg-[#FDF3EF] px-2 py-0.5 text-[10px] font-semibold text-[#A1452C]">
-                                Revoked by Admin
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setPreviewCert(cert)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-2.5 py-1 text-[11px] font-medium text-[#231B15] hover:bg-[#F3EDE2]"
-                            >
-                              <Eye className="h-3 w-3" /> Preview
-                            </button>
-                            <button
-                              type="button"
-                              disabled={downloadingId === cert.id}
-                              onClick={() => void handleDownload(cert)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-2.5 py-1 text-[11px] font-medium text-[#231B15] hover:bg-[#F3EDE2] disabled:opacity-50"
-                            >
-                              <Download className="h-3 w-3" />
-                              {downloadingId === cert.id ? 'PDF...' : 'PDF'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={syncingCertId === cert.id}
-                              onClick={() => void handleManualSyncRelease(cert)}
-                              title="Sync this certificate to Supabase via Edge Function"
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-2.5 py-1 text-[11px] font-medium text-[#5E5044] hover:text-[#231B15] disabled:opacity-50"
-                            >
-                              <Database className="h-3 w-3" />
-                              {syncingCertId === cert.id ? 'Syncing...' : 'Sync Supabase'}
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Editable 3 fields ONLY */}
-                        <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                          <div>
-                            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5E5044]">
-                              Course Name
-                            </label>
-                            <input
-                              type="text"
-                              maxLength={140}
-                              value={draft.courseTitle}
-                              onChange={(e) =>
-                                setRowDrafts((prev) => ({
-                                  ...prev,
-                                  [cert.id]: { ...draft, courseTitle: e.target.value },
-                                }))
-                              }
-                              className="mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-2.5 py-1.5 text-xs text-[#231B15] outline-none focus:border-[#8C6239]"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5E5044]">
-                              Category
-                            </label>
-                            <input
-                              type="text"
-                              maxLength={80}
-                              list="owner-cert-category-options"
-                              value={draft.courseCategory}
-                              onChange={(e) =>
-                                setRowDrafts((prev) => ({
-                                  ...prev,
-                                  [cert.id]: { ...draft, courseCategory: e.target.value },
-                                }))
-                              }
-                              className="mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-2.5 py-1.5 text-xs text-[#231B15] outline-none focus:border-[#8C6239]"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5E5044]">
-                              Certificate ID
-                            </label>
-                            <input
-                              type="text"
-                              maxLength={64}
-                              value={draft.certificateCode}
-                              onChange={(e) =>
-                                setRowDrafts((prev) => ({
-                                  ...prev,
-                                  [cert.id]: {
-                                    ...draft,
-                                    certificateCode: e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''),
-                                  },
-                                }))
-                              }
-                              className="font-mono-tabular mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-2.5 py-1.5 text-xs text-[#231B15] outline-none focus:border-[#8C6239]"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] text-[#847566]">
-                            Verification link: /verify/{draft.certificateCode || cert.certificateCode}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={!isDirty || busy}
-                            onClick={() => void handleSaveIssuedCert(cert)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#8C6239] px-3.5 py-1.5 text-xs font-semibold text-[#FFFDF9] hover:bg-[#734E2B] disabled:opacity-45"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            {busy ? 'Saving...' : 'Save Certificate Edits'}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
               )}
             </div>
+            <span className="text-[11px] text-[var(--text-muted)]">
+              Updates sync metadata and certificate images automatically.
+            </span>
           </div>
-        )}
+
+          {loading ? (
+            <div className="py-14 text-center text-sm text-[var(--text-umber)]">
+              Loading course certificate configuration...
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--lg-border)]">
+              {/* Section 1: Future Certificate Defaults */}
+              <form onSubmit={handleSaveDefaults} className="py-6">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
+                  <div>
+                    <h3 className="font-serif-display text-lg font-semibold text-[var(--text-espresso)]">
+                      New certificate defaults
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[var(--text-umber)]">
+                      Applied to newly earned certificates for this course.
+                    </p>
+                  </div>
+                  <span className="font-mono-tabular text-xs text-[var(--text-muted)]">
+                    Sample ID: {previewPrefix}-9X7K2M4P1Q
+                  </span>
+                </div>
+
+                <div className="mt-4 grid gap-3.5 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--text-umber)]">
+                      Certificate course name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={140}
+                      value={defaultTitle}
+                      onChange={(e) => setDefaultTitle(e.target.value)}
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--text-umber)]">
+                      Certificate category
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      list="owner-cert-category-options"
+                      value={defaultCategory}
+                      onChange={(e) => setDefaultCategory(e.target.value)}
+                      className={INPUT_CLASS}
+                    />
+                    <datalist id="owner-cert-category-options">
+                      {categories.map((cat) => (
+                        <option key={cat.id} value={cat.name} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--text-umber)]">
+                      ID prefix (2–16 chars)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={16}
+                      value={defaultPrefix}
+                      onChange={(e) => setDefaultPrefix(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
+                      placeholder="KB"
+                      className={`${INPUT_CLASS} font-mono-tabular uppercase`}
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingDefaults}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-5 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-50 sm:w-auto"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {savingDefaults ? 'Saving...' : 'Save defaults'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Section 2: Issued Certificates */}
+              <div className="py-6">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <h3 className="font-serif-display text-lg font-semibold text-[var(--text-espresso)]">
+                      Issued certificates ({issuedCerts.length})
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[var(--text-umber)]">
+                      Update name, category, or certificate ID on individual learner credentials.
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <div className="flex w-full items-center gap-2 sm:w-auto">
+                      <input
+                        type="text"
+                        value={lookupId}
+                        onChange={(e) => setLookupId(e.target.value)}
+                        placeholder="Lookup by Certificate ID..."
+                        className="font-mono-tabular min-h-[38px] w-full min-w-0 flex-1 rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-1.5 text-xs text-[var(--text-espresso)] outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--brand-pine)] sm:w-52"
+                      />
+                      <button
+                        type="button"
+                        disabled={lookingUp || !lookupId.trim()}
+                        onClick={() => void handleLookupById()}
+                        className={`${SECONDARY_BTN_CLASS} shrink-0`}
+                      >
+                        <Search className="h-3.5 w-3.5" />
+                        Find
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadData()}
+                      className={`${SECONDARY_BTN_CLASS} w-full sm:w-auto`}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Refresh
+                    </button>
+                  </div>
+                </div>
+
+                {issuedCerts.length === 0 ? (
+                  <div className="mt-5 border-t border-dashed border-[var(--lg-border)] py-8 text-center text-xs leading-relaxed text-[var(--text-umber)]">
+                    No issued certificates found for this course yet. Once a learner completes all lessons, their certificate will appear here automatically. You can also load an older certificate by ID above.
+                  </div>
+                ) : (
+                  <div className="mt-4 divide-y divide-[var(--lg-border)] border-t border-[var(--lg-border)]">
+                    {issuedCerts.map((cert) => {
+                      const draft = rowDrafts[cert.id] || {
+                        courseTitle: cert.courseTitle,
+                        courseCategory: cert.courseCategory,
+                        certificateCode: cert.certificateCode,
+                      };
+                      const isDirty =
+                        draft.courseTitle.trim() !== cert.courseTitle ||
+                        draft.courseCategory.trim() !== cert.courseCategory ||
+                        draft.certificateCode.trim() !== cert.certificateCode;
+                      const busy = savingCertId === cert.id;
+
+                      return (
+                        <div key={cert.id} className="py-5">
+                          {/* Locked summary row */}
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0 text-xs">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="font-semibold text-[var(--text-espresso)]">
+                                  {cert.studentName}
+                                </span>
+                                <span className="text-[var(--text-muted)]">·</span>
+                                <span className="font-mono-tabular text-[var(--text-umber)]">
+                                  {formatCertificateDate(cert.completionDate)}
+                                </span>
+                                <span className="text-[var(--text-muted)]">·</span>
+                                <span className="text-[var(--text-muted)]">{cert.templateName}</span>
+                                {cert.revoked && (
+                                  <>
+                                    <span className="text-[var(--text-muted)]">·</span>
+                                    <span className="font-semibold text-[var(--lg-danger-text)]">
+                                      Revoked by admin
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewCert(cert)}
+                                className={SECONDARY_BTN_CLASS}
+                              >
+                                <Eye className="h-3.5 w-3.5" /> Preview
+                              </button>
+                              <button
+                                type="button"
+                                disabled={downloadingId === cert.id}
+                                onClick={() => void handleDownload(cert)}
+                                className={SECONDARY_BTN_CLASS}
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                {downloadingId === cert.id ? 'PDF...' : 'PDF'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={syncingCertId === cert.id}
+                                onClick={() => void handleManualSyncRelease(cert)}
+                                title="Sync this certificate to Supabase"
+                                className={SECONDARY_BTN_CLASS}
+                              >
+                                <Database className="h-3.5 w-3.5" />
+                                {syncingCertId === cert.id ? 'Syncing...' : 'Sync'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Editable 3 fields ONLY */}
+                          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                            <div>
+                              <label className="block text-xs font-medium text-[var(--text-umber)]">
+                                Course name
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={140}
+                                value={draft.courseTitle}
+                                onChange={(e) =>
+                                  setRowDrafts((prev) => ({
+                                    ...prev,
+                                    [cert.id]: { ...draft, courseTitle: e.target.value },
+                                  }))
+                                }
+                                className={INPUT_CLASS}
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-[var(--text-umber)]">
+                                Category
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={80}
+                                list="owner-cert-category-options"
+                                value={draft.courseCategory}
+                                onChange={(e) =>
+                                  setRowDrafts((prev) => ({
+                                    ...prev,
+                                    [cert.id]: { ...draft, courseCategory: e.target.value },
+                                  }))
+                                }
+                                className={INPUT_CLASS}
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-[var(--text-umber)]">
+                                Certificate ID
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={64}
+                                value={draft.certificateCode}
+                                onChange={(e) =>
+                                  setRowDrafts((prev) => ({
+                                    ...prev,
+                                    [cert.id]: {
+                                      ...draft,
+                                      certificateCode: e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''),
+                                    },
+                                  }))
+                                }
+                                className={`${INPUT_CLASS} font-mono-tabular`}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="mt-3.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                            <span className="truncate font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                              Verify path: /verify/{draft.certificateCode || cert.certificateCode}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={!isDirty || busy}
+                              onClick={() => void handleSaveIssuedCert(cert)}
+                              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45 sm:w-auto"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              {busy ? 'Saving...' : 'Save certificate edits'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Sticky Footer */}
+        <div className="flex shrink-0 items-center justify-end border-t border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-3.5 sm:px-6">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex min-h-[40px] w-full items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] sm:w-auto"
+          >
+            Done
+          </button>
+        </div>
       </div>
 
       {previewCert && (

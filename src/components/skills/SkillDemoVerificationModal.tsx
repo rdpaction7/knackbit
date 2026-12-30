@@ -141,65 +141,68 @@ export function SkillDemoVerificationModal({
       onClick={onClose}
       className="ss-modal-overlay"
     >
-      <div
+      <form
+        onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="lg-modal ss-modal-card max-w-xl rounded-[24px] p-5 sm:p-6"
+        className="lg-modal ss-modal-frame max-w-xl rounded-[24px]"
       >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close skill verification dialog"
-          className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]"
-        >
-          <X className="h-4 w-4" />
-        </button>
-
-        <div className="pr-10">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--brand-mint-ink)]">
-            <Video className="h-3.5 w-3.5" />
-            <span>SkillSwapper Verification</span>
+        {/* Sticky Editorial Header */}
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-4 sm:px-6">
+          <div className="min-w-0">
+            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--brand-mint-ink)]">
+              <Video className="h-3.5 w-3.5 shrink-0" />
+              SkillSwapper Verification
+            </p>
+            <h2 className="mt-1 font-serif-display text-xl font-bold text-[var(--text-espresso)] sm:text-2xl">
+              Upload a skill demo video
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-[var(--text-umber)]">
+              Record a 30–90 second clip showing your real craft or teaching process. Stored privately and reviewed only by moderators.
+            </p>
           </div>
-          <h2 className="mt-1.5 font-serif-display text-xl font-semibold text-[#231B15] sm:text-2xl">
-            Upload a Skill Demo Video
-          </h2>
-          <p className="mt-1 text-xs leading-relaxed text-[#5E5044]">
-            Record a brief 30–90 second clip showing your real craft or teaching process.
-            Stored privately on the server and reviewed only by moderators.
-          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close skill verification dialog"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] text-[var(--text-umber)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
-        {status === 'approved' && (
-          <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#4E5D42]/30 bg-[#EEF3EA] px-3.5 py-2.5 text-xs text-[#3F4D34]">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              <span className="font-semibold">Verified SkillSwapper.</span> Submitting a new video will put your verification back into moderator review until re-approved.
+        {/* Scrollable Body */}
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
+          {status === 'approved' && (
+            <div className="flex items-start gap-2.5 border-b border-[var(--lg-success-border)] pb-4 text-xs text-[var(--lg-success-text)]">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <p className="leading-relaxed">
+                <span className="font-semibold">Verified SkillSwapper.</span> Submitting a new video returns your verification to moderator review until re-approved.
+              </p>
             </div>
-          </div>
-        )}
+          )}
 
-        {status === 'pending' && (
-          <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#8C6239]/30 bg-[#F3EDE2] px-3.5 py-2.5 text-xs text-[#5E5044]">
-            <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[#8C6239]" />
-            <div>
-              <span className="font-semibold text-[#231B15]">Under moderator review.</span> You can replace your demo video below if needed while waiting.
+          {status === 'pending' && (
+            <div className="flex items-start gap-2.5 border-b border-[var(--lg-border)] pb-4 text-xs text-[var(--text-umber)]">
+              <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[var(--brand-mint-ink)]" />
+              <p className="leading-relaxed">
+                <span className="font-semibold text-[var(--text-espresso)]">Under moderator review.</span> You can replace your demo video below while waiting.
+              </p>
             </div>
-          </div>
-        )}
+          )}
 
-        {status === 'rejected' && (
-          <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#C86D51]/40 bg-[#FDF3EF] px-3.5 py-2.5 text-xs text-[#7B321C]">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              <span className="font-semibold">Moderator feedback:</span>{' '}
-              {existingVerification?.reviewNote || 'Please upload a clearer live demonstration of your skill.'}
+          {status === 'rejected' && (
+            <div className="flex items-start gap-2.5 border-b border-[var(--lg-danger-border)] pb-4 text-xs text-[var(--lg-danger-text)]">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <p className="leading-relaxed">
+                <span className="font-semibold">Moderator feedback:</span>{' '}
+                {existingVerification?.reviewNote || 'Please upload a clearer live demonstration of your skill.'}
+              </p>
             </div>
-          </div>
-        )}
+          )}
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-[#5E5044]">
-              Skills Demonstrated (comma-separated)
+            <label className="block text-xs font-medium text-[var(--text-umber)]">
+              Skills demonstrated (comma-separated)
             </label>
             <input
               type="text"
@@ -207,13 +210,13 @@ export function SkillDemoVerificationModal({
               value={skillsText}
               onChange={(e) => setSkillsText(e.target.value)}
               placeholder="e.g. TypeScript Architecture, UI Critique, Acoustic Fingerstyle"
-              className="mt-1.5 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-2 text-sm text-[#231B15] focus:border-[#8C6239] focus:outline-none"
+              className="mt-1.5 min-h-[42px] w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2 text-sm text-[var(--text-espresso)] outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--brand-pine)]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#5E5044]">
-              What Moderators Should Look For
+            <label className="block text-xs font-medium text-[var(--text-umber)]">
+              What moderators should look for
             </label>
             <textarea
               rows={2}
@@ -221,39 +224,39 @@ export function SkillDemoVerificationModal({
               value={demoNotes}
               onChange={(e) => setDemoNotes(e.target.value)}
               placeholder="Briefly describe what you're demonstrating (workflow, project walk-through, live instrument, or craft)."
-              className="mt-1.5 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-2 text-sm text-[#231B15] focus:border-[#8C6239] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2.5 text-sm text-[var(--text-espresso)] outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--brand-pine)]"
             />
           </div>
 
-          <div>
-            <div className="flex items-center justify-between">
-              <label className="block text-xs font-medium text-[#5E5044]">
-                Demo Video (Private Server)
+          <div className="border-t border-[var(--lg-border)] pt-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <label className="block text-xs font-medium text-[var(--text-umber)]">
+                Demo video
               </label>
-              <span className="font-mono-tabular text-[11px] text-[#847566]">
+              <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
                 Max {uploadLimit.maxMb} MB · MP4 / WebM / MOV
               </span>
             </div>
 
-            <div className="mt-1.5 rounded-xl border border-dashed border-[#E2D8C8] bg-[#FAF7F2] p-4">
-              <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F3EDE2] text-[#8C6239]">
+            <div className="mt-2.5 rounded-2xl border border-dashed border-[var(--lg-input-border)] bg-[var(--lg-surface-subtle)] p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--lg-surface)] text-[var(--brand-pine)]">
                     <Film className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-medium text-[#231B15]">
+                    <p className="truncate text-xs font-semibold text-[var(--text-espresso)]">
                       {videoFilename || 'No demo video uploaded yet'}
                     </p>
-                    <p className="font-mono-tabular truncate text-[11px] text-[#847566]">
-                      {releaseTag ? 'Stored securely on server' : 'Uploaded privately to server'}
+                    <p className="truncate text-[11px] text-[var(--text-muted)]">
+                      {releaseTag ? 'Stored privately on server' : 'Private upload for moderator review'}
                     </p>
                   </div>
                 </div>
 
-                <label className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3.5 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]">
-                  <Upload className="h-3.5 w-3.5 text-[#8C6239]" />
-                  <span>{uploading ? `Uploading ${uploadPct}%` : videoUrl ? 'Replace Video' : 'Choose Video'}</span>
+                <label className="inline-flex min-h-[40px] w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-4 py-2 text-xs font-semibold text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] sm:w-auto">
+                  <Upload className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                  <span>{uploading ? `Uploading ${uploadPct}%` : videoUrl ? 'Replace video' : 'Choose video'}</span>
                   <input
                     type="file"
                     accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v,.mkv"
@@ -265,15 +268,15 @@ export function SkillDemoVerificationModal({
               </div>
 
               {uploading && (
-                <div className="mt-3 space-y-1.5">
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2D8C8]">
+                <div className="mt-3.5 space-y-1.5">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--lg-border)]">
                     <div
-                      className="h-full rounded-full bg-[#8C6239] transition-all duration-150"
+                      className="h-full rounded-full bg-[#00D68F] transition-all duration-150"
                       style={{ width: `${uploadPct}%` }}
                     />
                   </div>
                   {uploadStats && (
-                    <p className="font-mono-tabular text-[11px] text-[#847566]">
+                    <p className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
                       {formatUploadStatsLabel(uploadStats)}
                     </p>
                   )}
@@ -283,10 +286,10 @@ export function SkillDemoVerificationModal({
           </div>
 
           {videoUrl && (
-            <div>
-              <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-[#5E5044]">
-                <Video className="h-3.5 w-3.5 text-[#8C6239]" />
-                Uploaded Demo Preview
+            <div className="space-y-2">
+              <p className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-umber)]">
+                <Video className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                Uploaded demo preview
               </p>
               <ProtectedVideoPlayer
                 src={videoUrl}
@@ -295,25 +298,26 @@ export function SkillDemoVerificationModal({
               />
             </div>
           )}
+        </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-[#E2D8C8]/70 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[40px] rounded-lg border border-[#E2D8C8] px-4 py-2 text-xs font-medium text-[#5E5044] hover:text-[#231B15]"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={uploading || submitting || !videoUrl}
-              className="min-h-[40px] rounded-lg bg-[#231B15] px-5 py-2 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25] disabled:opacity-50"
-            >
-              {submitting ? 'Submitting...' : 'Submit for Moderator Review'}
-            </button>
-          </div>
-        </form>
-      </div>
+        {/* Sticky Footer */}
+        <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-end sm:px-6">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex min-h-[40px] w-full items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-4 py-2 text-xs font-medium text-[var(--text-umber)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)] sm:w-auto"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={uploading || submitting || !videoUrl}
+            className="inline-flex min-h-[40px] w-full items-center justify-center rounded-full bg-[var(--lg-cta-bg)] px-5 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-50 sm:w-auto"
+          >
+            {submitting ? 'Submitting...' : 'Submit for review'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 

@@ -515,7 +515,7 @@ export function ProtectedVideoPlayer({
 
   const wrapperClasses = isTheaterExpanded
     ? 'video-theater-active fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-black no-media-save'
-    : 'relative w-full overflow-hidden rounded-xl border border-[#2C241E] bg-black shadow-md no-media-save';
+    : 'relative w-full overflow-hidden rounded-2xl border border-[var(--lg-border)] bg-black shadow-sm no-media-save';
 
   const stageSizeClasses =
     isFullscreen || isTheaterExpanded
@@ -536,7 +536,7 @@ export function ProtectedVideoPlayer({
       onContextMenu={blockContextAndDrag}
       onDragStart={blockContextAndDrag}
       aria-label={title ? `Video player: ${title}` : 'Course lesson video player'}
-      className={`${wrapperClasses} focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E84A1A]`}
+      className={`${wrapperClasses} focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00D68F]`}
     >
       <div className={`relative ${stageSizeClasses}`}>
         {/* Native browser controls strictly omitted + anti-download protections */}
@@ -670,7 +670,7 @@ export function ProtectedVideoPlayer({
               <span className="font-semibold">
                 {qualityId === 'auto' ? 'Auto' : qualityId}
               </span>
-              <span className="rounded bg-[#0EA5E9] px-1.5 py-0.5 font-mono-tabular text-[11px] font-bold leading-none text-white">
+              <span className="rounded-md bg-[#00D68F] px-1.5 py-0.5 font-mono-tabular text-[11px] font-bold leading-none text-[#041B16]">
                 {activeResolutionBadge}
               </span>
             </div>
@@ -680,7 +680,7 @@ export function ProtectedVideoPlayer({
         {/* Center Error / Buffering / Rewind 10 - Play/Pause - Forward 10 Overlay */}
         {mediaError || activeAuth.error ? (
           <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/85 px-4 text-center">
-            <AlertCircle className="h-8 w-8 text-[#F2542D]" />
+            <AlertCircle className="h-8 w-8 text-[#FF5A36]" />
             <p className="mt-2 max-w-xs text-xs text-white">{mediaError || activeAuth.error}</p>
             {!activeAuth.unauthenticated && (
               <button
@@ -689,7 +689,7 @@ export function ProtectedVideoPlayer({
                   setMediaError(null);
                   videoRef.current?.load();
                 }}
-                className="mt-3 rounded-lg bg-[#E84A1A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F2542D]"
+                className="mt-3 rounded-full bg-[#00D68F] px-5 py-2 text-xs font-semibold text-[#041B16] hover:bg-[#2EE4A6]"
               >
                 Retry Video
               </button>
@@ -792,7 +792,7 @@ export function ProtectedVideoPlayer({
                     max={duration || 1}
                     value={Math.min(scrubPreviewTime ?? currentTime, duration || 1)}
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 h-full w-full [&::-moz-progress-bar]:bg-[#E84A1A] [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-[#E84A1A]"
+                    className="pointer-events-none absolute inset-0 h-full w-full [&::-moz-progress-bar]:bg-[#00D68F] [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-[#00D68F]"
                   />
                 </div>
                 <input
@@ -804,7 +804,7 @@ export function ProtectedVideoPlayer({
                   max={duration > 0 ? duration : 1}
                   step={0.05}
                   value={Math.min(scrubPreviewTime ?? currentTime, duration > 0 ? duration : 1)}
-                  className={`pointer-events-none absolute inset-0 m-0 h-full w-full appearance-none bg-transparent [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-[#E84A1A] [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#E84A1A] [&::-webkit-slider-thumb]:shadow-md ${
+                  className={`pointer-events-none absolute inset-0 m-0 h-full w-full appearance-none bg-transparent [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-[#00D68F] [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#00D68F] [&::-webkit-slider-thumb]:shadow-md ${
                     isScrubbing
                       ? '[&::-moz-range-thumb]:scale-125 [&::-webkit-slider-thumb]:scale-125'
                       : ''
@@ -879,7 +879,7 @@ export function ProtectedVideoPlayer({
                       setVolume(v);
                       if (v > 0 && isMuted) setIsMuted(false);
                     }}
-                    className="hidden w-16 cursor-pointer accent-[#E84A1A] md:block"
+                    className="hidden w-16 cursor-pointer accent-[#00D68F] md:block"
                   />
                 </div>
 
@@ -905,22 +905,22 @@ export function ProtectedVideoPlayer({
                   >
                     <Settings
                       className={`h-5 w-5 transition-transform duration-200 ${
-                        settingsView !== 'closed' ? 'rotate-45 text-[#0EA5E9]' : ''
+                        settingsView !== 'closed' ? 'rotate-45 text-[#00D68F]' : ''
                       }`}
                     />
                   </button>
 
                   {settingsView !== 'closed' && (
-                    <div className="absolute bottom-12 right-0 z-50 w-56 overflow-hidden rounded-xl border border-white/15 bg-[#12141A]/95 p-1.5 text-white shadow-2xl backdrop-blur-md">
+                    <div className="absolute bottom-12 right-0 z-50 w-56 overflow-hidden rounded-2xl border border-white/15 bg-[#071311]/95 p-1.5 text-white shadow-2xl backdrop-blur-md">
                       {settingsView === 'root' && (
                         <div className="space-y-1">
                           <button
                             type="button"
                             onClick={() => setSettingsView('quality')}
-                            className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-white/10"
+                            className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-white/10"
                           >
                             <span className="flex items-center gap-2 font-medium">
-                              <Settings2 className="h-4 w-4 text-[#0EA5E9]" />
+                              <Settings2 className="h-4 w-4 text-[#00D68F]" />
                               Quality
                             </span>
                             <span className="flex items-center gap-1 font-mono-tabular text-[11px] text-white/75">
@@ -932,10 +932,10 @@ export function ProtectedVideoPlayer({
                           <button
                             type="button"
                             onClick={() => setSettingsView('speed')}
-                            className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-white/10"
+                            className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-white/10"
                           >
                             <span className="flex items-center gap-2 font-medium">
-                              <Gauge className="h-4 w-4 text-[#E84A1A]" />
+                              <Gauge className="h-4 w-4 text-[#FF5A36]" />
                               Speed
                             </span>
                             <span className="flex items-center gap-1 font-mono-tabular text-[11px] text-white/75">
@@ -961,14 +961,14 @@ export function ProtectedVideoPlayer({
                               key={opt.id}
                               type="button"
                               onClick={() => handleSelectQuality(opt.id)}
-                              className={`flex min-h-[36px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs ${
+                              className={`flex min-h-[36px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs ${
                                 qualityId === opt.id
-                                  ? 'bg-[#0EA5E9] font-semibold text-white'
+                                  ? 'bg-[#00D68F] font-semibold text-[#041B16]'
                                   : 'text-white/90 hover:bg-white/10'
                               }`}
                             >
                               <span className="font-mono-tabular">{opt.label}</span>
-                              <span className="flex items-center gap-1 text-[10px] text-white/80">
+                              <span className="flex items-center gap-1 text-[10px] opacity-85">
                                 {opt.hint}
                                 {qualityId === opt.id && <Check className="h-3.5 w-3.5" />}
                               </span>
@@ -995,9 +995,9 @@ export function ProtectedVideoPlayer({
                                 setPlaybackSpeed(rate);
                                 setSettingsView('closed');
                               }}
-                              className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs ${
+                              className={`flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs ${
                                 playbackSpeed === rate
-                                  ? 'bg-[#E84A1A] font-semibold text-white'
+                                  ? 'bg-[#00D68F] font-semibold text-[#041B16]'
                                   : 'text-white/90 hover:bg-white/10'
                               }`}
                             >

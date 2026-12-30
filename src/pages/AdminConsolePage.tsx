@@ -27,6 +27,7 @@ import {
   adminSyncSuspendedUsersToSupabase,
   adminUpsertCategory,
   deleteCourse,
+  invalidateCatalogCache,
   listCategories,
   subscribeToBroadcasts,
   subscribeToVideoServerSetting,
@@ -306,9 +307,11 @@ export function AdminConsolePage() {
           );
         }
         if (scopes.includes('courses')) {
+          invalidateCatalogCache('courses');
           tasks.push(adminListAllCourses().then(setCourses).catch(() => {}));
         }
         if (scopes.includes('skills')) {
+          invalidateCatalogCache('skills');
           tasks.push(adminListAllSkills().then(setSkills).catch(() => {}));
         }
         if (scopes.includes('reports')) {

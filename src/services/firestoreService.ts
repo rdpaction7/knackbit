@@ -526,15 +526,39 @@ export async function deleteSkillListing(skillId: string): Promise<void> {
 // -----------------------------------------------------------------------------
 // Courses, Views, Enrollment & Atomic Purchases
 // -----------------------------------------------------------------------------
-export async function listApprovedCourses(currentUid?: string): Promise<Course[]> {
+export async function listApprovedCourses(
+  currentUid?: string,
+  forceRefresh = false
+): Promise<Course[]> {
+  if (forceRefresh) {
+    invalidateCatalogCache('courses');
+  }
   const key = `courses:${currentUid || 'anon'}`;
   return runCachedCatalogQuery(key, async () => {
     const firestore = requireDb();
     try {
+      const fetchApproved = async () => {
+        try {
+          return await getDocs(
+            query(
+              collection(firestore, 'courses'),
+              where('status', '==', 'approved'),
+              orderBy('createdAt', 'desc'),
+              limit(250)
+            )
+          );
+        } catch {
+          // Fallback if composite index (status + createdAt) is still building or missing
+          return await getDocs(
+            query(collection(firestore, 'courses'), where('status', '==', 'approved'), limit(500))
+          );
+        }
+      };
+
       const [approvedSnap, ownSnap] = await Promise.all([
-        getDocs(query(collection(firestore, 'courses'), where('status', '==', 'approved'), limit(120))),
+        fetchApproved(),
         currentUid
-          ? getDocs(query(collection(firestore, 'courses'), where('creatorId', '==', currentUid), limit(50)))
+          ? getDocs(query(collection(firestore, 'courses'), where('creatorId', '==', currentUid), limit(100)))
           : Promise.resolve(null),
       ]);
       const map = new Map<string, Course>();
@@ -546,7 +570,11 @@ export async function listApprovedCourses(currentUid?: string): Promise<Course[]
           map.set(d.id, d.data() as Course);
         }
       }
-      return Array.from(map.values());
+      return Array.from(map.values()).sort((a, b) => {
+        const bMs = timestampToMillis(b.updatedAt) || timestampToMillis(b.createdAt);
+        const aMs = timestampToMillis(a.updatedAt) || timestampToMillis(a.createdAt);
+        return bMs - aMs;
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, 'courses');
     }
@@ -1644,6 +1672,7 @@ export async function adminSetCourseStatus(
       });
     }
     await batch.commit();
+    invalidateCatalogCache('courses');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `courses/${courseId}`);
   }
@@ -2061,6 +2090,7 @@ export async function adminReviewCourseChangeRequest(
       createdAt: serverTimestamp(),
     });
     await batch.commit();
+    invalidateCatalogCache('courses');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `courseChangeRequests/${courseId}`);
   }
@@ -2073,6 +2103,7 @@ export async function adminSetSkillStatus(skillId: string, status: ModerationSta
       status,
       updatedAt: serverTimestamp(),
     });
+    invalidateCatalogCache('skills');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `skills/${skillId}`);
   }

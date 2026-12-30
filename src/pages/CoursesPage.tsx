@@ -20,6 +20,7 @@ import { navigateSpaLink } from '@/src/lib/appRoutes';
 import { useToast } from '@/src/components/ui/Toast';
 import { ConfirmDialog } from '@/src/components/ui/ConfirmDialog';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
+import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 import {
   MemberNameBadges,
   resolveMemberBadgeState,
@@ -100,6 +101,26 @@ function formatCourseError(err: unknown, fallback = 'Unable to save course.'): s
   return raw;
 }
 
+function getCourseTimeMs(course: Course): number {
+  const read = (ts: unknown): number => {
+    if (!ts) return 0;
+    if (typeof ts === 'number') return ts;
+    if (ts instanceof Date) return ts.getTime();
+    if (typeof ts === 'string') {
+      const parsed = Date.parse(ts);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    }
+    if (typeof ts === 'object' && ts !== null && 'toMillis' in ts && typeof (ts as { toMillis?: unknown }).toMillis === 'function') {
+      return (ts as { toMillis: () => number }).toMillis();
+    }
+    if (typeof ts === 'object' && ts !== null && 'seconds' in ts && typeof (ts as { seconds?: unknown }).seconds === 'number') {
+      return (ts as { seconds: number }).seconds * 1000;
+    }
+    return 0;
+  };
+  return read(course.updatedAt) || read(course.createdAt);
+}
+
 export function CoursesPage({
   initialSelectedCourse,
   onClearInitialCourse,
@@ -123,7 +144,7 @@ export function CoursesPage({
   });
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [priceFilter, setPriceFilter] = useState<'all' | 'free' | 'paid'>('all');
-  const [sortBy, setSortBy] = useState<'popular' | 'price-asc' | 'price-desc'>('popular');
+  const [sortBy, setSortBy] = useState<'newest' | 'popular' | 'price-asc' | 'price-desc'>('newest');
   const [visibleCount, setVisibleCount] = useState(24);
 
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(initialSelectedCourse || null);
@@ -166,11 +187,11 @@ export function CoursesPage({
     }
   };
 
-  const loadAll = async () => {
+  const loadAll = async (forceRefresh = false) => {
     setLoading(true);
     try {
       const [cList, catList, eList, crList, badges, ratings] = await Promise.all([
-        listApprovedCourses(user?.uid),
+        listApprovedCourses(user?.uid, forceRefresh),
         listCategories(),
         user ? listUserEnrollments(user.uid) : Promise.resolve([]),
         user ? listCreatorCourseChangeRequests(user.uid) : Promise.resolve([]),
@@ -197,7 +218,7 @@ export function CoursesPage({
   };
 
   useEffect(() => {
-    void loadAll();
+    void loadAll(true);
   }, [user?.uid]);
 
   useEffect(() => {
@@ -216,7 +237,29 @@ export function CoursesPage({
     ...EMBEDDED_COURSES.filter((ec) => !courses.some((rc) => rc.id === ec.id)),
   ];
 
-  const marketplaceCourses = combinedCourses
+  const sortCourseList = (a: Course, b: Course): number => {
+    if (sortBy === 'price-asc') {
+      const diff = a.price - b.price;
+      if (diff !== 0) return diff;
+      return getCourseTimeMs(b) - getCourseTimeMs(a);
+    }
+    if (sortBy === 'price-desc') {
+      const diff = b.price - a.price;
+      if (diff !== 0) return diff;
+      return getCourseTimeMs(b) - getCourseTimeMs(a);
+    }
+    if (sortBy === 'popular') {
+      const diff = (b.enrollmentsCount || 0) - (a.enrollmentsCount || 0);
+      if (diff !== 0) return diff;
+      return getCourseTimeMs(b) - getCourseTimeMs(a);
+    }
+    // 'newest'
+    const timeDiff = getCourseTimeMs(b) - getCourseTimeMs(a);
+    if (timeDiff !== 0) return timeDiff;
+    return (b.enrollmentsCount || 0) - (a.enrollmentsCount || 0);
+  };
+
+  const filteredApprovedCourses = combinedCourses
     .filter((c) => c.status === 'approved')
     .filter((c) => {
       if (categoryFilter !== 'All' && c.category !== categoryFilter) return false;
@@ -232,12 +275,16 @@ export function CoursesPage({
         c.category.toLowerCase().includes(q) ||
         ((isAdmin || isOwner) && c.id.toLowerCase().includes(q))
       );
-    })
-    .sort((a, b) => {
-      if (sortBy === 'price-asc') return a.price - b.price;
-      if (sortBy === 'price-desc') return b.price - a.price;
-      return (b.enrollmentsCount || 0) - (a.enrollmentsCount || 0);
     });
+
+  // Always keep real community-uploaded approved courses strictly above embedded open courses
+  const realMarketplaceCourses = filteredApprovedCourses
+    .filter((c) => !isEmbeddedCourseId(c.id))
+    .sort(sortCourseList);
+  const openMarketplaceCourses = filteredApprovedCourses
+    .filter((c) => isEmbeddedCourseId(c.id))
+    .sort(sortCourseList);
+  const marketplaceCourses = [...realMarketplaceCourses, ...openMarketplaceCourses];
 
   const enrolledCoursesList = combinedCourses.filter((c) => enrolledCourseIds.has(c.id));
   const myCreatedCourses = courses.filter((c) => user && c.creatorId === user.uid);
@@ -357,19 +404,19 @@ export function CoursesPage({
       {/* Editorial Masthead */}
       <header className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
         <div>
-          <p className="text-xs font-medium text-[#8C6239]">Curriculum</p>
+          <p className="text-xs font-medium text-[var(--brand-mint-ink)]">Curriculum</p>
           <h1
-            className="mt-2 font-semibold leading-[1.06] tracking-[-0.035em] text-[#231B15]"
+            className="mt-2 font-semibold leading-[1.06] tracking-[-0.035em] text-[var(--text-espresso)]"
             style={{ fontSize: 'clamp(2.2rem, 4.5vw, 3.25rem)' }}
           >
             Courses.
           </h1>
-          <p className="mt-2 max-w-lg text-[15px] text-[#5E5044]">
+          <p className="mt-2 max-w-lg text-[15px] text-[var(--text-umber)]">
             Open lessons and creator-published classes (1–50 SC) — or{' '}
             <a
               href="/discover"
               onClick={(e) => navigateSpaLink(e, '/discover')}
-              className="font-medium text-[#8C6239] underline-offset-4 hover:underline"
+              className="font-medium text-[var(--brand-pine)] underline-offset-4 hover:underline"
             >
               swap skills directly
             </a>
@@ -391,7 +438,7 @@ export function CoursesPage({
             setEditingCourse(null);
             setShowCreatorModal(true);
           }}
-          className="inline-flex min-h-[42px] w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#231B15] px-6 py-2 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25] sm:w-auto"
+          className="inline-flex min-h-[42px] w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--lg-cta-bg)] px-6 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] sm:w-auto"
         >
           <Plus className="h-3.5 w-3.5" />
           Publish course
@@ -399,13 +446,15 @@ export function CoursesPage({
       </header>
 
       {/* Clean Underline Tab Navigation */}
-      <div className="mt-10 flex flex-col gap-5 border-b border-[#E2D8C8] pb-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="mt-10 flex flex-col gap-5 border-b border-[var(--lg-border)] pb-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-center gap-6 overflow-x-auto">
           <button
             type="button"
             onClick={() => setTab('marketplace')}
             className={`relative shrink-0 whitespace-nowrap pb-1 text-sm font-medium transition-colors ${
-              tab === 'marketplace' ? 'text-[#231B15]' : 'text-[#847566] hover:text-[#231B15]'
+              tab === 'marketplace'
+                ? 'text-[var(--text-espresso)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-espresso)]'
             }`}
           >
             Browse All
@@ -417,7 +466,9 @@ export function CoursesPage({
             type="button"
             onClick={() => setTab('enrolled')}
             className={`relative shrink-0 whitespace-nowrap pb-1 text-sm font-medium transition-colors ${
-              tab === 'enrolled' ? 'text-[#231B15]' : 'text-[#847566] hover:text-[#231B15]'
+              tab === 'enrolled'
+                ? 'text-[var(--text-espresso)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-espresso)]'
             }`}
           >
             Library ({enrolledCoursesList.length})
@@ -429,7 +480,9 @@ export function CoursesPage({
             type="button"
             onClick={() => setTab('manage')}
             className={`relative shrink-0 whitespace-nowrap pb-1 text-sm font-medium transition-colors ${
-              tab === 'manage' ? 'text-[#231B15]' : 'text-[#847566] hover:text-[#231B15]'
+              tab === 'manage'
+                ? 'text-[var(--text-espresso)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-espresso)]'
             }`}
           >
             Manage ({myCreatedCourses.length})
@@ -440,16 +493,16 @@ export function CoursesPage({
         </div>
 
         {tab === 'marketplace' && (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-56">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#847566]" />
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+            <div className="relative col-span-2 w-full sm:w-56">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search courses"
                 aria-label="Search courses"
-                className="min-h-[36px] w-full rounded-full border border-[#E2D8C8] bg-[#FAF7F2] py-1.5 pl-8 pr-3 text-xs text-[#231B15] focus:outline-none"
+                className="min-h-[40px] w-full rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] py-1.5 pl-9 pr-3.5 text-xs text-[var(--text-espresso)] focus:outline-none"
               />
             </div>
 
@@ -457,7 +510,7 @@ export function CoursesPage({
               aria-label="Filter by category"
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="min-h-[36px] rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1 text-xs font-medium text-[#231B15]"
+              className="col-span-2 min-h-[40px] w-full rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-espresso)] sm:w-auto"
             >
               <option value="All">All categories</option>
               {categories.map((c) => (
@@ -469,7 +522,7 @@ export function CoursesPage({
               aria-label="Filter by price"
               value={priceFilter}
               onChange={(e) => setPriceFilter(e.target.value as 'all' | 'free' | 'paid')}
-              className="min-h-[36px] rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1 text-xs font-medium text-[#231B15]"
+              className="min-h-[40px] w-full rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-espresso)] sm:w-auto"
             >
               <option value="all">All prices</option>
               <option value="free">Free</option>
@@ -479,9 +532,10 @@ export function CoursesPage({
             <select
               aria-label="Sort courses"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as 'popular' | 'price-asc' | 'price-desc')}
-              className="min-h-[36px] rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1 text-xs font-medium text-[#231B15]"
+              onChange={(e) => setSortBy(e.target.value as 'newest' | 'popular' | 'price-asc' | 'price-desc')}
+              className="min-h-[40px] w-full rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-espresso)] sm:w-auto"
             >
+              <option value="newest">Newest</option>
               <option value="popular">Popular</option>
               <option value="price-asc">Price: Low</option>
               <option value="price-desc">Price: High</option>
@@ -496,221 +550,261 @@ export function CoursesPage({
       {loading ? (
         <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {[1, 2, 3].map((n) => (
-            <div key={n} className="h-72 animate-pulse rounded-xl border border-[#E2D8C8] bg-[#F3EDE2]/60" />
+            <div key={n} className="h-72 animate-pulse rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)]" />
           ))}
         </div>
       ) : tab === 'marketplace' ? (
         marketplaceCourses.length === 0 ? (
-          <div className="mt-10 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-10 text-center">
-            <p className="font-serif-display text-xl text-[#231B15]">No courses match these filters</p>
-            <p className="mt-1 text-sm text-[#5E5044]">Try broadening your search or category filter.</p>
+          <div className="mt-10 rounded-2xl border border-dashed border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-10 text-center">
+            <p className="font-serif-display text-xl text-[var(--text-espresso)]">No courses match these filters</p>
+            <p className="mt-1 text-sm text-[var(--text-umber)]">Try broadening your search or category filter.</p>
           </div>
         ) : (
-          <div className="mt-6 space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5E5044]">
+          <div className="mt-6 space-y-10">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-umber)]">
               <span className="font-mono-tabular">
-                Showing {Math.min(visibleCount, marketplaceCourses.length)} of {marketplaceCourses.length} courses
+                {realMarketplaceCourses.length > 0
+                  ? `${realMarketplaceCourses.length} community · ${Math.min(visibleCount, openMarketplaceCourses.length)} of ${openMarketplaceCourses.length} open courses`
+                  : `Showing ${Math.min(visibleCount, openMarketplaceCourses.length)} of ${openMarketplaceCourses.length} courses`}
               </span>
-              {marketplaceCourses.length > visibleCount && (
+              {openMarketplaceCourses.length > visibleCount && (
                 <button
                   type="button"
-                  onClick={() => setVisibleCount(marketplaceCourses.length)}
-                  className="font-medium text-[#8C6239] underline decoration-[#8C6239]/40 underline-offset-4 hover:text-[#231B15]"
+                  onClick={() => setVisibleCount(openMarketplaceCourses.length)}
+                  className="font-medium text-[var(--brand-pine)] underline decoration-[var(--brand-pine)]/40 underline-offset-4 hover:opacity-80"
                 >
                   Show all {marketplaceCourses.length}
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-x-8 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
-              {marketplaceCourses.slice(0, visibleCount).map((course) => {
-              const enrolled = enrolledCourseIds.has(course.id);
-              const isOwnerUser = user?.uid === course.creatorId;
-              const { cleanDescription, approvedByFromDesc } = parseCourseMetaFromDescription(course.description);
-              return (
-                <article
-                  key={course.id}
-                  className="group flex flex-col"
-                >
-                  <button
-                    type="button"
-                    onClick={() => void handleOpenCourse(course)}
-                    className="aspect-[16/10] w-full overflow-hidden rounded-2xl bg-[#F3EDE2] text-left"
+            {(() => {
+              const renderCourseCard = (course: Course) => {
+                const enrolled = enrolledCourseIds.has(course.id);
+                const isOwnerUser = user?.uid === course.creatorId;
+                const { cleanDescription, approvedByFromDesc } = parseCourseMetaFromDescription(course.description);
+                return (
+                  <article
+                    key={course.id}
+                    className="group flex flex-col"
                   >
-                    <img
-                      src={course.thumbnailUrl || GENERATED_IMAGES.designCraft}
-                      alt={`${course.title} — ${course.category} course cover`}
-                      width={960}
-                      height={600}
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]"
-                    />
-                  </button>
-                  <div className="flex flex-1 flex-col justify-between pt-4">
-                    <div>
-                      <p className="text-xs text-[#847566]">
-                        <span>{course.category}</span>
-                        <span aria-hidden="true"> · </span>
-                        <span>{course.level}</span>
-                        {enrolled && (
-                          <>
-                            <span aria-hidden="true"> · </span>
-                            <span className="font-medium text-[#4E5D42]">Enrolled</span>
-                          </>
-                        )}
-                      </p>
-                      <h2 className="mt-1.5 text-lg font-semibold leading-snug tracking-tight text-[#231B15]">
-                        <button
-                          type="button"
-                          onClick={() => void handleOpenCourse(course)}
-                          className="text-left transition-colors hover:text-[#8C6239]"
-                        >
-                          {course.title}
-                        </button>
-                      </h2>
-
-                      {((isAdmin || isOwner) || approvedByFromDesc) && (
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[#847566]">
-                          {(isAdmin || isOwner) && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleCopyCourseId(course.id);
-                              }}
-                              title="Copy Course ID"
-                              className="font-mono-tabular inline-flex items-center gap-1 text-[#8C6239] hover:text-[#231B15]"
-                            >
-                              {copiedCourseId === course.id ? (
-                                <Check className="h-3 w-3 text-[#4E5D42]" />
-                              ) : (
-                                <Copy className="h-3 w-3" />
-                              )}
-                              <span>{course.id}</span>
-                            </button>
-                          )}
-                          {approvedByFromDesc && (
-                            <span className="text-[#4E5D42]">
-                              Verified by {approvedByFromDesc}
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-[#5E5044]">{cleanDescription}</p>
-                    </div>
-
-                    <div>
-                      {(isAdmin || isOwner) && !isEmbeddedCourseId(course.id) && (
-                        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#E2D8C8]/60 pt-2.5 text-[10px]">
-                          <span className="font-semibold text-[#8C6239]">Admin:</span>
-                          {course.status !== 'approved' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenCourse(course)}
+                      className="aspect-[16/10] w-full overflow-hidden rounded-2xl bg-[var(--lg-surface-subtle)] text-left"
+                    >
+                      <img
+                        src={course.thumbnailUrl || GENERATED_IMAGES.designCraft}
+                        alt={`${course.title} — ${course.category} course cover`}
+                        width={960}
+                        height={600}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]"
+                      />
+                    </button>
+                    <div className="flex flex-1 flex-col justify-between pt-4">
+                      <div>
+                        <p className="text-xs text-[var(--text-muted)]">
+                          <span>{course.category}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span>{course.level}</span>
+                          {enrolled && (
                             <>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const approver = isOwner ? 'Owner' : (profile?.displayName || user?.email || 'Admin');
-                                  await adminSetCourseStatus(course.id, 'approved', approver);
-                                  showToast(`Approved "${course.title}".`, 'success');
-                                  await loadAll();
-                                }}
-                                className="rounded-full bg-[#4E5D42] px-2.5 py-0.5 font-medium text-white hover:bg-[#3F4D34]"
-                              >
-                                Approve
-                              </button>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  await adminSetCourseStatus(course.id, 'rejected');
-                                  showToast(`Denied "${course.title}".`, 'info');
-                                  await loadAll();
-                                }}
-                                className="rounded-full border border-[#C86D51]/40 bg-[#FDF3EF] px-2.5 py-0.5 font-medium text-[#A1452C] hover:bg-[#F9E3DA]"
-                              >
-                                Deny
-                              </button>
+                              <span aria-hidden="true"> · </span>
+                              <span className="font-medium text-[var(--brand-mint-ink)]">Enrolled</span>
                             </>
                           )}
+                        </p>
+                        <h2 className="mt-1.5 text-lg font-semibold leading-snug tracking-tight text-[var(--text-espresso)]">
                           <button
                             type="button"
-                            onClick={async () => {
-                              await adminSetCourseStatus(course.id, 'suspended');
-                              showToast(`Suspended "${course.title}".`, 'info');
-                              await loadAll();
-                            }}
-                            className="rounded-full border border-[#E2D8C8] px-2.5 py-0.5 text-[#5E5044] hover:bg-[#F3EDE2]"
+                            onClick={() => void handleOpenCourse(course)}
+                            className="text-left transition-colors hover:text-[var(--brand-pine)]"
                           >
-                            Suspend
+                            {course.title}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteConfirm(course)}
-                            className="rounded-full border border-[#C86D51]/40 px-2.5 py-0.5 text-[#A1452C] hover:bg-[#FDF3EF]"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      )}
+                        </h2>
 
-                      <div className="mt-4 flex items-center justify-between border-t border-[#E2D8C8]/70 pt-3">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <MemberAvatar
-                            name={course.creatorName}
-                            seed={course.creatorId}
-                            size={24}
-                            interactive={false}
-                          />
-                          <div className="min-w-0">
-                            <p className="flex items-center gap-1 text-xs font-medium text-[#231B15]">
-                              <span className="truncate">{course.creatorName}</span>
-                              {(() => {
-                                const badge = resolveMemberBadgeState(badgesMap.get(course.creatorId));
-                                return (
-                                  <MemberNameBadges
-                                    roleBadge={badge.roleBadge}
-                                    isVerified={badge.isVerified}
-                                  />
-                                );
-                              })()}
-                            </p>
-                            <p className="font-mono-tabular flex flex-wrap items-center gap-1.5 truncate text-[11px] text-[#847566]">
-                              <span>{course.enrollmentsCount} enrolled</span>
-                              <StarRatingBadge
-                                summary={ratingSummaries.get(makeRatingTargetKey('course', course.id)) || null}
-                              />
-                            </p>
+                        {((isAdmin || isOwner) || approvedByFromDesc) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--text-muted)]">
+                            {(isAdmin || isOwner) && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleCopyCourseId(course.id);
+                                }}
+                                title="Copy Course ID"
+                                className="font-mono-tabular inline-flex items-center gap-1 text-[var(--brand-pine)] hover:text-[var(--text-espresso)]"
+                              >
+                                {copiedCourseId === course.id ? (
+                                  <Check className="h-3 w-3 text-[var(--brand-mint-ink)]" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                <span>{course.id}</span>
+                              </button>
+                            )}
+                            {approvedByFromDesc && (
+                              <span className="text-[var(--brand-mint-ink)]">
+                                Verified by {approvedByFromDesc}
+                              </span>
+                            )}
                           </div>
+                        )}
+
+                        <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-[var(--text-umber)]">{cleanDescription}</p>
+                      </div>
+
+                      <div>
+                        {(isAdmin || isOwner) && !isEmbeddedCourseId(course.id) && (
+                          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--lg-border)] pt-2.5 text-[10px]">
+                            <span className="font-semibold text-[var(--text-muted)]">Admin:</span>
+                            {course.status !== 'approved' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const approver = isOwner ? 'Owner' : (profile?.displayName || user?.email || 'Admin');
+                                    await adminSetCourseStatus(course.id, 'approved', approver);
+                                    showToast(`Approved "${course.title}".`, 'success');
+                                    await loadAll(true);
+                                  }}
+                                  className="rounded-full bg-[var(--lg-success-bg)] px-2.5 py-0.5 font-medium text-[var(--lg-success-text)] transition-opacity hover:opacity-85"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await adminSetCourseStatus(course.id, 'rejected');
+                                    showToast(`Denied "${course.title}".`, 'info');
+                                    await loadAll(true);
+                                  }}
+                                  className="rounded-full border border-[var(--lg-danger-border)] bg-[var(--lg-danger-bg)] px-2.5 py-0.5 font-medium text-[var(--lg-danger-text)] transition-opacity hover:opacity-85"
+                                >
+                                  Deny
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await adminSetCourseStatus(course.id, 'suspended');
+                                showToast(`Suspended "${course.title}".`, 'info');
+                                await loadAll(true);
+                              }}
+                              className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[var(--text-umber)] transition-colors hover:bg-[var(--lg-surface-hover)]"
+                            >
+                              Suspend
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteConfirm(course)}
+                              className="rounded-full border border-[var(--lg-danger-border)] px-2.5 py-0.5 text-[var(--lg-danger-text)] transition-colors hover:bg-[var(--lg-danger-bg)]"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="mt-4 flex items-center justify-between gap-3 border-t border-[var(--lg-border)] pt-3">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <MemberAvatar
+                              name={course.creatorName}
+                              seed={course.creatorId}
+                              size={24}
+                              interactive={false}
+                            />
+                            <div className="min-w-0">
+                              <p className="flex items-center gap-1 text-xs font-medium text-[var(--text-espresso)]">
+                                <span className="truncate">{course.creatorName}</span>
+                                {(() => {
+                                  const badge = resolveMemberBadgeState(badgesMap.get(course.creatorId));
+                                  return (
+                                    <MemberNameBadges
+                                      roleBadge={badge.roleBadge}
+                                      isVerified={badge.isVerified}
+                                    />
+                                  );
+                                })()}
+                              </p>
+                              <p className="font-mono-tabular flex flex-wrap items-center gap-1.5 truncate text-[11px] text-[var(--text-muted)]">
+                                <span>{course.enrollmentsCount} enrolled</span>
+                                <StarRatingBadge
+                                  summary={ratingSummaries.get(makeRatingTargetKey('course', course.id)) || null}
+                                />
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenCourse(course)}
+                            className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)]"
+                          >
+                            {isOwnerUser ? 'Manage' : enrolled ? 'Open' : course.price === 0 ? 'Free' : `${course.price} SC`}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleOpenCourse(course)}
-                          className="shrink-0 rounded-full bg-[#231B15] px-4 py-1.5 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25]"
-                        >
-                          {isOwnerUser ? 'Manage' : enrolled ? 'Open' : course.price === 0 ? 'Free' : `${course.price} SC`}
-                        </button>
                       </div>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
-            </div>
+                  </article>
+                );
+              };
 
-            {marketplaceCourses.length > visibleCount && (
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              return (
+                <>
+                  {realMarketplaceCourses.length > 0 && (
+                    <section className="space-y-5">
+                      <div className="flex items-baseline justify-between gap-3 border-b border-[var(--lg-border)] pb-2.5">
+                        <h3 className="font-serif-display text-2xl font-medium tracking-tight text-[var(--text-espresso)]">
+                          Community Courses
+                        </h3>
+                        <span className="font-mono-tabular text-xs text-[var(--text-muted)]">
+                          {realMarketplaceCourses.length} published
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-x-8 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
+                        {realMarketplaceCourses.map(renderCourseCard)}
+                      </div>
+                    </section>
+                  )}
+
+                  {openMarketplaceCourses.length > 0 && (
+                    <section className="space-y-5">
+                      {realMarketplaceCourses.length > 0 && (
+                        <div className="flex items-baseline justify-between gap-3 border-b border-[var(--lg-border)] pb-2.5">
+                          <h3 className="font-serif-display text-2xl font-medium tracking-tight text-[var(--text-espresso)]">
+                            Open Courses
+                          </h3>
+                          <span className="font-mono-tabular text-xs text-[var(--text-muted)]">
+                            {openMarketplaceCourses.length} free
+                          </span>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-1 gap-x-8 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
+                        {openMarketplaceCourses.slice(0, visibleCount).map(renderCourseCard)}
+                      </div>
+                    </section>
+                  )}
+                </>
+              );
+            })()}
+
+            {openMarketplaceCourses.length > visibleCount && (
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-4">
                 <button
                   type="button"
                   onClick={() => setVisibleCount((prev) => prev + 24)}
-                  className="min-h-[42px] rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-5 py-2 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
+                  className="min-h-[42px] rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
                 >
-                  Load {Math.min(24, marketplaceCourses.length - visibleCount)} more courses
+                  Load {Math.min(24, openMarketplaceCourses.length - visibleCount)} more
                 </button>
                 <button
                   type="button"
-                  onClick={() => setVisibleCount(marketplaceCourses.length)}
-                  className="min-h-[42px] rounded-lg bg-[#231B15] px-5 py-2 text-xs font-medium text-[#FAF7F2] transition-colors hover:bg-[#3A2E25]"
+                  onClick={() => setVisibleCount(openMarketplaceCourses.length)}
+                  className="min-h-[42px] rounded-full bg-[var(--lg-cta-bg)] px-5 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)]"
                 >
                   Show all ({marketplaceCourses.length})
                 </button>
@@ -720,35 +814,67 @@ export function CoursesPage({
         )
       ) : tab === 'enrolled' ? (
         !user ? (
-          <div className="mt-10 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-10 text-center">
-            <p className="font-serif-display text-xl text-[#231B15]">Sign in to view your enrolled library</p>
+          <div className="mt-10 rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-10 text-center">
+            <p className="font-serif-display text-xl text-[var(--text-espresso)]">Sign in to view your library</p>
             <button
               type="button"
               onClick={onOpenAuth}
-              className="mt-4 rounded-lg bg-[#231B15] px-4 py-2 text-sm font-medium text-white"
+              className="mt-4 min-h-[42px] rounded-full bg-[var(--lg-cta-bg)] px-6 py-2 text-sm font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
             >
-              Sign In
+              Sign in
             </button>
           </div>
         ) : enrolledCoursesList.length === 0 ? (
-          <div className="mt-10 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-10 text-center">
-            <p className="font-serif-display text-xl text-[#231B15]">Your library is empty</p>
-            <p className="mt-1 text-sm text-[#5E5044]">Enroll in any free or SkillCoin course to access its studio materials.</p>
+          <div className="mt-10 rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-10 text-center">
+            <p className="font-serif-display text-xl text-[var(--text-espresso)]">Your library is empty</p>
+            <p className="mt-1.5 text-sm text-[var(--text-umber)]">Enroll in any free or SkillCoin course to access its lessons.</p>
           </div>
         ) : (
-          <div className="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-8 grid grid-cols-1 gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
             {enrolledCoursesList.map((course) => (
-              <article key={course.id} className="overflow-hidden rounded-xl border border-[#E2D8C8] bg-[#FFFDF9] p-5">
-                <p className="text-xs text-[#4E5D42] font-medium">Enrolled · {course.category}</p>
-                <h2 className="mt-1.5 font-serif-display text-xl font-semibold text-[#231B15]">{course.title}</h2>
-                <p className="mt-1 text-xs text-[#5E5044]">By {course.creatorName}</p>
+              <article key={course.id} className="group flex flex-col">
                 <button
                   type="button"
                   onClick={() => void handleOpenCourse(course)}
-                  className="mt-4 rounded-lg bg-[#231B15] px-4 py-2 text-xs font-medium text-white"
+                  className="aspect-[16/10] w-full overflow-hidden rounded-2xl bg-[var(--lg-surface-subtle)] text-left"
                 >
-                  Open Course Materials
+                  <img
+                    src={course.thumbnailUrl || GENERATED_IMAGES.designCraft}
+                    alt={`${course.title} cover`}
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]"
+                  />
                 </button>
+                <div className="flex flex-1 flex-col justify-between pt-4">
+                  <div>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      <span className="font-medium text-[var(--brand-mint-ink)]">Enrolled</span>
+                      <span aria-hidden="true"> · </span>
+                      <span>{course.category}</span>
+                    </p>
+                    <h2 className="mt-1 text-lg font-semibold leading-snug tracking-tight text-[var(--text-espresso)]">
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenCourse(course)}
+                        className="text-left transition-colors hover:text-[var(--brand-pine)]"
+                      >
+                        {course.title}
+                      </button>
+                    </h2>
+                    <p className="mt-1 text-xs text-[var(--text-umber)]">By {course.creatorName}</p>
+                  </div>
+                  <div className="mt-4 border-t border-[var(--lg-border)] pt-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenCourse(course)}
+                      className="inline-flex min-h-[38px] items-center justify-center rounded-full bg-[var(--lg-cta-bg)] px-5 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)]"
+                    >
+                      Open classroom
+                    </button>
+                  </div>
+                </div>
               </article>
             ))}
           </div>
@@ -756,27 +882,27 @@ export function CoursesPage({
       ) : (
         /* Manage Courses Tab (Course Owners) */
         !user || isDemo ? (
-          <div className="mt-10 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-10 text-center">
-            <p className="font-serif-display text-xl text-[#231B15]">Creator Studio requires a signed-in account</p>
-            <p className="mt-1 text-sm text-[#5E5044]">Demo Explorer cannot publish or manage courses.</p>
+          <div className="mt-10 rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-10 text-center">
+            <p className="font-serif-display text-xl text-[var(--text-espresso)]">Creator Studio requires a signed-in account</p>
+            <p className="mt-1.5 text-sm text-[var(--text-umber)]">Demo Explorer cannot publish or manage courses.</p>
           </div>
         ) : myCreatedCourses.length === 0 ? (
-          <div className="mt-10 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-10 text-center">
-            <p className="font-serif-display text-xl text-[#231B15]">No published courses yet</p>
-            <p className="mt-1 text-sm text-[#5E5044]">Publish a course and earn 1 SkillCoin for every 50 unique views.</p>
+          <div className="mt-10 rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-10 text-center">
+            <p className="font-serif-display text-xl text-[var(--text-espresso)]">No published courses yet</p>
+            <p className="mt-1.5 text-sm text-[var(--text-umber)]">Publish a course and earn 1 SkillCoin for every 50 unique views.</p>
             <button
               type="button"
               onClick={() => {
                 setEditingCourse(null);
                 setShowCreatorModal(true);
               }}
-              className="mt-4 rounded-lg bg-[#231B15] px-4 py-2 text-sm font-medium text-white"
+              className="mt-5 min-h-[42px] rounded-full bg-[var(--lg-cta-bg)] px-6 py-2 text-sm font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
             >
-              Create Your First Course
+              Create your first course
             </button>
           </div>
         ) : (
-          <div className="mt-6 space-y-4">
+          <div className="mt-4 divide-y divide-[var(--lg-border)]">
             {myCreatedCourses.map((course) => {
               const nextMilestone = (course.rewardedMilestones || 0) + 1;
               const requiredViews = nextMilestone * SKILLCOIN_RULES.CREATOR_VIEWS_PER_COIN;
@@ -787,64 +913,79 @@ export function CoursesPage({
               return (
                 <div
                   key={course.id}
-                  className="flex flex-col justify-between gap-4 rounded-xl border border-[#E2D8C8] bg-[#FFFDF9] p-5 md:flex-row md:items-center"
+                  className="flex flex-col justify-between gap-4 py-6 lg:flex-row lg:items-center"
                 >
-                  <div>
-                    <p className="text-xs text-[#847566]">
-                      Status:{' '}
-                      <span className="font-semibold text-[#8C6239]">
-                        {course.status === 'pending'
-                          ? 'pending approval (hidden from others)'
-                          : course.status === 'draft'
-                          ? 'draft (hidden from others)'
-                          : course.status}
-                      </span>
-                      <span aria-hidden="true"> · </span>
-                      <span>{course.price === 0 ? 'Free' : `${course.price} SC`}</span>
-                      <span aria-hidden="true"> · </span>
-                      <span className="font-mono-tabular">
-                        {course.uniqueViewsCount} unique views ({course.rewardedMilestones} coins claimed)
-                      </span>
-                    </p>
-                    <h2 className="mt-1 font-serif-display text-xl font-semibold text-[#231B15]">{course.title}</h2>
-                    {(isAdmin || isOwner) && (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <div className="flex min-w-0 flex-1 items-start gap-4">
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenCourse(course)}
+                      className="hidden aspect-[16/10] w-28 shrink-0 overflow-hidden rounded-xl bg-[var(--lg-surface-subtle)] sm:block"
+                    >
+                      <img
+                        src={course.thumbnailUrl || GENERATED_IMAGES.designCraft}
+                        alt={course.title}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs text-[var(--text-muted)]">
+                        <span className="font-semibold capitalize text-[var(--brand-pine)]">
+                          {course.status === 'pending'
+                            ? 'Pending approval'
+                            : course.status === 'draft'
+                            ? 'Draft'
+                            : course.status}
+                        </span>
+                        <span aria-hidden="true"> · </span>
+                        <span className="font-mono-tabular">
+                          {course.price === 0 ? 'Free' : `${course.price} SC`}
+                        </span>
+                        <span aria-hidden="true"> · </span>
+                        <span className="font-mono-tabular">
+                          {course.uniqueViewsCount} views ({course.rewardedMilestones} SC claimed)
+                        </span>
+                      </p>
+                      <h2 className="mt-1 truncate font-serif-display text-xl font-semibold text-[var(--text-espresso)]">
+                        {course.title}
+                      </h2>
+                      {(isAdmin || isOwner) && (
                         <button
                           type="button"
                           onClick={() => void handleCopyCourseId(course.id)}
-                          title="Click to copy Course ID for admin commands (/approvecourse, /suspendcourse, /deletecourse, /denycourse)"
-                          className="font-mono-tabular inline-flex items-center gap-1 rounded border border-[#8C6239]/40 bg-[#F3EDE2] px-2 py-0.5 text-[10px] font-semibold text-[#8C6239] transition-colors hover:bg-[#EAE1D2]"
+                          title="Copy Course ID"
+                          className="font-mono-tabular mt-1 inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-espresso)]"
                         >
                           {copiedCourseId === course.id ? (
-                            <Check className="h-3 w-3 text-[#4E5D42]" />
+                            <Check className="h-3 w-3 text-[var(--brand-mint-ink)]" />
                           ) : (
                             <Copy className="h-3 w-3" />
                           )}
-                          <span>ID: {course.id}</span>
+                          <span>{course.id}</span>
                         </button>
-                      </div>
-                    )}
-                    {hasPendingEdit && (
-                      <p className="mt-1.5 text-xs font-medium text-[#8C6239]">
-                        Edit request pending Owner &amp; Admin review — learners still see the unchanged live version until approved.
-                      </p>
-                    )}
-                    {hasDeclinedEdit && (
-                      <p className="mt-1.5 text-xs text-[#A1452C]">
-                        Last edit request was declined{changeReq.reviewNote ? ` (${changeReq.reviewNote})` : ''}. The previous approved course remains live.
-                      </p>
-                    )}
+                      )}
+                      {hasPendingEdit && (
+                        <p className="mt-1.5 text-xs font-medium text-[var(--brand-pine)]">
+                          Edit request pending review — learners see the current live version until approved.
+                        </p>
+                      )}
+                      {hasDeclinedEdit && (
+                        <p className="mt-1.5 text-xs text-[var(--lg-danger-text)]">
+                          Last edit declined{changeReq.reviewNote ? ` (${changeReq.reviewNote})` : ''}. The previous version remains live.
+                        </p>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
                     <button
                       type="button"
                       disabled={!eligible}
                       onClick={() => void handleClaimCreatorReward(course)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#4E5D42]/40 bg-[#F2F5EE] px-3 py-1.5 text-xs font-medium text-[#324028] disabled:opacity-45"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-success-border)] bg-[var(--lg-success-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--lg-success-text)] disabled:opacity-45"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      {eligible ? 'Claim +1 SC Milestone' : `${course.uniqueViewsCount}/${requiredViews} Views`}
+                      <span>{eligible ? 'Claim +1 SC' : `${course.uniqueViewsCount}/${requiredViews} views`}</span>
                     </button>
                     {hasPendingEdit && changeReq && (
                       <>
@@ -865,9 +1006,9 @@ export function CoursesPage({
                               syllabusSummary: changeReq.syllabusSummary,
                             })
                           }
-                          className="rounded-lg border border-[#8C6239]/40 bg-[#F3EDE2] px-3 py-1.5 text-xs font-medium text-[#8C6239] hover:bg-[#EAE1D2]"
+                          className="min-h-[38px] whitespace-nowrap rounded-full border border-[var(--lg-info-border)] bg-[var(--lg-info-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--brand-pine)] hover:opacity-90"
                         >
-                          Preview Pending Edit
+                          Preview edit
                         </button>
                         <button
                           type="button"
@@ -876,19 +1017,19 @@ export function CoursesPage({
                             showToast('Discarded pending edit request. Live course stays unchanged.', 'info');
                             await loadAll();
                           }}
-                          className="rounded-lg border border-[#E2D8C8] px-3 py-1.5 text-xs text-[#5E5044] hover:text-[#231B15]"
+                          className="min-h-[38px] whitespace-nowrap rounded-full border border-[var(--lg-border)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-umber)] hover:text-[var(--text-espresso)]"
                         >
-                          Discard Edit
+                          Discard
                         </button>
                       </>
                     )}
                     <button
                       type="button"
                       onClick={() => setCertificateCourse(course)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#8C6239]/35 bg-[#F3EDE2] px-3 py-1.5 text-xs font-medium text-[#8C6239] hover:bg-[#EAE1D2]"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]"
                     >
-                      <Award className="h-3.5 w-3.5" />
-                      Certificates
+                      <Award className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                      <span>Certificates</span>
                     </button>
                     <button
                       type="button"
@@ -896,14 +1037,15 @@ export function CoursesPage({
                         setEditingCourse(course);
                         setShowCreatorModal(true);
                       }}
-                      className="rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2]"
+                      className="min-h-[38px] whitespace-nowrap rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
                     >
-                      {hasPendingEdit ? 'Edit Pending Request' : 'Manage Course'}
+                      {hasPendingEdit ? 'Edit request' : 'Manage'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setDeleteConfirm(course)}
-                      className="rounded-lg border border-[#C86D51]/40 px-2.5 py-1.5 text-xs text-[#A1452C] hover:bg-[#FDF3EF]"
+                      aria-label={`Delete ${course.title}`}
+                      className="inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full border border-[var(--lg-danger-border)] bg-[var(--lg-danger-bg)] text-[var(--lg-danger-text)] hover:opacity-90"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1135,6 +1277,8 @@ function CourseCreatorModal({
   const [uploadPct, setUploadPct] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useBodyScrollLock(true, onClose);
 
   useEffect(() => {
     getPrivateCourseStorageStatus()
@@ -1461,177 +1605,212 @@ function CourseCreatorModal({
     <div
       role="dialog"
       aria-modal="true"
+      aria-label={
+        requiresChangeApproval
+          ? 'Request course changes'
+          : initial
+          ? 'Manage course and lessons'
+          : 'Publish a course'
+      }
       onClick={onClose}
       className="ss-modal-overlay"
     >
-      <div
+      <form
+        onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="lg-modal ss-modal-card max-w-3xl rounded-[24px] p-5 sm:p-8"
+        className="lg-modal ss-modal-frame max-w-4xl rounded-[24px]"
       >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close course editor"
-          className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full text-[#5E5044] hover:bg-[#F3EDE2]"
-        >
-          <X className="h-4 w-4" />
-        </button>
-
-        <h2 className="pr-10 font-serif-display text-2xl font-semibold text-[#231B15]">
-          {requiresChangeApproval
-            ? 'Request Course Changes'
-            : initial
-            ? 'Manage Course & Lessons'
-            : 'Publish a Course'}
-        </h2>
-        {(isAdmin || isOwner) && initial?.id && (
-          <div className="mt-2 flex items-center gap-2">
-            <span className="font-mono-tabular inline-flex items-center gap-1.5 rounded-md border border-[#8C6239]/40 bg-[#F3EDE2] px-2.5 py-1 text-xs text-[#8C6239]">
-              Course ID: <strong className="text-[#231B15]">{initial.id}</strong>
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard.writeText(initial.id);
-                  showToast(`Copied Course ID: ${initial.id}`, 'info');
-                }}
-                className="p-0.5 text-[#8C6239] hover:text-[#231B15]"
-                title="Copy Course ID"
-              >
-                <Copy className="h-3 w-3" />
-              </button>
-            </span>
-          </div>
-        )}
-        <p className="mt-1 pr-6 text-xs leading-relaxed text-[#5E5044]">
-          Build structured lessons (Lesson 1, Lesson 2, ...) that stream directly inside SkillSwap with protected playback—no file downloads needed.
-        </p>
-
-        {requiresChangeApproval && (
-          <div className="mt-3 rounded-lg border border-[#8C6239]/35 bg-[#F3EDE2] px-3.5 py-2.5 text-xs text-[#231B15]">
-            <p className="font-semibold text-[#8C6239]">
-              {seedFromPending ? 'Editing Your Pending Change Request' : 'Live Course Change Approval'}
-            </p>
-            <p className="mt-0.5 text-[#5E5044]">
-              Every edit sends a review request to the Owner and Admins. Other users will keep seeing the unchanged live course until these changes are approved.
-            </p>
-          </div>
-        )}
-
-        {storageReady === false && (
-          <div className="mt-3 rounded-lg border border-[#8C6239]/30 bg-[#F3EDE2] px-3.5 py-2.5 text-xs text-[#5E5044]">
-            SkillSwap Cloud Media Storage is currently initializing. You can write text lessons now or retry media uploads shortly.
-          </div>
-        )}
-
-        {uploadError && (
-          <div className="mt-3 rounded-lg border border-[#C86D51]/40 bg-[#FDF3EF] px-3.5 py-2.5 text-xs text-[#7B321C]">
-            {uploadError}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="mt-5 space-y-5">
-          <div>
-            <label className="block text-xs font-medium text-[#5E5044]">Course Title</label>
-            <input
-              type="text"
-              required
-              minLength={3}
-              maxLength={120}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Ceramic Glaze Chemistry for Studio Potters"
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-2 text-sm"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-            <div>
-              <label className="block text-xs font-medium text-[#5E5044]">Category</label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-2 text-sm"
-              >
-                {categories.map((c) => (
-                  <option key={c.id} value={c.name}>{c.name}</option>
-                ))}
-              </select>
+        {/* Sticky Editorial Header */}
+        <header className="shrink-0 border-b border-[var(--lg-border)] bg-[var(--lg-surface)] px-4 py-4 sm:px-7 sm:py-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-[var(--brand-pine)]">
+                {requiresChangeApproval
+                  ? 'Live edit request'
+                  : initial
+                  ? 'Creator studio'
+                  : 'New course'}
+              </p>
+              <h2 className="mt-0.5 font-serif-display text-xl font-semibold tracking-tight text-[var(--text-espresso)] sm:text-2xl">
+                {requiresChangeApproval
+                  ? 'Request Course Changes'
+                  : initial
+                  ? 'Manage Course & Lessons'
+                  : 'Publish a Course'}
+              </h2>
+              <p className="mt-1 max-w-xl text-xs leading-relaxed text-[var(--text-umber)]">
+                Add lessons, upload videos or PDFs, and attach downloadable files. Everything stays organized inside SkillSwap.
+              </p>
+              {(isAdmin || isOwner) && initial?.id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(initial.id);
+                    showToast(`Copied Course ID: ${initial.id}`, 'info');
+                  }}
+                  title="Copy Course ID"
+                  className="font-mono-tabular mt-2 inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-espresso)]"
+                >
+                  <Copy className="h-3 w-3 text-[var(--brand-pine)]" />
+                  <span>ID: {initial.id}</span>
+                </button>
+              )}
             </div>
-            <div>
-              <label className="block text-xs font-medium text-[#5E5044]">Level</label>
-              <select
-                value={level}
-                onChange={(e) => setLevel(e.target.value as CourseLevel)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-2 text-sm"
-              >
-                <option value="Beginner">Beginner</option>
-                <option value="Intermediate">Intermediate</option>
-                <option value="Advanced">Advanced</option>
-              </select>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close course editor"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] text-[var(--text-umber)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Scrollable Clean Body (Whitespace & Hairlines — No Nested Box Soup) */}
+        <div className="min-w-0 flex-1 space-y-8 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-7 sm:py-6">
+          {(requiresChangeApproval || storageReady === false || uploadError) && (
+            <div className="space-y-2.5">
+              {requiresChangeApproval && (
+                <div className="rounded-2xl border border-[var(--lg-info-border)] bg-[var(--lg-info-bg)] px-4 py-3 text-xs text-[var(--text-espresso)]">
+                  <p className="font-semibold text-[var(--brand-pine)]">
+                    {seedFromPending ? 'Editing your pending change request' : 'Live course change approval'}
+                  </p>
+                  <p className="mt-0.5 text-[var(--text-umber)]">
+                    Learners continue seeing the current approved version until the Owner or an Admin approves your changes.
+                  </p>
+                </div>
+              )}
+
+              {storageReady === false && (
+                <div className="rounded-2xl border border-[var(--lg-info-border)] bg-[var(--lg-info-bg)] px-4 py-3 text-xs text-[var(--text-umber)]">
+                  Media storage is initializing. You can write text lessons now or retry media uploads shortly.
+                </div>
+              )}
+
+              {uploadError && (
+                <div className="rounded-2xl border border-[var(--lg-danger-border)] bg-[var(--lg-danger-bg)] px-4 py-3 text-xs text-[var(--lg-danger-text)]">
+                  {uploadError}
+                </div>
+              )}
             </div>
+          )}
+
+          {/* Section 1: Course Details */}
+          <section className="space-y-4">
+            <h3 className="font-serif-display border-b border-[var(--lg-border)] pb-2.5 text-base font-semibold text-[var(--text-espresso)]">
+              Course details
+            </h3>
+
             <div>
-              <label className="block text-xs font-medium text-[#5E5044]">Price (0–50 SC)</label>
+              <label className="block text-xs font-medium text-[var(--text-umber)]">Course title</label>
               <input
-                type="number"
-                min={0}
-                max={50}
+                type="text"
                 required
-                value={price}
-                onChange={(e) => setPrice(Number(e.target.value))}
-                className="font-mono-tabular mt-1 min-h-[42px] w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-2 text-sm"
+                minLength={3}
+                maxLength={120}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Ceramic Glaze Chemistry for Studio Potters"
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2 text-sm text-[var(--text-espresso)]"
               />
             </div>
-          </div>
 
-          <div>
-            <label className="block text-xs font-medium text-[#5E5044]">Course Description</label>
-            <textarea
-              required
-              minLength={10}
-              maxLength={2400}
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-2 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#5E5044]">Syllabus Summary (optional — auto-built from lessons if left blank)</label>
-            <textarea
-              rows={2}
-              maxLength={2000}
-              value={syllabusSummary}
-              onChange={(e) => setSyllabusSummary(e.target.value)}
-              placeholder="Lesson 1: Foundations · Lesson 2: Guided Walkthrough..."
-              className="mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-2 text-sm"
-            />
-          </div>
-
-          {/* Course Cover & Optional Trailer */}
-          <div className="space-y-3.5 rounded-xl border border-[#E2D8C8] bg-[#FAF7F2] p-4">
-            <div className="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs font-semibold text-[#231B15]">Course Cover &amp; Trailer</p>
-              <span className="whitespace-nowrap text-[11px] text-[#847566]">Direct gallery upload</span>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-umber)]">Category</label>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2 text-sm text-[var(--text-espresso)]"
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.name}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-umber)]">Level</label>
+                <select
+                  value={level}
+                  onChange={(e) => setLevel(e.target.value as CourseLevel)}
+                  className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2 text-sm text-[var(--text-espresso)]"
+                >
+                  <option value="Beginner">Beginner</option>
+                  <option value="Intermediate">Intermediate</option>
+                  <option value="Advanced">Advanced</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-umber)]">Price (0–50 SC)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  required
+                  value={price}
+                  onChange={(e) => setPrice(Number(e.target.value))}
+                  className="font-mono-tabular mt-1.5 min-h-[44px] w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2 text-sm text-[var(--text-espresso)]"
+                />
+              </div>
             </div>
 
-            <div className="rounded-lg border border-[#E2D8C8] bg-white p-3.5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex min-w-0 items-center gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-umber)]">Description</label>
+              <textarea
+                required
+                minLength={10}
+                maxLength={2400}
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="What will learners build or understand after finishing this course?"
+                className="mt-1.5 w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--text-espresso)]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-umber)]">
+                Syllabus summary <span className="font-normal text-[var(--text-muted)]">(optional — auto-built from lessons)</span>
+              </label>
+              <textarea
+                rows={2}
+                maxLength={2000}
+                value={syllabusSummary}
+                onChange={(e) => setSyllabusSummary(e.target.value)}
+                placeholder="Lesson 1: Foundations · Lesson 2: Guided Walkthrough..."
+                className="mt-1.5 w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--text-espresso)]"
+              />
+            </div>
+          </section>
+
+          {/* Section 2: Cover & Trailer Media */}
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--lg-border)] pb-2.5">
+              <h3 className="font-serif-display text-base font-semibold text-[var(--text-espresso)]">
+                Cover &amp; trailer
+              </h3>
+              <span className="text-xs text-[var(--text-muted)]">Direct device upload</span>
+            </div>
+
+            <div className="divide-y divide-[var(--lg-border)]">
+              {/* Cover row */}
+              <div className="flex flex-col gap-3.5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 items-center gap-3.5">
                   <img
                     src={thumbnailUrl || GENERATED_IMAGES.designCraft}
-                    alt={title ? `Course cover preview for ${title}` : 'Course cover image preview on SkillSwap'}
+                    alt={title ? `Course cover preview for ${title}` : 'Course cover image preview'}
                     referrerPolicy="no-referrer"
-                    className="h-14 w-20 shrink-0 rounded-md border border-[#E2D8C8] bg-[#F3EDE2] object-cover"
+                    className="aspect-[16/10] w-24 shrink-0 rounded-xl bg-[var(--lg-surface-subtle)] object-cover sm:w-28"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-medium text-[#231B15]">Course Cover Image</p>
-                    <p className="mt-0.5 truncate text-[11px] text-[#5E5044]">{thumbnailName}</p>
+                    <p className="text-sm font-medium text-[var(--text-espresso)]">Cover image</p>
+                    <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">{thumbnailName}</p>
                   </div>
                 </div>
-                <label className="inline-flex min-h-[40px] w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3.5 py-2 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2] sm:w-auto">
-                  <Upload className="h-3.5 w-3.5 text-[#8C6239]" />
-                  <span>{uploadingTarget === 'thumbnail' ? `Uploading ${uploadPct}%` : 'Choose from Gallery'}</span>
+                <label className="inline-flex min-h-[42px] w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] sm:w-auto">
+                  <Upload className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                  <span>{uploadingTarget === 'thumbnail' ? `Uploading ${uploadPct}%` : 'Choose image'}</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -1645,68 +1824,84 @@ function CourseCreatorModal({
                   />
                 </label>
               </div>
-            </div>
 
-            <div className="rounded-lg border border-[#E2D8C8] bg-white p-3.5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium text-[#231B15]">Course Intro Trailer Video (optional)</p>
-                  <p className="mt-0.5 truncate text-[11px] text-[#5E5044]">
-                    {previewVideoUrl
-                      ? previewVideoName || 'Intro video uploaded'
-                      : 'Plays inside protected Lesson Player with quality & speed controls (max 100 MB)'}
-                  </p>
+              {/* Trailer row */}
+              <div className="space-y-3 py-3.5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-[var(--text-espresso)]">
+                      Intro trailer <span className="text-xs font-normal text-[var(--text-muted)]">(optional)</span>
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
+                      {previewVideoUrl
+                        ? previewVideoName || 'Intro video uploaded'
+                        : 'Plays inside the protected player with quality & speed controls'}
+                    </p>
+                  </div>
+                  <div className="flex w-full items-center gap-2 sm:w-auto sm:shrink-0">
+                    {previewVideoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewVideoUrl('');
+                          setPreviewVideoName('');
+                        }}
+                        className="min-h-[42px] rounded-full border border-[var(--lg-danger-border)] bg-[var(--lg-danger-bg)] px-4 py-2 text-xs font-medium text-[var(--lg-danger-text)] hover:opacity-90"
+                      >
+                        Remove
+                      </button>
+                    )}
+                    <label className="inline-flex min-h-[42px] flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] sm:flex-initial">
+                      <Upload className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                      <span>
+                        {uploadingTarget === 'preview'
+                          ? `Uploading ${uploadPct}%`
+                          : previewVideoUrl
+                          ? 'Replace trailer'
+                          : 'Upload trailer'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="video/*"
+                        disabled={uploadingTarget !== null}
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (f) void handleCourseUpload(f, 'preview');
+                        }}
+                      />
+                    </label>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-                  {previewVideoUrl && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPreviewVideoUrl('');
-                        setPreviewVideoName('');
-                      }}
-                      className="min-h-[40px] rounded-lg border border-[#E2D8C8] px-3 py-2 text-[11px] text-[#A1452C] hover:bg-[#FDF3EF]"
-                    >
-                      Remove
-                    </button>
-                  )}
-                  <label className="inline-flex min-h-[40px] flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3.5 py-2 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2] sm:flex-initial">
-                    <Upload className="h-3.5 w-3.5 text-[#8C6239]" />
-                    <span>
-                      {uploadingTarget === 'preview'
-                        ? `Uploading ${uploadPct}%`
-                        : previewVideoUrl
-                        ? 'Replace Trailer'
-                        : 'Upload Trailer'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="video/*"
-                      disabled={uploadingTarget !== null}
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = '';
-                        if (f) void handleCourseUpload(f, 'preview');
-                      }}
-                    />
-                  </label>
-                </div>
-              </div>
-              {previewVideoUrl && uploadingTarget !== 'preview' && (
-                <div className="mt-3">
+                {previewVideoUrl && uploadingTarget !== 'preview' && (
                   <ProtectedVideoPlayer
                     src={previewVideoUrl}
                     poster={thumbnailUrl}
                     title="Course Intro Trailer"
                     compact
                   />
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          </div>
 
-          {/* Private Course Release Files (ZIPs, PDFs, Videos) */}
+            {uploadingTarget && (uploadingTarget === 'thumbnail' || uploadingTarget === 'preview') && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-[var(--text-umber)]">
+                  <span>Uploading media...</span>
+                  <span className="font-mono-tabular font-semibold text-[var(--brand-pine)]">{uploadPct}%</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--lg-border)]">
+                  <div
+                    className="h-full rounded-full bg-[#00D68F] transition-all duration-150"
+                    style={{ width: `${Math.max(4, Math.min(100, uploadPct))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Section 3: Private Course Files (Uploader) */}
           <CourseFilesManager
             courseId={stableCourseId}
             courseTitle={title}
@@ -1717,59 +1912,58 @@ function CourseCreatorModal({
             canDownload={true}
           />
 
-          {/* Multi-Lesson Classroom Curriculum Builder */}
-          <div className="space-y-3.5 rounded-xl border border-[#E2D8C8] bg-[#FAF7F2] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Section 4: Multi-Lesson Curriculum Builder */}
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--lg-border)] pb-3">
               <div>
-                <p className="text-xs font-semibold text-[#231B15]">
-                  Course Lessons ({lessons.length})
-                </p>
-                <p className="text-[11px] text-[#5E5044]">
-                  Add Lesson 1, Lesson 2, and beyond. Everything renders natively inside your SkillSwap classroom.
+                <h3 className="font-serif-display text-base font-semibold text-[var(--text-espresso)]">
+                  Lessons ({lessons.length})
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--text-umber)]">
+                  Build structured lessons rendered inside the SkillSwap classroom.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setLessons((prev) => [...prev, makeEmptyLessonDraft(prev.length)])}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#231B15] px-3 py-1.5 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25]"
+                className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Add Lesson {lessons.length + 1}
+                <span>Add lesson {lessons.length + 1}</span>
               </button>
             </div>
 
             {loadingLessons ? (
-              <div className="h-28 animate-pulse rounded-lg border border-[#E2D8C8] bg-white/70" />
+              <div className="h-32 animate-pulse rounded-2xl bg-[var(--lg-surface-subtle)]" />
             ) : (
-              <div className="space-y-3">
+              <div className="divide-y divide-[var(--lg-border)]">
                 {lessons.map((lesson, idx) => {
                   const isUploadingPrimary = uploadingTarget === `${lesson.localKey}:primary`;
                   const isUploadingAlt = uploadingTarget === `${lesson.localKey}:alt`;
+                  const isUploadingAsset = uploadingTarget === `${lesson.localKey}:asset`;
                   return (
-                    <div
-                      key={lesson.localKey}
-                      className="space-y-3 rounded-xl border border-[#E2D8C8] bg-white p-3.5 sm:p-4"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2D8C8]/70 pb-2.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono-tabular text-xs font-semibold text-[#8C6239]">
+                    <div key={lesson.localKey} className="space-y-4 py-5 first:pt-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="font-mono-tabular flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--lg-surface-subtle)] text-xs font-semibold text-[var(--brand-pine)]">
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <span className="text-sm font-semibold text-[var(--text-espresso)]">
                             Lesson {idx + 1}
                           </span>
                           {(isAdmin || isOwner) && lesson.id && (
-                            <span className="font-mono-tabular inline-flex items-center gap-1 rounded bg-[#F3EDE2] px-2 py-0.5 text-[10px] text-[#5E5044]">
-                              Lesson ID: <strong className="text-[#231B15]">{lesson.id}</strong>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void navigator.clipboard.writeText(lesson.id!);
-                                  showToast(`Copied Lesson ID: ${lesson.id}`, 'info');
-                                }}
-                                className="p-0.5 text-[#8C6239] hover:text-[#231B15]"
-                                title="Copy Lesson ID"
-                              >
-                                <Copy className="h-2.5 w-2.5" />
-                              </button>
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard.writeText(lesson.id!);
+                                showToast(`Copied Lesson ID: ${lesson.id}`, 'info');
+                              }}
+                              title="Copy Lesson ID"
+                              className="font-mono-tabular inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-espresso)]"
+                            >
+                              <Copy className="h-3 w-3" />
+                              <span className="max-w-[140px] truncate">{lesson.id}</span>
+                            </button>
                           )}
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -1778,7 +1972,7 @@ function CourseCreatorModal({
                             disabled={idx === 0}
                             onClick={() => moveLesson(idx, -1)}
                             aria-label={`Move Lesson ${idx + 1} up`}
-                            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#E2D8C8] text-[#5E5044] hover:bg-[#FAF7F2] disabled:opacity-35"
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)] disabled:opacity-35"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                           </button>
@@ -1787,7 +1981,7 @@ function CourseCreatorModal({
                             disabled={idx === lessons.length - 1}
                             onClick={() => moveLesson(idx, 1)}
                             aria-label={`Move Lesson ${idx + 1} down`}
-                            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#E2D8C8] text-[#5E5044] hover:bg-[#FAF7F2] disabled:opacity-35"
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)] disabled:opacity-35"
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
                           </button>
@@ -1798,7 +1992,7 @@ function CourseCreatorModal({
                                 setLessons((prev) => prev.filter((item) => item.localKey !== lesson.localKey))
                               }
                               aria-label={`Remove Lesson ${idx + 1}`}
-                              className="flex h-8 w-8 items-center justify-center rounded-md border border-[#C86D51]/40 text-[#A1452C] hover:bg-[#FDF3EF]"
+                              className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--lg-danger-border)] bg-[var(--lg-danger-bg)] text-[var(--lg-danger-text)] hover:opacity-90"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1806,10 +2000,10 @@ function CourseCreatorModal({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                         <div className="sm:col-span-2">
-                          <label className="block text-[11px] font-medium text-[#5E5044]">
-                            Lesson Title
+                          <label className="block text-xs font-medium text-[var(--text-umber)]">
+                            Lesson title
                           </label>
                           <input
                             type="text"
@@ -1819,12 +2013,12 @@ function CourseCreatorModal({
                             value={lesson.title}
                             onChange={(e) => updateLesson(lesson.localKey, { title: e.target.value })}
                             placeholder={`Lesson ${idx + 1} title`}
-                            className="mt-1 min-h-[40px] w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-sm"
+                            className="mt-1.5 min-h-[42px] w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2 text-sm text-[var(--text-espresso)]"
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium text-[#5E5044]">
-                            Lesson Format
+                          <label className="block text-xs font-medium text-[var(--text-umber)]">
+                            Format
                           </label>
                           <select
                             value={lesson.contentType}
@@ -1833,21 +2027,21 @@ function CourseCreatorModal({
                                 contentType: e.target.value as LessonContentType,
                               })
                             }
-                            className="mt-1 min-h-[40px] w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-2.5 py-1.5 text-xs font-medium"
+                            className="mt-1.5 min-h-[42px] w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3 py-2 text-xs font-medium text-[var(--text-espresso)]"
                           >
                             <option value="video">Video Lesson</option>
                             <option value="article">Written Lesson</option>
-                            <option value="document">In-Site Document / PDF</option>
+                            <option value="document">Document / PDF</option>
                             <option value="image">Visual Plate / Image</option>
                             <option value="audio">Audio Walkthrough</option>
                           </select>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                         <div>
-                          <label className="block text-[11px] font-medium text-[#5E5044]">
-                            Duration / Study Time (optional)
+                          <label className="block text-xs font-medium text-[var(--text-umber)]">
+                            Duration <span className="font-normal text-[var(--text-muted)]">(optional)</span>
                           </label>
                           <input
                             type="text"
@@ -1857,45 +2051,45 @@ function CourseCreatorModal({
                               updateLesson(lesson.localKey, { durationLabel: e.target.value })
                             }
                             placeholder="e.g. 08:30 or 6 min read"
-                            className="mt-1 min-h-[38px] w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs"
+                            className="mt-1.5 min-h-[42px] w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2 text-xs text-[var(--text-espresso)]"
                           />
                         </div>
 
-                        <div className="flex items-end pb-1">
-                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[#231B15]">
+                        <div className="flex items-end pb-2">
+                          <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-[var(--text-espresso)]">
                             <input
                               type="checkbox"
                               checked={lesson.isFreePreview}
                               onChange={(e) =>
                                 updateLesson(lesson.localKey, { isFreePreview: e.target.checked })
                               }
-                              className="h-4 w-4 rounded border-[#E2D8C8]"
+                              className="h-4 w-4 rounded accent-[#00D68F]"
                             />
-                            Allow as Free Preview Lesson
+                            <span>Allow as free preview lesson</span>
                           </label>
                         </div>
                       </div>
 
                       {lesson.contentType !== 'article' && (
-                        <div className="space-y-2.5 rounded-lg border border-[#E2D8C8]/80 bg-[#FAF7F2] p-3">
-                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="space-y-3 rounded-2xl bg-[var(--lg-surface-subtle)] p-4">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                             <div className="min-w-0 flex-1">
-                              <p className="text-xs font-medium text-[#231B15]">
+                              <p className="text-xs font-semibold text-[var(--text-espresso)]">
                                 {lesson.contentType === 'video'
-                                  ? 'Lesson Video Stream (HD)'
+                                  ? 'Lesson video stream'
                                   : lesson.contentType === 'audio'
-                                  ? 'Lesson Audio File'
+                                  ? 'Lesson audio file'
                                   : lesson.contentType === 'image'
-                                  ? 'Lesson Study Image'
-                                  : 'In-Site PDF / Document'}
+                                  ? 'Lesson study image'
+                                  : 'In-site PDF / document'}
                               </p>
-                              <p className="mt-0.5 truncate text-[11px] text-[#5E5044]">
+                              <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
                                 {lesson.mediaUrl
-                                  ? `Uploaded: ${lesson.filename || 'Lesson media attached'}`
-                                  : 'Upload directly from your device — streams inside site with zero downloads'}
+                                  ? lesson.filename || 'Media attached'
+                                  : 'Upload from your device — streams inside SkillSwap'}
                               </p>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex w-full items-center gap-2 sm:w-auto sm:shrink-0">
                               {lesson.mediaUrl && (
                                 <button
                                   type="button"
@@ -1906,23 +2100,23 @@ function CourseCreatorModal({
                                       altMediaUrl: '',
                                     })
                                   }
-                                  className="min-h-[38px] rounded-lg border border-[#E2D8C8] px-2.5 py-1.5 text-[11px] text-[#A1452C] hover:bg-[#FDF3EF]"
+                                  className="min-h-[40px] rounded-full border border-[var(--lg-danger-border)] bg-[var(--lg-danger-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--lg-danger-text)] hover:opacity-90"
                                 >
                                   Clear
                                 </button>
                               )}
-                              <label className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E2D8C8] bg-white px-3 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2]">
+                              <label className="inline-flex min-h-[40px] flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-4 py-1.5 text-xs font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] sm:flex-initial">
                                 {lesson.contentType === 'video' ? (
-                                  <Video className="h-3.5 w-3.5 text-[#8C6239]" />
+                                  <Video className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
                                 ) : (
-                                  <Upload className="h-3.5 w-3.5 text-[#8C6239]" />
+                                  <Upload className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
                                 )}
                                 <span>
                                   {isUploadingPrimary
                                     ? `Uploading ${uploadPct}%`
                                     : lesson.mediaUrl
-                                    ? 'Replace Media'
-                                    : 'Upload Media'}
+                                    ? 'Replace'
+                                    : 'Upload media'}
                                 </span>
                                 <input
                                   type="file"
@@ -1947,22 +2141,31 @@ function CourseCreatorModal({
                             </div>
                           </div>
 
+                          {(isUploadingPrimary || isUploadingAlt) && (
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--lg-border)]">
+                              <div
+                                className="h-full rounded-full bg-[#00D68F] transition-all duration-150"
+                                style={{ width: `${Math.max(4, Math.min(100, uploadPct))}%` }}
+                              />
+                            </div>
+                          )}
+
                           {lesson.contentType === 'video' && lesson.mediaUrl && (
-                            <div className="space-y-2 border-t border-[#E2D8C8]/70 pt-2.5">
+                            <div className="space-y-2.5 border-t border-[var(--lg-border)] pt-3">
                               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                                <p className="text-[11px] text-[#5E5044]">
+                                <p className="text-xs text-[var(--text-umber)]">
                                   {lesson.altMediaUrl
                                     ? 'Data-Saver (480p) stream attached'
-                                    : 'Optional: Upload a 480p Data-Saver stream for adaptive quality switching'}
+                                    : 'Optional: add a 480p Data-Saver stream for adaptive quality'}
                                 </p>
-                                <label className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E2D8C8] bg-white px-2.5 py-1 text-[11px] font-medium text-[#231B15] hover:bg-[#F3EDE2]">
-                                  <Upload className="h-3 w-3 text-[#8C6239]" />
+                                <label className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-3.5 py-1 text-xs font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]">
+                                  <Upload className="h-3 w-3 text-[var(--brand-pine)]" />
                                   <span>
                                     {isUploadingAlt
                                       ? `Uploading ${uploadPct}%`
                                       : lesson.altMediaUrl
-                                      ? 'Replace 480p Stream'
-                                      : 'Add 480p Stream'}
+                                      ? 'Replace 480p'
+                                      : 'Add 480p'}
                                   </span>
                                   <input
                                     type="file"
@@ -1990,25 +2193,18 @@ function CourseCreatorModal({
                         </div>
                       )}
 
-                      {/* Attached Study Assets & Files (Up to 10 Assets per lesson) */}
-                      <div className="space-y-2 rounded-lg border border-[#E2D8C8]/80 bg-[#FAF7F2] p-3">
+                      {/* Attached Study Assets */}
+                      <div className="space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="flex items-center gap-1.5 text-xs font-semibold text-[#231B15]">
-                              <Paperclip className="h-3.5 w-3.5 text-[#8C6239]" />
-                              <span>Lesson Study Assets ({lesson.assets?.length || 0}/10)</span>
-                            </p>
-                            <p className="text-[11px] text-[#5E5044]">
-                              Upload up to 10 supplementary files per lesson (extra videos, audio, PDF guides, exercise files, images).
-                            </p>
-                          </div>
+                          <p className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-umber)]">
+                            <Paperclip className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                            <span>Study assets ({lesson.assets?.length || 0}/10)</span>
+                          </p>
                           {(lesson.assets?.length || 0) < 10 && (
-                            <label className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#E2D8C8] bg-white px-3 py-1 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2]">
-                              <Upload className="h-3.5 w-3.5 text-[#8C6239]" />
+                            <label className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-3.5 py-1 text-xs font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]">
+                              <Upload className="h-3 w-3 text-[var(--brand-pine)]" />
                               <span>
-                                {uploadingTarget === `${lesson.localKey}:asset`
-                                  ? `Uploading ${uploadPct}%`
-                                  : 'Upload Asset'}
+                                {isUploadingAsset ? `Uploading ${uploadPct}%` : 'Attach file'}
                               </span>
                               <input
                                 type="file"
@@ -2024,50 +2220,40 @@ function CourseCreatorModal({
                           )}
                         </div>
 
-                        {lesson.assets && lesson.assets.length > 0 ? (
-                          <div className="mt-2 space-y-1.5">
+                        {lesson.assets && lesson.assets.length > 0 && (
+                          <div className="divide-y divide-[var(--lg-border)] rounded-xl border border-[var(--lg-border)] px-3">
                             {lesson.assets.map((asset, aIdx) => (
                               <div
                                 key={asset.id || aIdx}
-                                className="flex items-center justify-between gap-2 rounded-md border border-[#E2D8C8] bg-white px-2.5 py-1.5 text-xs text-[#231B15]"
+                                className="flex items-center justify-between gap-2.5 py-2 text-xs text-[var(--text-espresso)]"
                               >
-                                <div className="flex min-w-0 items-center gap-2">
-                                  <span className="font-mono-tabular flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#F3EDE2] text-[10px] font-semibold text-[#8C6239]">
-                                    {aIdx + 1}
+                                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                  <span className="font-mono-tabular text-[11px] font-semibold text-[var(--brand-pine)]">
+                                    {String(aIdx + 1).padStart(2, '0')}
                                   </span>
                                   <span className="truncate font-medium">{asset.name}</span>
-                                  {asset.type && (
-                                    <span className="shrink-0 rounded bg-[#FAF7F2] px-1.5 py-0.5 text-[10px] text-[#5E5044] border border-[#E2D8C8]/60 capitalize">
-                                      {asset.type}
-                                    </span>
-                                  )}
-                                  {asset.size ? (
-                                    <span className="shrink-0 text-[10px] text-[#847566]">
-                                      {(asset.size / (1024 * 1024)).toFixed(1)} MB
-                                    </span>
-                                  ) : null}
+                                  <span className="hidden shrink-0 text-[11px] text-[var(--text-muted)] sm:inline">
+                                    {asset.type ? `${asset.type}` : 'file'}
+                                    {asset.size ? ` · ${(asset.size / (1024 * 1024)).toFixed(1)} MB` : ''}
+                                  </span>
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => removeLessonAsset(lesson.localKey, asset.id)}
                                   aria-label={`Remove asset ${asset.name}`}
-                                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#A1452C] hover:bg-[#FDF3EF]"
+                                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)]"
                                 >
                                   <X className="h-3.5 w-3.5" />
                                 </button>
                               </div>
                             ))}
                           </div>
-                        ) : (
-                          <p className="text-[11px] italic text-[#847566]">
-                            No extra assets attached yet. You can attach up to 10 files to this lesson.
-                          </p>
                         )}
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-medium text-[#5E5044]">
-                          Lesson Reading Content &amp; Notes (shown directly inside the website)
+                        <label className="block text-xs font-medium text-[var(--text-umber)]">
+                          Reading notes &amp; instructions
                         </label>
                         <textarea
                           rows={3}
@@ -2075,7 +2261,7 @@ function CourseCreatorModal({
                           value={lesson.notes}
                           onChange={(e) => updateLesson(lesson.localKey, { notes: e.target.value })}
                           placeholder="Write step-by-step instructions, key takeaways, or reading text for this lesson..."
-                          className="mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-2 text-xs leading-relaxed"
+                          className="mt-1.5 w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--text-espresso)]"
                         />
                       </div>
                     </div>
@@ -2083,56 +2269,63 @@ function CourseCreatorModal({
                 })}
               </div>
             )}
-          </div>
-
-          {!requiresChangeApproval && (
-            <label className="flex items-center gap-2.5 py-1 text-xs text-[#5E5044]">
-              <input
-                type="checkbox"
-                checked={saveAsDraft}
-                onChange={(e) => setSaveAsDraft(e.target.checked)}
-                className="h-4 w-4 rounded border-[#E2D8C8]"
-              />
-              Save as private draft instead of sending for admin approval
-            </label>
-          )}
+          </section>
 
           {!saveAsDraft && (
-            <div className="rounded-lg border border-[#8C6239]/25 bg-[#F3EDE2]/70 px-3.5 py-2.5 text-[11px] leading-relaxed text-[#5E5044]">
+            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
               {requiresChangeApproval
-                ? 'Submitting sends your proposed changes to the Owner and Admins. The previous approved version stays live for everyone else until approved.'
-                : 'Every new course sends a review request to the Owner and Admins. Nobody else can see, enroll in, or purchase your course until it is approved.'}
-            </div>
+                ? 'Submitting sends your proposed changes to the Owner and Admins. The previous approved version stays live until approved.'
+                : 'New courses enter the moderation queue before appearing in the marketplace.'}
+            </p>
           )}
+        </div>
 
-          <div className="flex flex-col-reverse gap-2.5 border-t border-[#E2D8C8] pt-4 sm:flex-row sm:justify-end">
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[42px] rounded-lg border border-[#E2D8C8] px-4 py-2 text-sm"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving || uploadingTarget !== null}
-              className="min-h-[42px] rounded-lg bg-[#231B15] px-5 py-2 text-sm font-medium text-white hover:bg-[#3A2E25] disabled:opacity-50"
-            >
-              {saving
-                ? 'Saving...'
-                : requiresChangeApproval
-                ? seedFromPending
-                  ? 'Update Pending Request'
-                  : 'Request Change Approval'
-                : saveAsDraft
-                ? 'Save Draft'
-                : initial
-                ? 'Resubmit for Approval'
-                : 'Submit Course'}
-            </button>
+        {/* Sticky Footer */}
+        <footer className="shrink-0 border-t border-[var(--lg-border)] bg-[var(--lg-surface)] px-4 py-3.5 sm:px-7">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            {!requiresChangeApproval ? (
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-umber)]">
+                <input
+                  type="checkbox"
+                  checked={saveAsDraft}
+                  onChange={(e) => setSaveAsDraft(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#00D68F]"
+                />
+                <span>Save as private draft</span>
+              </label>
+            ) : (
+              <span className="text-xs text-[var(--text-muted)]">Sends for moderator review</span>
+            )}
+
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[42px] rounded-full border border-[var(--lg-border)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] sm:text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving || uploadingTarget !== null}
+                className="min-h-[42px] whitespace-nowrap rounded-full bg-[var(--lg-cta-bg)] px-6 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-50 sm:text-sm"
+              >
+                {saving
+                  ? 'Saving...'
+                  : requiresChangeApproval
+                  ? seedFromPending
+                    ? 'Update request'
+                    : 'Request approval'
+                  : saveAsDraft
+                  ? 'Save draft'
+                  : initial
+                  ? 'Resubmit course'
+                  : 'Submit course'}
+              </button>
+            </div>
           </div>
-        </form>
-      </div>
+        </footer>
+      </form>
     </div>
   );
 

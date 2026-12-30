@@ -435,7 +435,12 @@ export function buildArchiveObjectKey(
 const DEFAULT_CF_ARCHIVE_WORKER_URL = 'https://nameless-bar-9553.tanishqlalwani1.workers.dev';
 
 export function getArchiveProxySecret(): string {
-  return (process.env.CF_ARCHIVE_PROXY_SECRET || process.env.PROXY || '').trim();
+  return (
+    process.env.CF_ARCHIVE_PROXY_SECRET ||
+    process.env.PROXY ||
+    process.env.PROXY_SECRET ||
+    ''
+  ).trim();
 }
 
 export function getArchiveLinkTtlSeconds(): number {
@@ -778,7 +783,7 @@ export async function runVideoServerDiagnostics(params: {
         detail: 'No Cloudflare Worker URL set yet. Run /serverswitch archive https://your-worker.workers.dev',
       };
       summaryLines.push(
-        `[Archive/CF] FAIL — Worker URL not set (app CF_ARCHIVE_PROXY_SECRET: ${proxySecretConfiguredOnApp ? 'set' : 'MISSING'}).`
+        `[Archive/CF] FAIL — Worker URL not set (app PROXY / CF_ARCHIVE_PROXY_SECRET: ${proxySecretConfiguredOnApp ? 'set' : 'MISSING'}).`
       );
     } else {
       try {
@@ -1129,7 +1134,7 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
           {
             ok: false,
             code: 'ARCHIVE_SECRET_MISSING',
-            error: 'Add CF_ARCHIVE_PROXY_SECRET to your SkillSwap server secrets to enable Internet Archive uploads.',
+            error: 'Add PROXY (or CF_ARCHIVE_PROXY_SECRET) matching your Cloudflare Worker secret to your server secrets and restart/redeploy.',
           },
           503
         );
@@ -1636,7 +1641,7 @@ export async function handleTigrisPresignDownload(req: Request): Promise<Respons
             ok: false,
             code: 'ARCHIVE_NOT_CONFIGURED',
             error:
-              'Internet Archive Cloudflare Worker proxy is not configured. Set cfWorkerBaseUrl via /serverswitch archive <url> and add CF_ARCHIVE_PROXY_SECRET.',
+              'Internet Archive Cloudflare Worker proxy is not configured. Add PROXY (or CF_ARCHIVE_PROXY_SECRET) matching your Cloudflare Worker secret and restart/redeploy.',
           },
           503
         );
