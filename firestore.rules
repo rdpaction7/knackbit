@@ -307,19 +307,16 @@ service cloud.firestore {
 
     function isValidVideoServerSetting(data) {
       return data.keys().hasAll([
-          'id', 'provider', 'telegramStreamBaseUrl', 'telegramChannelId', 'updatedBy', 'updatedAt'
+          'id', 'provider', 'cfWorkerBaseUrl', 'updatedBy', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'provider', 'telegramStreamBaseUrl', 'telegramChannelId', 'updatedBy', 'updatedAt'
+          'id', 'provider', 'cfWorkerBaseUrl', 'updatedBy', 'updatedAt'
         ]) &&
         data.id == 'videoServer' &&
-        data.provider in ['b2', 'telegram'] &&
-        data.telegramStreamBaseUrl is string &&
-        data.telegramStreamBaseUrl.size() <= 500 &&
-        (data.telegramStreamBaseUrl == '' || data.telegramStreamBaseUrl.matches('^https://.*')) &&
-        data.telegramChannelId is string &&
-        data.telegramChannelId.size() <= 64 &&
-        (data.telegramChannelId == '' || data.telegramChannelId.matches('^-?[0-9]{1,24}$')) &&
+        data.provider in ['b2', 'archive'] &&
+        data.cfWorkerBaseUrl is string &&
+        data.cfWorkerBaseUrl.size() <= 500 &&
+        (data.cfWorkerBaseUrl == '' || data.cfWorkerBaseUrl.matches('^https://.*')) &&
         isValidId(data.updatedBy) &&
         data.updatedAt is timestamp;
     }

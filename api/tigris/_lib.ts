@@ -13,8 +13,39 @@ export { handleOptions };
 const OWNER_EMAIL = 'tanishqlalwani202@gmail.com';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const SAFE_OBJECT_KEY_RE = /^(skill-demos|courses|swap-videos)\/[a-zA-Z0-9._/-]{1,260}$/;
+const SAFE_ARCHIVE_OBJECT_KEY_RE = /^(skill-demos|courses|swap-videos|thumbnails|avatars|certificates)\/[a-zA-Z0-9._/-]{1,260}$/;
+const ARCHIVE_OBJECT_KEY_RE = /^(skill-demos|courses|swap-videos|thumbnails|avatars|certificates)\/([^/]+)\/ia_([a-zA-Z0-9._-]{1,200})$/;
+const PUBLIC_IMAGE_ARCHIVE_KEY_RE = /^(thumbnails|avatars|certificates)\/([^/]+)\/ia_([a-zA-Z0-9._-]{1,200})\.(png|jpe?g|webp|gif)$/i;
 
 const ALLOWED_VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.mkv']);
+const ALLOWED_ARCHIVE_EXTENSIONS = new Set([
+  '.mp4',
+  '.webm',
+  '.mov',
+  '.m4v',
+  '.mkv',
+  '.mp3',
+  '.wav',
+  '.m4a',
+  '.ogg',
+  '.pdf',
+  '.zip',
+  '.doc',
+  '.docx',
+  '.ppt',
+  '.pptx',
+  '.xls',
+  '.xlsx',
+  '.txt',
+  '.csv',
+  '.md',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+]);
+const ALLOWED_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const BLOCKED_EXTENSIONS = new Set([
   '.html',
   '.htm',
@@ -33,9 +64,25 @@ const BLOCKED_EXTENSIONS = new Set([
 
 const MAX_SINGLE_PUT_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB single-upload limit
 const UPLOAD_EXPIRES_SECONDS = 600; // 10 minutes
-const DOWNLOAD_EXPIRES_SECONDS = 900; // 15 minutes
+const ARCHIVE_UPLOAD_EXPIRES_SECONDS = 900; // 15 minutes
+const DEFAULT_ARCHIVE_LINK_TTL_SECONDS = 9000; // 2.5 hours (default inside 2–3h window)
+const MIN_ARCHIVE_LINK_TTL_SECONDS = 3600; // 1 hour floor
+const MAX_ARCHIVE_LINK_TTL_SECONDS = 10800; // 3 hours hard cap
+const DOWNLOAD_EXPIRES_SECONDS = 900; // 15 minutes for B2 presigned fallback
 
-export type TigrisUploadPurpose = 'skill_demo' | 'course_file' | 'swap_video';
+export type TigrisUploadPurpose =
+  | 'skill_demo'
+  | 'course_file'
+  | 'swap_video'
+  | 'thumbnail'
+  | 'avatar'
+  | 'certificate';
+export type VideoServerProvider = 'b2' | 'archive';
+
+export interface ActiveVideoServerConfig {
+  provider: VideoServerProvider;
+  cfWorkerBaseUrl: string;
+}
 
 export interface TigrisConfig {
   configured: boolean;
@@ -327,6 +374,497 @@ export function buildTigrisAccessPath(key: string, filename?: string): string {
   return filename ? `${base}&filename=${encodeURIComponent(filename)}` : base;
 }
 
+export function buildPublicImageAccessPath(key: string, filename?: string): string {
+  const base = `/api/tigris/public-image?key=${encodeURIComponent(key)}`;
+  return filename ? `${base}&filename=${encodeURIComponent(filename)}` : base;
+}
+
+export function normalizeHttpsBaseUrlServer(raw: string): string {
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return '';
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`.slice(0, 500);
+  } catch {
+    return '';
+  }
+}
+
+export function isSafeArchiveObjectKey(key: string): boolean {
+  const trimmed = (key || '').trim();
+  if (!trimmed || trimmed.includes('..') || trimmed.includes('//') || trimmed.startsWith('/')) {
+    return false;
+  }
+  return SAFE_ARCHIVE_OBJECT_KEY_RE.test(trimmed);
+}
+
+export function isArchiveObjectKey(key: string): boolean {
+  const trimmed = (key || '').trim();
+  return isSafeArchiveObjectKey(trimmed) && ARCHIVE_OBJECT_KEY_RE.test(trimmed);
+}
+
+export function isPublicArchiveImageKey(key: string): boolean {
+  const trimmed = (key || '').trim();
+  return isSafeArchiveObjectKey(trimmed) && PUBLIC_IMAGE_ARCHIVE_KEY_RE.test(trimmed);
+}
+
+export function buildArchiveObjectKey(
+  purpose: TigrisUploadPurpose,
+  uid: string,
+  scopeId: string,
+  safeFilename: string
+): string {
+  const stamp = `ia_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  switch (purpose) {
+    case 'skill_demo':
+      return `skill-demos/${uid}/${stamp}_${safeFilename}`;
+    case 'swap_video':
+      return `swap-videos/${scopeId}/${stamp}_${safeFilename}`;
+    case 'thumbnail':
+      return `thumbnails/${scopeId || uid}/${stamp}_${safeFilename}`;
+    case 'avatar':
+      return `avatars/${uid}/${stamp}_${safeFilename}`;
+    case 'certificate':
+      return `certificates/${scopeId || uid}/${stamp}_${safeFilename}`;
+    default:
+      return `courses/${scopeId}/${stamp}_${safeFilename}`;
+  }
+}
+
+const DEFAULT_CF_ARCHIVE_WORKER_URL = 'https://nameless-bar-9553.tanishqlalwani1.workers.dev';
+
+export function getArchiveProxySecret(): string {
+  return (process.env.CF_ARCHIVE_PROXY_SECRET || process.env.PROXY || '').trim();
+}
+
+export function getArchiveLinkTtlSeconds(): number {
+  const raw = Number(process.env.CF_ARCHIVE_TTL_SECONDS || '');
+  if (!Number.isFinite(raw) || raw <= 0) {
+    return DEFAULT_ARCHIVE_LINK_TTL_SECONDS;
+  }
+  return Math.max(
+    MIN_ARCHIVE_LINK_TTL_SECONDS,
+    Math.min(MAX_ARCHIVE_LINK_TTL_SECONDS, Math.floor(raw))
+  );
+}
+
+export function validateArchiveUploadFile(
+  purpose: TigrisUploadPurpose,
+  rawFilename: string,
+  size: number,
+  contentType?: string
+): { safeFilename: string; ext: string; mimeType: string } {
+  const safeFilename = sanitizeUploadFilename(rawFilename);
+  const ext = getFileExtension(safeFilename);
+
+  if (!ext || BLOCKED_EXTENSIONS.has(ext)) {
+    throw new HttpError(400, 'This file type is not permitted for security reasons.');
+  }
+  if (!Number.isFinite(size) || size <= 0) {
+    throw new HttpError(400, 'File size must be a positive number.');
+  }
+  if (size > MAX_SINGLE_PUT_BYTES) {
+    throw new HttpError(413, 'File exceeds the 5 GB single-upload limit.');
+  }
+
+  if (purpose === 'skill_demo' || purpose === 'swap_video') {
+    if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
+      throw new HttpError(400, 'Video must be an MP4, WebM, MOV, M4V, or MKV file.');
+    }
+  } else if (purpose === 'thumbnail' || purpose === 'avatar' || purpose === 'certificate') {
+    if (!ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
+      throw new HttpError(400, 'Image must be a PNG, JPG, JPEG, WebP, or GIF file.');
+    }
+  } else if (!ALLOWED_ARCHIVE_EXTENSIONS.has(ext)) {
+    throw new HttpError(
+      400,
+      'Unsupported file type. Allowed: videos, audio, images, PDF, ZIP, Office docs, TXT, CSV, and Markdown.'
+    );
+  }
+
+  return { safeFilename, ext, mimeType: inferMimeType(safeFilename, contentType) };
+}
+
+function toBase64Url(input: string): string {
+  return Buffer.from(input, 'utf8')
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+export interface ArchiveProxyTokenPayload {
+  m: 'g' | 'p' | 'x';
+  k: string;
+  e: number;
+  fn?: string;
+  d?: 'inline' | 'attachment';
+  ct?: string;
+}
+
+export function createArchiveProxyToken(
+  secret: string,
+  payload: Omit<ArchiveProxyTokenPayload, 'e'> & { ttlSeconds: number; nowSeconds?: number }
+): { token: string; expiresAt: number; expiresIn: number } {
+  const nowSeconds = Math.floor(payload.nowSeconds ?? Date.now() / 1000);
+  const expiresIn = Math.max(
+    60,
+    Math.min(MAX_ARCHIVE_LINK_TTL_SECONDS, Math.floor(payload.ttlSeconds))
+  );
+  const expiresAt = nowSeconds + expiresIn;
+  const body: ArchiveProxyTokenPayload = {
+    m: payload.m,
+    k: payload.k,
+    e: expiresAt,
+    ...(payload.fn ? { fn: payload.fn } : {}),
+    ...(payload.d ? { d: payload.d } : {}),
+    ...(payload.ct ? { ct: payload.ct } : {}),
+  };
+  const payloadB64 = toBase64Url(JSON.stringify(body));
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(payloadB64, 'utf8')
+    .digest('hex');
+  return {
+    token: `${payloadB64}.${sig}`,
+    expiresAt,
+    expiresIn,
+  };
+}
+
+export function buildArchiveProxyUrl(
+  cfWorkerBaseUrl: string,
+  mode: 'g' | 'p' | 'x',
+  token: string
+): string {
+  const base = normalizeHttpsBaseUrlServer(cfWorkerBaseUrl);
+  const route = mode === 'p' ? '/u' : mode === 'x' ? '/d' : '/f';
+  return `${base}${route}?t=${encodeURIComponent(token)}`;
+}
+
+export async function readActiveVideoServerConfig(idToken: string): Promise<ActiveVideoServerConfig> {
+  const defaultWorkerUrl =
+    normalizeHttpsBaseUrlServer(process.env.CF_ARCHIVE_WORKER_URL || '') ||
+    DEFAULT_CF_ARCHIVE_WORKER_URL;
+  try {
+    const doc = await readFirestoreDoc('platformSettings/videoServer', idToken);
+    if (!doc) {
+      return {
+        provider: 'archive',
+        cfWorkerBaseUrl: defaultWorkerUrl,
+      };
+    }
+    const rawProvider = String(doc.provider || 'archive').trim().toLowerCase();
+    const provider: VideoServerProvider = rawProvider === 'b2' ? 'b2' : 'archive';
+    const cfWorkerBaseUrl =
+      normalizeHttpsBaseUrlServer(
+        typeof doc.cfWorkerBaseUrl === 'string' ? doc.cfWorkerBaseUrl : ''
+      ) || defaultWorkerUrl;
+    return { provider, cfWorkerBaseUrl };
+  } catch {
+    return {
+      provider: 'archive',
+      cfWorkerBaseUrl: defaultWorkerUrl,
+    };
+  }
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 8000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function runVideoServerDiagnostics(params: {
+  target: 'all' | 'active' | 'b2' | 'archive';
+  activeConfig: ActiveVideoServerConfig;
+}): Promise<{
+  ok: true;
+  activeProvider: VideoServerProvider;
+  target: string;
+  b2?: {
+    checked: true;
+    ok: boolean;
+    configured: boolean;
+    bucket: string;
+    latencyMs: number;
+    status: number | null;
+    corsReady: boolean | null;
+    detail: string;
+  };
+  archive?: {
+    checked: true;
+    ok: boolean;
+    workerConfigured: boolean;
+    proxySecretConfiguredOnApp: boolean;
+    workerBucketSet: boolean | null;
+    workerCredentialsSet: boolean | null;
+    workerSecretSet: boolean | null;
+    linkTtlSeconds: number;
+    latencyMs: number;
+    status: number | null;
+    detail: string;
+  };
+  summaryLines: string[];
+}> {
+  const { activeConfig, target } = params;
+  const checkB2 = target === 'all' || target === 'b2' || (target === 'active' && activeConfig.provider === 'b2');
+  const checkArchive =
+    target === 'all' || target === 'archive' || (target === 'active' && activeConfig.provider === 'archive');
+
+  const summaryLines: string[] = [
+    `Active storage backend: ${activeConfig.provider === 'archive' ? 'Internet Archive (CF Proxy)' : 'Backblaze B2'}`,
+  ];
+
+  let b2Report:
+    | {
+        checked: true;
+        ok: boolean;
+        configured: boolean;
+        bucket: string;
+        latencyMs: number;
+        status: number | null;
+        corsReady: boolean | null;
+        detail: string;
+      }
+    | undefined;
+
+  if (checkB2) {
+    const config = resolveTigrisConfig();
+    const start = Date.now();
+    if (!config.configured) {
+      b2Report = {
+        checked: true,
+        ok: false,
+        configured: false,
+        bucket: config.bucket,
+        latencyMs: Date.now() - start,
+        status: null,
+        corsReady: null,
+        detail: 'Missing ACCESS (B2 application key) env var on this server.',
+      };
+      summaryLines.push('[B2] FAIL — ACCESS secret env var is not set on this server.');
+    } else {
+      try {
+        const basic = Buffer.from(`${config.accessKeyId}:${config.secretAccessKey}`, 'utf8').toString('base64');
+        const authRes = await fetchWithTimeout(
+          'https://api.backblazeb2.com/b2api/v2/b2_authorize_account',
+          { method: 'GET', headers: { Authorization: `Basic ${basic}` } },
+          8000
+        );
+        const latencyMs = Date.now() - start;
+        if (!authRes.ok) {
+          b2Report = {
+            checked: true,
+            ok: false,
+            configured: true,
+            bucket: config.bucket,
+            latencyMs,
+            status: authRes.status,
+            corsReady: null,
+            detail: `Backblaze authorization returned HTTP ${authRes.status}.`,
+          };
+          summaryLines.push(`[B2] FAIL — HTTP ${authRes.status} from b2_authorize_account (${latencyMs}ms).`);
+        } else {
+          const authData = (await authRes.json()) as {
+            accountId: string;
+            apiUrl: string;
+            authorizationToken: string;
+            allowed?: { bucketId?: string | null; bucketName?: string | null; capabilities?: string[] };
+          };
+          let corsReady: boolean | null = null;
+          let bucketFound = Boolean(authData.allowed?.bucketId);
+          if (authData.apiUrl && authData.authorizationToken) {
+            const listRes = await fetchWithTimeout(
+              `${authData.apiUrl}/b2api/v2/b2_list_buckets`,
+              {
+                method: 'POST',
+                headers: {
+                  Authorization: authData.authorizationToken,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ accountId: authData.accountId, bucketName: config.bucket }),
+              },
+              8000
+            ).catch(() => null);
+            if (listRes?.ok) {
+              const listData = (await listRes.json()) as {
+                buckets?: Array<{ bucketName?: string; corsRules?: B2CorsRule[] }>;
+              };
+              const bucket = (listData.buckets || []).find(
+                (b) => (b.bucketName || '').toLowerCase() === config.bucket.toLowerCase()
+              );
+              bucketFound = Boolean(bucket);
+              const rules = Array.isArray(bucket?.corsRules) ? bucket.corsRules : [];
+              corsReady = rules.some(
+                (r) =>
+                  (r.allowedOrigins || []).includes('*') &&
+                  (r.allowedOperations || []).includes('s3_put') &&
+                  (r.exposeHeaders || []).map((h) => h.toLowerCase()).includes('etag')
+              );
+            }
+          }
+          const detail = bucketFound
+            ? `Authorized OK (${latencyMs}ms), bucket "${config.bucket}" reachable${corsReady === true ? ', CORS ready' : corsReady === false ? ', CORS rule missing ETag/s3_put' : ''}.`
+            : `Authorized OK (${latencyMs}ms), but bucket "${config.bucket}" was not listed.`;
+          b2Report = {
+            checked: true,
+            ok: bucketFound,
+            configured: true,
+            bucket: config.bucket,
+            latencyMs,
+            status: authRes.status,
+            corsReady,
+            detail,
+          };
+          summaryLines.push(`[B2] ${bucketFound ? 'OK' : 'WARN'} — ${detail}`);
+        }
+      } catch (err) {
+        const latencyMs = Date.now() - start;
+        const msg = err instanceof Error ? err.message : 'Connection failed';
+        b2Report = {
+          checked: true,
+          ok: false,
+          configured: true,
+          bucket: config.bucket,
+          latencyMs,
+          status: null,
+          corsReady: null,
+          detail: `Connection error: ${msg}`,
+        };
+        summaryLines.push(`[B2] FAIL — ${msg} (${latencyMs}ms).`);
+      }
+    }
+  }
+
+  let archiveReport:
+    | {
+        checked: true;
+        ok: boolean;
+        workerConfigured: boolean;
+        proxySecretConfiguredOnApp: boolean;
+        workerBucketSet: boolean | null;
+        workerCredentialsSet: boolean | null;
+        workerSecretSet: boolean | null;
+        linkTtlSeconds: number;
+        latencyMs: number;
+        status: number | null;
+        detail: string;
+      }
+    | undefined;
+
+  if (checkArchive) {
+    const start = Date.now();
+    const baseUrl = activeConfig.cfWorkerBaseUrl;
+    const proxySecretConfiguredOnApp = Boolean(getArchiveProxySecret());
+    const linkTtlSeconds = getArchiveLinkTtlSeconds();
+    if (!baseUrl) {
+      archiveReport = {
+        checked: true,
+        ok: false,
+        workerConfigured: false,
+        proxySecretConfiguredOnApp,
+        workerBucketSet: null,
+        workerCredentialsSet: null,
+        workerSecretSet: null,
+        linkTtlSeconds,
+        latencyMs: 0,
+        status: null,
+        detail: 'No Cloudflare Worker URL set yet. Run /serverswitch archive https://your-worker.workers.dev',
+      };
+      summaryLines.push(
+        `[Archive/CF] FAIL — Worker URL not set (app CF_ARCHIVE_PROXY_SECRET: ${proxySecretConfiguredOnApp ? 'set' : 'MISSING'}).`
+      );
+    } else {
+      try {
+        const healthRes = await fetchWithTimeout(`${baseUrl}/health`, { method: 'GET' }, 8000);
+        const latencyMs = Date.now() - start;
+        if (!healthRes.ok) {
+          archiveReport = {
+            checked: true,
+            ok: false,
+            workerConfigured: true,
+            proxySecretConfiguredOnApp,
+            workerBucketSet: null,
+            workerCredentialsSet: null,
+            workerSecretSet: null,
+            linkTtlSeconds,
+            latencyMs,
+            status: healthRes.status,
+            detail: `Worker /health returned HTTP ${healthRes.status}.`,
+          };
+          summaryLines.push(`[Archive/CF] FAIL — HTTP ${healthRes.status} from ${baseUrl}/health (${latencyMs}ms).`);
+        } else {
+          const data = (await healthRes.json().catch(() => ({}))) as {
+            ok?: boolean;
+            configured?: boolean;
+            bucketSet?: boolean;
+            credentialsSet?: boolean;
+            secretSet?: boolean;
+            maxTtlSeconds?: number;
+          };
+          const workerReady = Boolean(data.configured) && proxySecretConfiguredOnApp;
+          const ttlHrs = (linkTtlSeconds / 3600).toFixed(1).replace(/\.0$/, '');
+          const parts = [
+            `HTTP 200 (${latencyMs}ms)`,
+            `bucket: ${data.bucketSet ? 'set' : 'MISSING'}`,
+            `IA keys: ${data.credentialsSet ? 'set' : 'MISSING'}`,
+            `worker secret: ${data.secretSet ? 'set' : 'MISSING'}`,
+            `app secret: ${proxySecretConfiguredOnApp ? 'set' : 'MISSING'}`,
+            `link expiry: ${ttlHrs}h`,
+          ];
+          const detail = parts.join(' · ');
+          archiveReport = {
+            checked: true,
+            ok: workerReady,
+            workerConfigured: true,
+            proxySecretConfiguredOnApp,
+            workerBucketSet: typeof data.bucketSet === 'boolean' ? data.bucketSet : null,
+            workerCredentialsSet: typeof data.credentialsSet === 'boolean' ? data.credentialsSet : null,
+            workerSecretSet: typeof data.secretSet === 'boolean' ? data.secretSet : null,
+            linkTtlSeconds,
+            latencyMs,
+            status: healthRes.status,
+            detail,
+          };
+          summaryLines.push(`[Archive/CF] ${workerReady ? 'OK' : 'FAIL'} — ${detail}`);
+        }
+      } catch (err) {
+        const latencyMs = Date.now() - start;
+        const msg = err instanceof Error ? err.message : 'Unreachable';
+        archiveReport = {
+          checked: true,
+          ok: false,
+          workerConfigured: true,
+          proxySecretConfiguredOnApp,
+          workerBucketSet: null,
+          workerCredentialsSet: null,
+          workerSecretSet: null,
+          linkTtlSeconds,
+          latencyMs,
+          status: null,
+          detail: `Could not reach Worker /health: ${msg}`,
+        };
+        summaryLines.push(`[Archive/CF] FAIL — Worker /health unreachable (${msg}, ${latencyMs}ms).`);
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    activeProvider: activeConfig.provider,
+    target,
+    ...(b2Report ? { b2: b2Report } : {}),
+    ...(archiveReport ? { archive: archiveReport } : {}),
+    summaryLines,
+  };
+}
+
 async function isCallerAdmin(caller: { uid: string; email: string; emailVerified: boolean; idToken: string }): Promise<boolean> {
   if (caller.emailVerified && caller.email === OWNER_EMAIL) return true;
   const adminDoc = await readFirestoreDoc(`admins/${caller.uid}`, caller.idToken);
@@ -403,7 +941,7 @@ async function assertKeyReadAccess(
   key: string,
   caller: { uid: string; email: string; emailVerified: boolean; idToken: string }
 ): Promise<void> {
-  if (!isSafeTigrisObjectKey(key)) {
+  if (!isSafeTigrisObjectKey(key) && !isArchiveObjectKey(key)) {
     throw new HttpError(400, 'Invalid storage object key.');
   }
   const parts = key.split('/');
@@ -432,14 +970,14 @@ async function assertKeyReadAccess(
     return;
   }
 
-  // `thumbnails` and `avatars` are readable by any authenticated SkillSwap member
+  // `thumbnails`, `avatars`, and `certificates` are readable by any authenticated SkillSwap member
 }
 
 async function assertKeyManageAccess(
   key: string,
   caller: { uid: string; email: string; emailVerified: boolean; idToken: string }
 ): Promise<void> {
-  if (!isSafeTigrisObjectKey(key)) {
+  if (!isSafeTigrisObjectKey(key) && !isArchiveObjectKey(key)) {
     throw new HttpError(400, 'Invalid storage object key.');
   }
   const parts = key.split('/');
@@ -457,7 +995,7 @@ async function assertKeyManageAccess(
     return;
   }
 
-  if (namespace === 'courses') {
+  if (namespace === 'courses' || namespace === 'thumbnails') {
     if (!SAFE_ID_RE.test(scopeId)) {
       throw new HttpError(400, 'Invalid course scope in object key.');
     }
@@ -486,15 +1024,24 @@ function formatError(req: Request, err: unknown): Response {
 
 export async function handleTigrisStatus(req: Request): Promise<Response> {
   try {
-    await verifyCaller(req);
+    const caller = await verifyCaller(req);
     const config = resolveTigrisConfig();
+    const active = await readActiveVideoServerConfig(caller.idToken);
     if (config.configured) {
       await ensureB2BucketCors(config).catch(() => {});
     }
+    const archiveConfigured = Boolean(active.cfWorkerBaseUrl);
+    const archiveReady = archiveConfigured && Boolean(getArchiveProxySecret());
     return jsonResponse(req, {
       ok: true,
-      configured: config.configured,
-      bucket: 'server',
+      provider: active.provider,
+      configured: active.provider === 'archive' ? archiveReady : config.configured,
+      b2Configured: config.configured,
+      archiveConfigured,
+      archiveReady,
+      cfWorkerBaseUrl: active.cfWorkerBaseUrl,
+      linkTtlSeconds: getArchiveLinkTtlSeconds(),
+      bucket: active.provider === 'archive' ? 'archive' : 'server',
       maxUploadMb: 5120,
     });
   } catch (err) {
@@ -508,6 +1055,140 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
       throw new HttpError(405, 'Method not allowed.');
     }
     const caller = await verifyCaller(req);
+    const active = await readActiveVideoServerConfig(caller.idToken);
+
+    const body = (await req.json().catch(() => null)) as {
+      purpose?: unknown;
+      courseId?: unknown;
+      conversationId?: unknown;
+      certificateCode?: unknown;
+      filename?: unknown;
+      contentType?: unknown;
+      size?: unknown;
+    } | null;
+
+    if (!body || typeof body !== 'object') {
+      throw new HttpError(400, 'Invalid JSON request body.');
+    }
+
+    const rawPurpose = String(body.purpose || '').trim();
+    const isAllStoragePurpose =
+      rawPurpose === 'skill_demo' ||
+      rawPurpose === 'course_file' ||
+      rawPurpose === 'swap_video' ||
+      rawPurpose === 'thumbnail' ||
+      rawPurpose === 'avatar' ||
+      rawPurpose === 'certificate';
+
+    if (!isAllStoragePurpose) {
+      throw new HttpError(400, 'Unsupported upload purpose.');
+    }
+    const purpose: TigrisUploadPurpose = rawPurpose;
+    const rawCourseId = typeof body.courseId === 'string' ? body.courseId.trim() : '';
+    const rawConversationId =
+      typeof body.conversationId === 'string'
+        ? body.conversationId.trim()
+        : rawCourseId;
+    const rawCertCode = typeof body.certificateCode === 'string' ? body.certificateCode.trim() : '';
+
+    if (purpose === 'course_file' || purpose === 'thumbnail') {
+      if (rawCourseId && !SAFE_ID_RE.test(rawCourseId)) {
+        throw new HttpError(400, 'Invalid courseId format.');
+      }
+      if (purpose === 'course_file' && !rawCourseId) {
+        throw new HttpError(400, 'A valid courseId is required for course file uploads.');
+      }
+      if (rawCourseId) {
+        const access = await checkCourseAccess(rawCourseId, caller);
+        if (access.courseExists && !access.canManage) {
+          throw new HttpError(403, 'Only the course creator or an admin can upload files for this course.');
+        }
+      }
+    } else if (purpose === 'swap_video') {
+      await checkSwapVideoAccess(rawConversationId, caller);
+    }
+
+    const fileSize = Number(body.size);
+
+    if (active.provider === 'archive') {
+      if (!active.cfWorkerBaseUrl) {
+        return jsonResponse(
+          req,
+          {
+            ok: false,
+            code: 'ARCHIVE_NOT_CONFIGURED',
+            error: 'Cloudflare Worker URL is not set. Run /serverswitch archive https://your-worker.workers.dev',
+          },
+          503
+        );
+      }
+      const proxySecret = getArchiveProxySecret();
+      if (!proxySecret) {
+        return jsonResponse(
+          req,
+          {
+            ok: false,
+            code: 'ARCHIVE_SECRET_MISSING',
+            error: 'Add CF_ARCHIVE_PROXY_SECRET to your SkillSwap server secrets to enable Internet Archive uploads.',
+          },
+          503
+        );
+      }
+
+      const { safeFilename, mimeType } = validateArchiveUploadFile(
+        purpose,
+        typeof body.filename === 'string' ? body.filename : '',
+        fileSize,
+        typeof body.contentType === 'string' ? body.contentType : undefined
+      );
+
+      const scopeId =
+        purpose === 'swap_video'
+          ? rawConversationId
+          : purpose === 'certificate'
+            ? rawCourseId || (SAFE_ID_RE.test(rawCertCode) ? rawCertCode : caller.uid)
+            : rawCourseId || caller.uid;
+      const key = buildArchiveObjectKey(purpose, caller.uid, scopeId, safeFilename);
+      const { token, expiresIn } = createArchiveProxyToken(proxySecret, {
+        m: 'p',
+        k: key,
+        fn: safeFilename,
+        ct: mimeType,
+        ttlSeconds: ARCHIVE_UPLOAD_EXPIRES_SECONDS,
+      });
+      const uploadUrl = buildArchiveProxyUrl(active.cfWorkerBaseUrl, 'p', token);
+      const isPublicImage =
+        purpose === 'thumbnail' || purpose === 'avatar' || purpose === 'certificate';
+      const accessUrl = isPublicImage
+        ? buildPublicImageAccessPath(key, safeFilename)
+        : buildTigrisAccessPath(key, safeFilename);
+
+      return jsonResponse(req, {
+        ok: true,
+        provider: 'archive',
+        bucket: 'archive',
+        key,
+        filename: safeFilename,
+        contentType: mimeType,
+        size: fileSize,
+        expiresIn,
+        uploadUrl,
+        accessUrl,
+      });
+    }
+
+    // Backblaze B2 handles videos only on /api/tigris/*
+    if (purpose !== 'skill_demo' && purpose !== 'course_file' && purpose !== 'swap_video') {
+      throw new HttpError(400, 'Only video uploads are routed to Backblaze B2 here.');
+    }
+
+    const { safeFilename, mimeType } = validateUploadFile(
+      purpose,
+      typeof body.filename === 'string' ? body.filename : '',
+      fileSize,
+      typeof body.contentType === 'string' ? body.contentType : undefined
+    );
+
     const config = resolveTigrisConfig();
     if (!config.configured) {
       return jsonResponse(
@@ -521,49 +1202,6 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
       );
     }
 
-    const body = (await req.json().catch(() => null)) as {
-      purpose?: unknown;
-      courseId?: unknown;
-      conversationId?: unknown;
-      filename?: unknown;
-      contentType?: unknown;
-      size?: unknown;
-    } | null;
-
-    if (!body || typeof body !== 'object') {
-      throw new HttpError(400, 'Invalid JSON request body.');
-    }
-
-    const rawPurpose = String(body.purpose || '').trim();
-    if (rawPurpose !== 'skill_demo' && rawPurpose !== 'course_file' && rawPurpose !== 'swap_video') {
-      throw new HttpError(400, 'Only video uploads are routed to the video server.');
-    }
-    const purpose: TigrisUploadPurpose = rawPurpose;
-    const rawCourseId = typeof body.courseId === 'string' ? body.courseId.trim() : '';
-    const rawConversationId =
-      typeof body.conversationId === 'string'
-        ? body.conversationId.trim()
-        : rawCourseId;
-
-    if (purpose === 'course_file') {
-      if (!rawCourseId || !SAFE_ID_RE.test(rawCourseId)) {
-        throw new HttpError(400, 'A valid courseId is required for course video uploads.');
-      }
-      const access = await checkCourseAccess(rawCourseId, caller);
-      if (access.courseExists && !access.canManage) {
-        throw new HttpError(403, 'Only the course creator or an admin can upload videos for this course.');
-      }
-    } else if (purpose === 'swap_video') {
-      await checkSwapVideoAccess(rawConversationId, caller);
-    }
-
-    const { safeFilename, mimeType } = validateUploadFile(
-      purpose,
-      typeof body.filename === 'string' ? body.filename : '',
-      Number(body.size),
-      typeof body.contentType === 'string' ? body.contentType : undefined
-    );
-
     const scopeId = purpose === 'swap_video' ? rawConversationId : rawCourseId;
     const key = buildGeneratedObjectKey(purpose, caller.uid, scopeId, safeFilename);
     await ensureB2BucketCors(config).catch(() => {});
@@ -576,15 +1214,89 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
 
     return jsonResponse(req, {
       ok: true,
+      provider: 'b2',
       bucket: 'server',
       key,
       filename: safeFilename,
       contentType: mimeType,
-      size: Number(body.size),
+      size: fileSize,
       expiresIn: UPLOAD_EXPIRES_SECONDS,
       uploadUrl,
       accessUrl: buildTigrisAccessPath(key, safeFilename),
     });
+  } catch (err) {
+    return formatError(req, err);
+  }
+}
+
+export async function handleTigrisPublicImage(req: Request): Promise<Response> {
+  try {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      throw new HttpError(405, 'Method not allowed.');
+    }
+    const url = new URL(req.url, 'http://localhost');
+    const key = (url.searchParams.get('key') || '').trim();
+    const rawFilename = (url.searchParams.get('filename') || key.split('/').pop() || 'image.png').trim();
+    const safeFilename = sanitizeUploadFilename(rawFilename);
+
+    if (!isPublicArchiveImageKey(key)) {
+      throw new HttpError(400, 'Invalid public image key.');
+    }
+
+    const active = await readActiveVideoServerConfig('');
+    const proxySecret = getArchiveProxySecret();
+    if (!active.cfWorkerBaseUrl || !proxySecret) {
+      throw new HttpError(503, 'Internet Archive Cloudflare Worker proxy is not configured.');
+    }
+
+    const ttlSeconds = getArchiveLinkTtlSeconds();
+    const { token } = createArchiveProxyToken(proxySecret, {
+      m: 'g',
+      k: key,
+      fn: safeFilename,
+      d: 'inline',
+      ct: inferMimeType(safeFilename),
+      ttlSeconds,
+    });
+    const signedUrl = buildArchiveProxyUrl(active.cfWorkerBaseUrl, 'g', token);
+
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: signedUrl,
+        'Cache-Control': 'public, max-age=3600',
+        'Referrer-Policy': 'no-referrer',
+        'X-Robots-Tag': 'noindex, nofollow',
+      },
+    });
+  } catch (err) {
+    return formatError(req, err);
+  }
+}
+
+export async function handleTigrisServerTest(req: Request): Promise<Response> {
+  try {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      throw new HttpError(405, 'Method not allowed.');
+    }
+    const caller = await verifyCaller(req);
+    if (!(await isCallerAdmin(caller))) {
+      throw new HttpError(403, 'Only verified admins can run storage server diagnostics.');
+    }
+    const url = new URL(req.url, 'http://localhost');
+    const rawTarget = (url.searchParams.get('target') || 'all').trim().toLowerCase();
+    const target: 'all' | 'active' | 'b2' | 'archive' =
+      rawTarget === 'b2' || rawTarget === 'backblaze'
+        ? 'b2'
+        : rawTarget === 'archive' || rawTarget === 'ia' || rawTarget === 'internetarchive'
+          ? 'archive'
+          : rawTarget === 'active'
+            ? 'active'
+            : 'all';
+
+    const activeConfig = await readActiveVideoServerConfig(caller.idToken);
+    const report = await runVideoServerDiagnostics({ target, activeConfig });
+    return jsonResponse(req, report);
   } catch (err) {
     return formatError(req, err);
   }
@@ -905,6 +1617,50 @@ async function createAuthorizedVideoDownloadUrl(params: {
 export async function handleTigrisPresignDownload(req: Request): Promise<Response> {
   try {
     const caller = await verifyCaller(req);
+    const url = new URL(req.url, 'http://localhost');
+    const key = (url.searchParams.get('key') || '').trim();
+    const rawDisposition = (url.searchParams.get('disposition') || 'inline').trim().toLowerCase();
+    const disposition = rawDisposition === 'attachment' ? 'attachment' : 'inline';
+    const rawFilename = (url.searchParams.get('filename') || key.split('/').pop() || 'file').trim();
+    const safeFilename = sanitizeUploadFilename(rawFilename);
+
+    await assertKeyReadAccess(key, caller);
+
+    if (isArchiveObjectKey(key)) {
+      const active = await readActiveVideoServerConfig(caller.idToken);
+      const proxySecret = getArchiveProxySecret();
+      if (!active.cfWorkerBaseUrl || !proxySecret) {
+        return jsonResponse(
+          req,
+          {
+            ok: false,
+            code: 'ARCHIVE_NOT_CONFIGURED',
+            error:
+              'Internet Archive Cloudflare Worker proxy is not configured. Set cfWorkerBaseUrl via /serverswitch archive <url> and add CF_ARCHIVE_PROXY_SECRET.',
+          },
+          503
+        );
+      }
+      const ttlSeconds = getArchiveLinkTtlSeconds();
+      const { token, expiresIn } = createArchiveProxyToken(proxySecret, {
+        m: 'g',
+        k: key,
+        fn: safeFilename,
+        d: disposition,
+        ct: inferMimeType(safeFilename),
+        ttlSeconds,
+      });
+      return jsonResponse(req, {
+        ok: true,
+        provider: 'archive',
+        bucket: 'archive',
+        key,
+        filename: safeFilename,
+        expiresIn,
+        downloadUrl: buildArchiveProxyUrl(active.cfWorkerBaseUrl, 'g', token),
+      });
+    }
+
     const config = resolveTigrisConfig();
     if (!config.configured) {
       return jsonResponse(
@@ -918,15 +1674,6 @@ export async function handleTigrisPresignDownload(req: Request): Promise<Respons
       );
     }
 
-    const url = new URL(req.url, 'http://localhost');
-    const key = (url.searchParams.get('key') || '').trim();
-    const rawDisposition = (url.searchParams.get('disposition') || 'inline').trim().toLowerCase();
-    const disposition = rawDisposition === 'attachment' ? 'attachment' : 'inline';
-    const rawFilename = (url.searchParams.get('filename') || key.split('/').pop() || 'file').trim();
-    const safeFilename = sanitizeUploadFilename(rawFilename);
-
-    await assertKeyReadAccess(key, caller);
-
     const downloadUrl = await createAuthorizedVideoDownloadUrl({
       config,
       key,
@@ -937,6 +1684,7 @@ export async function handleTigrisPresignDownload(req: Request): Promise<Respons
 
     return jsonResponse(req, {
       ok: true,
+      provider: 'b2',
       bucket: 'server',
       key,
       filename: safeFilename,
@@ -954,6 +1702,40 @@ export async function handleTigrisDelete(req: Request): Promise<Response> {
       throw new HttpError(405, 'Method not allowed.');
     }
     const caller = await verifyCaller(req);
+    const url = new URL(req.url, 'http://localhost');
+    let key = (url.searchParams.get('key') || '').trim();
+    if (!key) {
+      const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
+      key = typeof body?.key === 'string' ? body.key.trim() : '';
+    }
+
+    await assertKeyManageAccess(key, caller);
+
+    if (isArchiveObjectKey(key)) {
+      const active = await readActiveVideoServerConfig(caller.idToken);
+      const proxySecret = getArchiveProxySecret();
+      if (!active.cfWorkerBaseUrl || !proxySecret) {
+        return jsonResponse(req, {
+          ok: true,
+          deleted: false,
+          provider: 'archive',
+          key,
+          note: 'CF Worker proxy is not configured; record unlinked only.',
+        });
+      }
+      const { token } = createArchiveProxyToken(proxySecret, {
+        m: 'x',
+        k: key,
+        ttlSeconds: 300,
+      });
+      const delUrl = buildArchiveProxyUrl(active.cfWorkerBaseUrl, 'x', token);
+      const delRes = await fetchWithTimeout(delUrl, { method: 'DELETE' }, 10000);
+      if (!delRes.ok && delRes.status !== 404) {
+        throw new HttpError(502, `Archive delete failed (HTTP ${delRes.status}).`);
+      }
+      return jsonResponse(req, { ok: true, deleted: true, provider: 'archive', key });
+    }
+
     const config = resolveTigrisConfig();
     if (!config.configured) {
       return jsonResponse(
@@ -967,15 +1749,6 @@ export async function handleTigrisDelete(req: Request): Promise<Response> {
       );
     }
 
-    const url = new URL(req.url, 'http://localhost');
-    let key = (url.searchParams.get('key') || '').trim();
-    if (!key) {
-      const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
-      key = typeof body?.key === 'string' ? body.key.trim() : '';
-    }
-
-    await assertKeyManageAccess(key, caller);
-
     const signedDeleteUrl = createTigrisPresignedUrl({
       config,
       method: 'DELETE',
@@ -988,7 +1761,7 @@ export async function handleTigrisDelete(req: Request): Promise<Response> {
       throw new HttpError(502, `Server delete failed (HTTP ${delRes.status}).`);
     }
 
-    return jsonResponse(req, { ok: true, deleted: true, key });
+    return jsonResponse(req, { ok: true, deleted: true, provider: 'b2', key });
   } catch (err) {
     return formatError(req, err);
   }

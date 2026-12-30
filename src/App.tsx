@@ -112,52 +112,30 @@ function PageFallback() {
   );
 }
 
-// Non-secret storage routing metadata (secrets live strictly in Vercel Environment Variables: GITHUB_SECRET_TOKEN, SUPABASE_*)
+// Non-secret runtime routing metadata (secrets live strictly in server environment variables)
 export const SKILLSWAP_CONFIG_PLACEHOLDERS = {
-  githubPatToken: 'YOUR_GITHUB_SECRET_TOKEN',
-  githubUsername: 'rdpaction7',
   firebaseToken: 'YOUR_FIREBASE_TOKEN',
-  githubRepoId: 'Skillswpa',
   renderServerUrl: (import.meta.env.VITE_RENDER_SERVER_URL as string | undefined) || '',
   renderUploaderUrl: '',
-  cloudflareWorkerUrl: (import.meta.env.VITE_CLOUDFLARE_WORKER_URL as string | undefined) || '',
 } as const;
 
 registerSkillSwapConfig(SKILLSWAP_CONFIG_PLACEHOLDERS);
 
-// SkillSwap Dual-Repo GitHub Releases Storage configuration:
-// - Public assets (course thumbnails, member avatars, certificate PNG images) are saved inside
-//   `thumbnailsRepo` ('Skillswpa') GitHub Releases (`skillswap-thumbnails`, `skillswap-avatars`, `skillswap-certificates`)
-// - Private course materials (videos, audio, PDFs, ZIPs) are saved inside `privateCourseRepo` ('course')
-//   GitHub Releases (`course-<id>`) behind Firebase + purchase verification
-// - Both repositories automatically roll over to a new `-v2`, `-v3`, ... release once 1,000 assets are reached
-// - Configure the actual GitHub PAT secret (with access to both repos) as `GITHUB_SECRET_TOKEN` in Vercel
+// Course storage uses Backblaze B2 (videos) and Internet Archive via Cloudflare Worker proxy (all files & images).
 export const SKILLSWAP_PRIVATE_COURSE_PLACEHOLDERS = {
-  githubOwner: 'rdpaction7',
-  thumbnailsRepo: 'Skillswpa',
-  thumbnailsBranch: 'main',
-  thumbnailsFolder: 'thumbnails',
-  privateCourseRepo: 'course',
   releaseTagPrefix: 'course-',
   vercelApiBaseUrl: '',
-  vercelTokenEnvName: 'GITHUB_SECRET_TOKEN',
-  githubPatPlaceholder: 'YOUR_GITHUB_SECRET_TOKEN',
   firebaseProjectId: 'skillswap-80174',
   firestoreDatabaseId: 'ai-studio-remixuntitled-0d0760a3-b643-46f1-8338-81d53b6611b0',
 } as const;
 
 registerPrivateCourseConfig(SKILLSWAP_PRIVATE_COURSE_PLACEHOLDERS);
 
-// SkillSwap Certificate metadata & Suspended Users sync runs via Supabase RPC (reads) + Edge Function (writes),
-// while rendered certificate PNG images are archived to `Skillswpa` GitHub Releases (`skillswap-certificates`):
+// Certificate metadata & suspended users sync run via Supabase RPC (reads) + Edge Function (writes).
 export const SKILLSWAP_CERTIFICATE_PLACEHOLDERS = {
-  githubOwner: 'rdpaction7',
-  certificateRepo: 'Skillswpa',
   releaseTag: 'skillswap-certificates',
   releaseName: 'SkillSwap Verified Certificates',
   vercelApiBaseUrl: '',
-  vercelTokenEnvName: 'GITHUB_SECRET_TOKEN',
-  githubPatPlaceholder: 'YOUR_GITHUB_SECRET_TOKEN',
 } as const;
 
 registerCertificateStorageConfig(SKILLSWAP_CERTIFICATE_PLACEHOLDERS);

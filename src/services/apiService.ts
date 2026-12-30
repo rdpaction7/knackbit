@@ -4,10 +4,6 @@ import { OWNER_EMAIL } from '@/src/lib/constants';
 import { getSkillSwapConfig, isConfiguredValue } from '@/src/lib/appConfig';
 import { adminExecuteCommandViaFirestore } from '@/src/services/firestoreService';
 
-function toAsciiHeader(value: string): string {
-  return value.replace(/[^\x20-\x7E]/g, '').trim();
-}
-
 function getApiUrl(endpointPath: string): string {
   const cfg = getSkillSwapConfig();
   if (isConfiguredValue(cfg.renderServerUrl)) {
@@ -20,21 +16,7 @@ function getApiUrl(endpointPath: string): string {
 }
 
 export function resolveInlineMediaUrl(rawUrl: string): string {
-  const trimmed = (rawUrl || '').trim();
-  if (!trimmed) return '';
-  if (trimmed.startsWith('/api/storage/') || trimmed.startsWith('/src/') || trimmed.startsWith('data:')) {
-    return trimmed;
-  }
-  const cfg = getSkillSwapConfig();
-  const hasRenderServer = isConfiguredValue(cfg.renderServerUrl) && /^https?:\/\//i.test(cfg.renderServerUrl.trim());
-  const isLocalDev = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-  if (
-    (hasRenderServer || isLocalDev) &&
-    /^https:\/\/(github\.com|objects\.githubusercontent\.com|raw\.githubusercontent\.com)\//i.test(trimmed)
-  ) {
-    return getApiUrl(`/api/storage/inline?url=${encodeURIComponent(trimmed)}`);
-  }
-  return trimmed;
+  return (rawUrl || '').trim();
 }
 
 async function getBearerHeaders(
@@ -56,14 +38,8 @@ async function getBearerHeaders(
       // Proceed with existing token if claim check fails
     }
   }
-  const cfg = getSkillSwapConfig();
-  const cfgHeaders: Record<string, string> = {};
-  if (isConfiguredValue(cfg.githubUsername)) cfgHeaders['x-github-username'] = toAsciiHeader(cfg.githubUsername);
-  if (isConfiguredValue(cfg.githubRepoId)) cfgHeaders['x-github-repo'] = toAsciiHeader(cfg.githubRepoId);
-
   return {
     Authorization: `Bearer ${token}`,
-    ...cfgHeaders,
     ...extra,
   };
 }
@@ -240,23 +216,6 @@ export async function getStorageStatus(): Promise<{
   tokenConfigured: boolean;
   maxFileSizeMb: number;
 }> {
-  try {
-    const headers = await getBearerHeaders();
-    const res = await fetch(getApiUrl('/api/storage/status'), { headers });
-    const data = await readJsonSafely<{
-      ready: boolean;
-      tokenConfigured: boolean;
-      maxFileSizeMb: number;
-      error?: string;
-    }>(res);
-    if (data) {
-      if (!res.ok) throw new Error(data.error || 'Failed to check storage status');
-      return data;
-    }
-  } catch {
-    // Backend unavailable
-  }
-
   return {
     ready: false,
     tokenConfigured: false,
@@ -266,199 +225,14 @@ export async function getStorageStatus(): Promise<{
 
 export const getRenderUploadStatus = getStorageStatus;
 
-function uploadViaBackendApi(
-  file: File,
-  token: string,
-  onProgress: (pct: number) => void
-): Promise<{ url: string; filename: string; size: number }> {
-  return new Promise((resolve, reject) => {
-    const cfg = getSkillSwapConfig();
-    const maxBytes = 100 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-      reject(new Error(`File size (${sizeMb} MB) exceeds the 100 MB upload limit.`));
-      return;
-    }
-
-    const xhr = new XMLHttpRequest();
-    let processingTimer: ReturnType<typeof setInterval> | null = null;
-    let currentPct = 2;
-    onProgress(currentPct);
-
-    const stopTimer = () => {
-      if (processingTimer) {
-        clearInterval(processingTimer);
-        processingTimer = null;
-      }
-    };
-
-    xhr.open('POST', getApiUrl('/api/storage/upload'));
-    xhr.setRequestHeader('Authorization', `Bearer ${toAsciiHeader(token)}`);
-    xhr.setRequestHeader('Content-Type', toAsciiHeader(file.type || '') || 'application/octet-stream');
-    xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name || `media_${Date.now()}.bin`));
-    if (isConfiguredValue(cfg.githubUsername)) {
-      xhr.setRequestHeader('x-github-username', toAsciiHeader(cfg.githubUsername));
-    }
-    if (isConfiguredValue(cfg.githubRepoId)) {
-      xhr.setRequestHeader('x-github-repo', toAsciiHeader(cfg.githubRepoId));
-    }
-
-    xhr.upload.onprogress = (evt) => {
-      if (evt.lengthComputable && evt.total > 0) {
-        const pct = Math.max(5, Math.min(88, Math.round((evt.loaded / evt.total) * 88)));
-        currentPct = pct;
-        onProgress(pct);
-        if (evt.loaded >= evt.total && !processingTimer) {
-          processingTimer = setInterval(() => {
-            currentPct = Math.min(97, currentPct + 2);
-            onProgress(currentPct);
-          }, 350);
-        }
-      }
-    };
-
-    xhr.onload = () => {
-      stopTimer();
-      if (xhr.status === 413) {
-        reject(
-          new Error(
-            'The server rejected this file because it exceeds the maximum upload size limit.'
-          )
-        );
-        return;
-      }
-      const contentType = (xhr.getResponseHeader('content-type') || '').toLowerCase();
-      if (!contentType.includes('application/json')) {
-        reject(new Error('Storage upload endpoint is unavailable. Ensure GITHUB_SECRET_TOKEN is set on the server.'));
-        return;
-      }
-      try {
-        const json = JSON.parse(xhr.responseText || '{}');
-        if (xhr.status >= 200 && xhr.status < 300 && json.url) {
-          onProgress(100);
-          resolve({ url: json.url, filename: json.filename || file.name, size: json.size || file.size });
-        } else {
-          reject(new Error(json.error || `Upload failed (${xhr.status}).`));
-        }
-      } catch {
-        reject(new Error('Storage upload returned an unexpected response.'));
-      }
-    };
-
-    xhr.onerror = () => {
-      stopTimer();
-      reject(new Error('Network error while uploading file to SkillSwap Storage.'));
-    };
-    xhr.send(file);
-  });
-}
-
 export async function uploadMediaWithProgress(
-  file: File,
-  onProgress: (pct: number) => void
+  _file: File,
+  _onProgress: (pct: number) => void
 ): Promise<{ url: string; filename: string; size: number }> {
-  const user = auth?.currentUser;
-  if (!user) {
-    throw new Error('Sign in required to upload media.');
-  }
-  const token = await user.getIdToken();
-  return uploadViaBackendApi(file, token, onProgress);
+  throw new Error('Legacy GitHub storage has been removed. Use Internet Archive (CF Proxy) or Backblaze B2 storage.');
 }
 
 export const uploadToRenderWithProgress = uploadMediaWithProgress;
-
-export async function getGithubStatus() {
-  const headers = await getBearerHeaders();
-  const res = await fetch('/api/github/status', { headers });
-  const data = await readJsonSafely(res);
-  if (!data) throw new Error('Storage status endpoint unavailable on static hosting.');
-  return data;
-}
-
-export async function getGithubOAuthUrl(): Promise<{ url: string }> {
-  const headers = await getBearerHeaders();
-  const res = await fetch('/api/github/oauth/url', { headers });
-  const data = await readJsonSafely<{ url?: string; error?: string }>(res);
-  if (!res.ok || !data?.url) throw new Error(data?.error || 'OAuth unavailable');
-  return { url: data.url };
-}
-
-export async function disconnectGithub() {
-  const headers = await getBearerHeaders();
-  const res = await fetch('/api/github/disconnect', { method: 'POST', headers });
-  return (await readJsonSafely(res)) || { ok: res.ok };
-}
-
-export async function listGithubRepos() {
-  const headers = await getBearerHeaders();
-  const res = await fetch('/api/github/repos', { headers });
-  const data = await readJsonSafely<{
-    error?: string;
-    repos?: Array<{
-      fullName: string;
-      name: string;
-      owner: string;
-      defaultBranch: string;
-      isPrivate: boolean;
-    }>;
-  }>(res);
-  if (!res.ok || !data?.repos) throw new Error(data?.error || 'Failed to load repositories');
-  return data.repos;
-}
-
-export async function listGithubBranches(owner: string, repo: string): Promise<string[]> {
-  const headers = await getBearerHeaders();
-  const res = await fetch(`/api/github/branches?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}`, { headers });
-  const data = await readJsonSafely<{ branches?: string[]; error?: string }>(res);
-  if (!res.ok || !data?.branches) throw new Error(data?.error || 'Failed to load branches');
-  return data.branches;
-}
-
-export async function listGithubContents(owner: string, repo: string, branch: string, folderPath: string) {
-  const headers = await getBearerHeaders();
-  const res = await fetch(
-    `/api/github/contents?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}&path=${encodeURIComponent(folderPath)}`,
-    { headers }
-  );
-  const data = await readJsonSafely<{
-    items?: Array<{ name: string; path: string; type: string; sha: string; size: number }>;
-    error?: string;
-  }>(res);
-  if (!res.ok || !data?.items) throw new Error(data?.error || 'Failed to list contents');
-  return data.items;
-}
-
-export async function commitToGithub(payload: {
-  owner: string;
-  repo: string;
-  branch: string;
-  filePath: string;
-  contentBase64: string;
-  commitMessage: string;
-  allowOverwrite: boolean;
-}) {
-  const headers = await getBearerHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch('/api/github/commit', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  const data = await readJsonSafely<{
-    ok: true;
-    commitSha: string;
-    commitUrl: string;
-    fileUrl: string;
-    path: string;
-    error?: string;
-    conflict?: boolean;
-  }>(res);
-  if (!res.ok || !data) {
-    const err = new Error(data?.error || 'Storage commit failed') as Error & { conflict?: boolean };
-    err.conflict = Boolean(data?.conflict);
-    throw err;
-  }
-  return data as { ok: true; commitSha: string; commitUrl: string; fileUrl: string; path: string };
-}
 
 export async function verifyRewardedAdCompletion(): Promise<{ configured: boolean; verified: boolean; error?: string }> {
   try {
@@ -488,7 +262,6 @@ export async function verifyRewardedAdCompletion(): Promise<{ configured: boolea
 
 export {
   syncCertificateToSupabase,
-  syncCertificateToGithubRelease,
   verifyCertificateViaSupabaseRpc,
   type CertificateReleaseSyncResult,
 } from '@/src/services/certificateReleaseService';

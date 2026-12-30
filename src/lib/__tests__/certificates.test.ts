@@ -71,7 +71,7 @@ assert.equal(
 assert.equal(validateHexColor('#1A2B3C', '#8C6239'), '#1A2B3C');
 assert.equal(validateHexColor('not-a-color', '#8C6239'), '#8C6239');
 
-// 7. GitHub Release certificate payload integrity (no PII, valid verifyUrl)
+// 7. Certificate sync payload integrity (no PII, valid verifyUrl)
 const sampleCert = templatePreviewToCertificate(BUILTIN_CERTIFICATE_TEMPLATES[0], {
   id: 'TYPO-12345678',
   certificateCode: 'TYPO-12345678',

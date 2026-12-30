@@ -249,5 +249,3 @@ export async function syncCertificateToSupabase(
     reason: 'Supabase environment variables are not configured.',
   };
 }
-
-export const syncCertificateToGithubRelease = syncCertificateToSupabase;

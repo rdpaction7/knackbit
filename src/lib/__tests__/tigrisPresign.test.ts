@@ -1,16 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildArchiveObjectKey,
+  buildArchiveProxyUrl,
   buildCdnDownloadUrl,
   buildCompleteMultipartXml,
+  buildPublicImageAccessPath,
   buildTigrisVirtualHost,
   computeMultipartPartSize,
+  createArchiveProxyToken,
   createTigrisPresignedUrl,
+  isArchiveObjectKey,
+  isPublicArchiveImageKey,
   isSafeTigrisObjectKey,
   isSafeUploadId,
+  normalizeHttpsBaseUrlServer,
   parseMultipartUploadId,
   resolveTigrisConfig,
   sanitizeUploadFilename,
+  validateArchiveUploadFile,
   validateUploadFile,
 } from '../../../api/tigris/_lib.ts';
 
@@ -198,4 +206,59 @@ test('Multipart upload helpers compute safe part counts, XML payloads, and uploa
     xml,
     '<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>&quot;etag-one&quot;</ETag></Part><Part><PartNumber>2</PartNumber><ETag>&quot;etag-two&quot;</ETag></Part></CompleteMultipartUpload>'
   );
+});
+
+test('Internet Archive key builders, all-storage validation, and 2-3h expiring CF Worker tokens work securely', () => {
+  const coursePdfKey = buildArchiveObjectKey('course_file', 'u1', 'course_abc', 'syllabus.pdf');
+  assert.match(coursePdfKey, /^courses\/course_abc\/ia_\d+_[a-f0-9]{8}_syllabus\.pdf$/);
+  assert.equal(isArchiveObjectKey(coursePdfKey), true);
+  assert.equal(isPublicArchiveImageKey(coursePdfKey), false);
+
+  const thumbKey = buildArchiveObjectKey('thumbnail', 'u1', 'course_abc', 'cover.webp');
+  assert.match(thumbKey, /^thumbnails\/course_abc\/ia_\d+_[a-f0-9]{8}_cover\.webp$/);
+  assert.equal(isArchiveObjectKey(thumbKey), true);
+  assert.equal(isPublicArchiveImageKey(thumbKey), true);
+  assert.ok(buildPublicImageAccessPath(thumbKey, 'cover.webp').startsWith('/api/tigris/public-image?key='));
+
+  const avatarKey = buildArchiveObjectKey('avatar', 'user_9', '', 'me.png');
+  assert.equal(isPublicArchiveImageKey(avatarKey), true);
+  assert.equal(isPublicArchiveImageKey('courses/c1/ia_123_abc_pic.png'), false);
+  assert.equal(isArchiveObjectKey('courses/../ia_123_abc_evil.pdf'), false);
+  assert.equal(isArchiveObjectKey('courses/c1/12345_old_b2.mp4'), false);
+
+  assert.equal(validateArchiveUploadFile('course_file', 'guide.pdf', 1024, 'application/pdf').mimeType, 'application/pdf');
+  assert.equal(validateArchiveUploadFile('course_file', 'pack.zip', 2048, 'application/zip').mimeType, 'application/zip');
+  assert.equal(validateArchiveUploadFile('thumbnail', 'cover.png', 2048, 'image/png').mimeType, 'image/png');
+  assert.throws(() => validateArchiveUploadFile('course_file', 'bad.html', 1024, 'text/html'));
+  assert.throws(() => validateArchiveUploadFile('thumbnail', 'vector.svg', 1024, 'image/svg+xml'));
+  assert.throws(() => validateArchiveUploadFile('skill_demo', 'not_video.pdf', 1024, 'application/pdf'));
+
+  assert.equal(normalizeHttpsBaseUrlServer('https://my-proxy.workers.dev///'), 'https://my-proxy.workers.dev');
+  assert.equal(normalizeHttpsBaseUrlServer('http://insecure.example.com'), '');
+
+  const signed = createArchiveProxyToken('super-secret', {
+    m: 'g',
+    k: coursePdfKey,
+    fn: 'syllabus.pdf',
+    d: 'inline',
+    ct: 'application/pdf',
+    ttlSeconds: 9000, // 2.5h
+    nowSeconds: 1_700_000_000,
+  });
+  assert.equal(signed.expiresIn, 9000);
+  assert.equal(signed.expiresAt, 1_700_009_000);
+  const [payloadB64, sigHex] = signed.token.split('.');
+  assert.ok(payloadB64.length > 10);
+  assert.match(sigHex, /^[a-f0-9]{64}$/);
+  assert.ok(buildArchiveProxyUrl('https://my-proxy.workers.dev', 'g', signed.token).startsWith('https://my-proxy.workers.dev/f?t='));
+  assert.ok(buildArchiveProxyUrl('https://my-proxy.workers.dev', 'p', signed.token).startsWith('https://my-proxy.workers.dev/u?t='));
+  assert.ok(buildArchiveProxyUrl('https://my-proxy.workers.dev', 'x', signed.token).startsWith('https://my-proxy.workers.dev/d?t='));
+
+  const capped = createArchiveProxyToken('super-secret', {
+    m: 'g',
+    k: coursePdfKey,
+    ttlSeconds: 999_999,
+    nowSeconds: 1_700_000_000,
+  });
+  assert.equal(capped.expiresIn, 10_800); // 3h hard cap
 });

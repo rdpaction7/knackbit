@@ -13,7 +13,6 @@ import { getFirestore as getAdminFirestore, FieldValue } from 'firebase-admin/fi
 import { formatCourseDescriptionWithMeta } from './src/lib/courseMeta.ts';
 import { isPrivateNoindexPath } from './src/lib/seoMeta.ts';
 import { injectRouteSeoIntoHtml } from './src/lib/seoHtml.ts';
-import { MAX_GITHUB_RELEASE_ASSETS, selectReleaseOrNextTag } from './src/lib/releaseRollover.ts';
 import {
   handleCertificateReleaseSync,
   handleCourseFilesDelete,
@@ -26,7 +25,6 @@ import {
   handleSkillDemoUpload,
   handleSuspendedUsers,
   isCallerSuspendedOnServer,
-  resolveGithubRepoSettings,
   syncSuspendedUsersArchiveOnServer,
 } from './api/course-files/_lib.ts';
 import {
@@ -35,8 +33,12 @@ import {
   handleTigrisPresignDownload,
   handleTigrisPresignUpload,
   handleTigrisProxyUpload,
+  handleTigrisPublicImage,
+  handleTigrisServerTest,
   handleTigrisStatus,
   resolveTigrisConfig,
+  runVideoServerDiagnostics,
+  normalizeHttpsBaseUrlServer,
 } from './api/tigris/_lib.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -80,49 +82,6 @@ const DEFAULT_ADMIN_EMAILS = [EXCLUSIVE_ADMIN_EMAIL];
 
 function getAdminAllowlist(): Set<string> {
   return new Set(DEFAULT_ADMIN_EMAILS);
-}
-
-// -----------------------------------------------------------------------------
-// In-memory GitHub OAuth session store (tokens stay strictly server-side)
-// -----------------------------------------------------------------------------
-const githubSessions = new Map<string, { token: string; login: string; createdAt: number }>();
-const oauthStates = new Map<string, number>();
-
-function parseCookies(req: Request): Record<string, string> {
-  const header = req.headers.cookie || '';
-  const out: Record<string, string> = {};
-  for (const part of header.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx > 0) {
-      const k = decodeURIComponent(part.slice(0, idx).trim());
-      const v = decodeURIComponent(part.slice(idx + 1).trim());
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
-function getGithubTokenForReq(req: Request): { token: string | null; source: 'oauth' | 'env' | 'none'; login?: string } {
-  const cookies = parseCookies(req);
-  const sid = cookies['ss_gh_sid'];
-  if (sid && githubSessions.has(sid)) {
-    const sess = githubSessions.get(sid)!;
-    return { token: sess.token, source: 'oauth', login: sess.login };
-  }
-  const envPat = (
-    process.env.GITHUB_SECRET_TOKEN ||
-    process.env.GITHUB_TOKEN ||
-    process.env.GITHUB_PAT_TOKEN ||
-    ''
-  ).trim();
-  if (envPat.length > 0 && !envPat.startsWith('YOUR_')) {
-    return {
-      token: envPat,
-      source: 'env',
-      login: process.env.GITHUB_OWNER || process.env.GITHUB_USERNAME || undefined,
-    };
-  }
-  return { token: null, source: 'none' };
 }
 
 // -----------------------------------------------------------------------------
@@ -438,7 +397,9 @@ const SERVER_ADMIN_COMMANDS: Array<{
   { command: '/delcategory', usage: '/delcategory <idOrName>', category: 'Platform & Moderation', description: 'Deletes a category matching the specified ID or exact name.' },
   { command: '/notify', usage: '/notify <target|all> <message>', category: 'Platform & Moderation', description: 'Sends a system notification to one user or broadcasts to all users.' },
   { command: '/broadcast', usage: '/broadcast <header|popup|both|off|status> [Title | Message]', category: 'Platform & Moderation', description: 'Publishes a site-wide banner (1. header box at top, 2. popup after credits) or turns it off.' },
-  { command: '/server', usage: '/server <status|set> [b2|telegram] [https://stream-url] [channelId]', category: 'Platform & Moderation', description: 'Switches active video backend between Backblaze B2 (b2) and Telegram MTProto streaming (telegram).' },
+  { command: '/server', usage: '/server <status|set> [b2|archive] [https://worker-url]', category: 'Platform & Moderation', description: 'Switches active storage backend between Backblaze B2 (b2) and Internet Archive via Cloudflare Worker proxy (archive).' },
+  { command: '/serverswitch', usage: '/serverswitch <archive|b2|status> [https://worker-url]', category: 'Platform & Moderation', description: 'Switches all storage (videos, docs, zips, thumbnails, avatars, certificates) between Internet Archive (CF Proxy) and Backblaze B2.' },
+  { command: '/servertest', usage: '/servertest [archive|b2|all]', category: 'Platform & Moderation', description: 'Runs live connectivity, auth, and proxy-readiness diagnostics against Backblaze B2 and Internet Archive (CF Worker).' },
   { command: '/audit', usage: '/audit [limit]', category: 'Platform & Moderation', description: 'Lists recent entries recorded in immutable adminAuditLogs.' },
   { command: '/stats', usage: '/stats', category: 'Platform & Moderation', description: 'Displays live platform metrics (users, SC supply, courses, swaps, reports).' },
   { command: '/help', usage: '/help [category]', category: 'Platform & Moderation', description: 'Prints all admin & owner console commands and usage examples.' },
@@ -573,6 +534,8 @@ async function startServer() {
   app.all('/api/tigris/proxy-upload', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisProxyUpload, req, res));
   app.all('/api/tigris/multipart', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisMultipart, req, res));
   app.all('/api/tigris/presign-download', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisPresignDownload, req, res));
+  app.all('/api/tigris/public-image', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisPublicImage, req, res));
+  app.all('/api/tigris/test', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisServerTest, req, res));
   app.all('/api/tigris/delete', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisDelete, req, res));
 
   app.use('/api', (req, res, next) => {
@@ -580,7 +543,7 @@ async function startServer() {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Authorization, Content-Type, x-file-name, x-github-username, x-github-repo'
+      'Authorization, Content-Type, x-file-name'
     );
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
@@ -2114,47 +2077,92 @@ async function startServer() {
         });
       }
 
-      if (cmd === 'server') {
+      if (cmd === 'servertest') {
+        const rawTarget = cleanToken(args[0] || 'all').toLowerCase();
+        const target: 'all' | 'active' | 'b2' | 'archive' =
+          rawTarget === 'b2' || rawTarget === 'backblaze'
+            ? 'b2'
+            : rawTarget === 'archive' || rawTarget === 'ia' || rawTarget === 'internetarchive'
+              ? 'archive'
+              : rawTarget === 'active'
+                ? 'active'
+                : 'all';
+        const current = await getDocData('platformSettings/videoServer');
+        const currentProvider: 'b2' | 'archive' =
+          String(current?.provider || 'archive').toLowerCase() === 'b2' ? 'b2' : 'archive';
+        const currentWorkerUrl =
+          normalizeHttpsBaseUrlServer(String(current?.cfWorkerBaseUrl || '')) ||
+          normalizeHttpsBaseUrlServer(process.env.CF_ARCHIVE_WORKER_URL || '') ||
+          'https://nameless-bar-9553.tanishqlalwani1.workers.dev';
+
+        const report = await runVideoServerDiagnostics({
+          target,
+          activeConfig: {
+            provider: currentProvider,
+            cfWorkerBaseUrl: currentWorkerUrl,
+          },
+        });
+        const allCheckedOk =
+          (report.b2 ? report.b2.ok : true) && (report.archive ? report.archive.ok : true);
+        return res.json({
+          ok: true,
+          action: 'servertest',
+          message: allCheckedOk
+            ? 'Storage server connectivity checks passed.'
+            : 'One or more storage server checks need attention.',
+          lines: report.summaryLines,
+        });
+      }
+
+      if (cmd === 'server' || cmd === 'serverswitch') {
         const subArg = cleanToken(args[0] || 'status').toLowerCase();
         const current = await getDocData('platformSettings/videoServer');
-        const currentProvider = String(current?.provider || 'b2').toLowerCase() === 'telegram' ? 'telegram' : 'b2';
-        const currentBaseUrl = String(current?.telegramStreamBaseUrl || '').trim();
-        const currentChannelId = String(current?.telegramChannelId || '-1005962671852').trim() || '-1005962671852';
+        const currentProvider: 'b2' | 'archive' =
+          String(current?.provider || 'archive').toLowerCase() === 'b2' ? 'b2' : 'archive';
+        const currentWorkerUrl =
+          String(current?.cfWorkerBaseUrl || '').trim() ||
+          'https://nameless-bar-9553.tanishqlalwani1.workers.dev';
 
         if (subArg === 'status' || subArg === 'info' || subArg === 'get') {
           return res.json({
             ok: true,
-            action: 'server',
-            message: `Active video server: ${currentProvider === 'telegram' ? 'Telegram MTProto' : 'Backblaze B2'}.`,
+            action: cmd,
+            message: `Active storage backend: ${currentProvider === 'archive' ? 'Internet Archive (CF Proxy)' : 'Backblaze B2'}.`,
             lines: [
               `Provider: ${currentProvider}`,
-              `Telegram Stream URL: ${currentBaseUrl || '(not set yet)'}`,
-              `Telegram Channel ID: ${currentChannelId}`,
-              currentBaseUrl
-                ? `Sample test stream: ${currentBaseUrl}/stream/3`
-                : 'Usage: /server set telegram https://your-space.hf.space',
-              'Switch back anytime: /server set b2',
+              `CF Worker URL: ${currentWorkerUrl || '(not set yet)'}`,
+              'Archive bucket & secrets stay strictly inside Worker/server env vars.',
+              currentWorkerUrl
+                ? `Health check: ${currentWorkerUrl}/health`
+                : 'Usage: /serverswitch archive https://your-worker.workers.dev',
+              'Switch back anytime: /serverswitch b2 · Run /servertest to verify.',
             ],
           });
         }
 
-        const normalizeProvider = (raw: string | undefined): 'b2' | 'telegram' | null => {
+        const normalizeProvider = (raw: string | undefined): 'b2' | 'archive' | null => {
           const clean = String(raw || '').trim().toLowerCase();
           if (clean === 'b2' || clean === 'backblaze' || clean === 'tigris' || clean === 's3') return 'b2';
-          if (clean === 'telegram' || clean === 'tg' || clean === 'mtproto' || clean === 'hydrogram') return 'telegram';
+          if (
+            clean === 'archive' ||
+            clean === 'ia' ||
+            clean === 'internetarchive' ||
+            clean === 'internet-archive' ||
+            clean === 'archive.org'
+          ) {
+            return 'archive';
+          }
           return null;
         };
 
         const isSetVerb = subArg === 'set' || subArg === 'use' || subArg === 'switch';
         const targetProvider = isSetVerb ? normalizeProvider(args[1]) : normalizeProvider(subArg);
         if (!targetProvider) {
-          throw new AdminCmdError(400, 'Usage: /server <status|set> [b2|telegram] [https://stream-url] [channelId]');
+          throw new AdminCmdError(400, 'Usage: /serverswitch <archive|b2|status> [https://your-worker.workers.dev]');
         }
 
         const urlArg = isSetVerb ? args[2] : args[1];
-        const channelArg = isSetVerb ? args[3] : args[2];
-        let nextBaseUrl = currentBaseUrl;
-        let nextChannelId = currentChannelId;
+        let nextWorkerUrl = currentWorkerUrl;
 
         if (urlArg !== undefined) {
           const trimmedUrl = String(urlArg || '').trim().replace(/\/+$/, '');
@@ -2163,29 +2171,21 @@ async function startServer() {
             try {
               parsedUrl = new URL(trimmedUrl);
             } catch {
-              throw new AdminCmdError(400, 'Telegram stream URL must be a valid https:// URL.');
+              throw new AdminCmdError(400, 'Cloudflare Worker URL must be a valid https:// URL.');
             }
             if (parsedUrl.protocol !== 'https:') {
-              throw new AdminCmdError(400, 'Telegram stream URL must use https://.');
+              throw new AdminCmdError(400, 'Cloudflare Worker URL must use https://.');
             }
-            nextBaseUrl = `${parsedUrl.origin}${parsedUrl.pathname.replace(/\/+$/, '')}`.slice(0, 500);
+            nextWorkerUrl = `${parsedUrl.origin}${parsedUrl.pathname.replace(/\/+$/, '')}`.slice(0, 500);
           } else {
-            nextBaseUrl = '';
+            nextWorkerUrl = '';
           }
         }
 
-        if (channelArg !== undefined) {
-          const cleanChannel = String(channelArg || '').trim();
-          if (cleanChannel && !/^-?[0-9]{1,24}$/.test(cleanChannel)) {
-            throw new AdminCmdError(400, 'Telegram channel ID must be an integer (e.g. -1005962671852).');
-          }
-          nextChannelId = cleanChannel || '-1005962671852';
-        }
-
-        if (targetProvider === 'telegram' && !nextBaseUrl) {
+        if (targetProvider === 'archive' && !nextWorkerUrl) {
           throw new AdminCmdError(
             400,
-            'Provide your deployed Telegram streamer URL first: /server set telegram https://your-space.hf.space'
+            'Provide your deployed Cloudflare Worker URL first: /serverswitch archive https://your-worker.workers.dev'
           );
         }
 
@@ -2196,8 +2196,7 @@ async function startServer() {
             data: {
               id: 'videoServer',
               provider: targetProvider,
-              telegramStreamBaseUrl: nextBaseUrl,
-              telegramChannelId: nextChannelId,
+              cfWorkerBaseUrl: nextWorkerUrl,
               updatedBy: actorUid,
               updatedAt: new Date(),
             },
@@ -2208,27 +2207,26 @@ async function startServer() {
         const auditId = await writeAuditOnly({
           targetLabel: `server:${targetProvider}`,
           reason:
-            targetProvider === 'telegram'
-              ? `Switched video server to Telegram MTProto (${nextBaseUrl})`
-              : 'Switched video server to Backblaze B2',
+            targetProvider === 'archive'
+              ? `Switched storage backend to Internet Archive CF Proxy (${nextWorkerUrl})`
+              : 'Switched storage backend to Backblaze B2',
         });
 
         return res.json({
           ok: true,
-          action: 'server',
+          action: cmd,
           auditId,
           refreshScopes: ['audit'],
           message:
-            targetProvider === 'telegram'
-              ? `Video server switched to Telegram MTProto (${nextBaseUrl}).`
-              : 'Video server switched to Backblaze B2.',
+            targetProvider === 'archive'
+              ? `Storage switched to Internet Archive (CF Proxy: ${nextWorkerUrl}).`
+              : 'Storage switched to Backblaze B2.',
           lines:
-            targetProvider === 'telegram'
+            targetProvider === 'archive'
               ? [
-                  `Provider: telegram`,
-                  `Stream Base URL: ${nextBaseUrl}`,
-                  `Channel ID: ${nextChannelId}`,
-                  `Test URL: ${nextBaseUrl}/stream/3`,
+                  'Provider: archive (all files via CF Worker expiring links)',
+                  `CF Worker URL: ${nextWorkerUrl}`,
+                  'Run /servertest to verify Worker + secrets.',
                 ]
               : ['Provider: b2 (Backblaze B2 + CDN)'],
         });
@@ -2303,802 +2301,6 @@ async function startServer() {
   });
 
   // ---------------------------------------------------------------------------
-  // SkillSwap Cloud Storage (GitHub Releases with 1,000-Item Auto-Rollover)
-  // Public assets -> Skillswpa Releases; Private media -> course Releases
-  // ---------------------------------------------------------------------------
-  interface StorageConfig {
-    token: string;
-    owner: string;
-    repo: string;
-  }
-
-  function resolveStorageConfig(req?: Request, visibility: 'public' | 'private' = 'public'): StorageConfig | null {
-    const headerOwner = req ? String(req.headers['x-github-username'] || '').trim() : '';
-    const headerRepo = req ? String(req.headers['x-github-repo'] || '').trim() : '';
-    const settings = resolveGithubRepoSettings();
-
-    const token = settings.token;
-    const owner =
-      (headerOwner && !headerOwner.startsWith('YOUR_') ? headerOwner : '') ||
-      settings.owner;
-    const repo =
-      (headerRepo && !headerRepo.startsWith('YOUR_') ? headerRepo : '') ||
-      (visibility === 'private' ? settings.privateCourseRepo : settings.thumbnailsRepo);
-
-    if (token && owner && repo) {
-      return { token, owner, repo };
-    }
-    return null;
-  }
-
-  interface GithubReleaseInfo {
-    id: number;
-    tag_name: string;
-    name: string;
-    draft: boolean;
-    created_at: string;
-    upload_url: string;
-    assets?: Array<{ id: number; name: string; browser_download_url: string }>;
-  }
-
-  async function createStorageRelease(
-    cfg: StorageConfig,
-    baseTag: string,
-    bucketNumber: number,
-    existingTags: Set<string>
-  ): Promise<GithubReleaseInfo> {
-    let idx = Math.max(1, bucketNumber);
-    let tagName = idx === 1 ? baseTag : `${baseTag}-v${idx}`;
-    while (existingTags.has(tagName.toLowerCase())) {
-      idx += 1;
-      tagName = idx === 1 ? baseTag : `${baseTag}-v${idx}`;
-    }
-
-    const createPayload = {
-      tag_name: tagName,
-      name: idx <= 1 ? `SkillSwap Storage (${baseTag})` : `SkillSwap Storage (${baseTag}) · Part ${idx}`,
-      body: JSON.stringify({
-        managedBy: 'skillswap',
-        baseTag,
-        bucketNumber: idx,
-        maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
-      }),
-      draft: false,
-      prerelease: false,
-    };
-
-    const headers = {
-      Authorization: `Bearer ${cfg.token}`,
-      Accept: 'application/vnd.github+json',
-      'Content-Type': 'application/json',
-      'User-Agent': 'SkillSwap-Storage',
-    };
-
-    const releasesUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases`;
-    let res = await fetch(releasesUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(createPayload),
-    });
-
-    // If repo has no commits yet, create an initial README commit and retry release creation
-    if (res.status === 422) {
-      const initRes = await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/README.md`,
-        {
-          method: 'PUT',
-          headers,
-          body: JSON.stringify({
-            message: 'Initialize SkillSwap storage repository',
-            content: Buffer.from(`# SkillSwap Storage (${cfg.repo})\n`).toString('base64'),
-          }),
-        }
-      );
-      if (initRes.ok) {
-        res = await fetch(releasesUrl, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(createPayload),
-        });
-      }
-    }
-
-    const bodyText = await res.text();
-    let parsed: Record<string, unknown> = {};
-    try {
-      parsed = JSON.parse(bodyText) as Record<string, unknown>;
-    } catch {
-      parsed = {};
-    }
-
-    if (!res.ok || !parsed.upload_url) {
-      throw new Error(`Storage bucket creation failed (${res.status}): ${String(parsed.message || bodyText || 'Unknown error')}`);
-    }
-
-    return parsed as unknown as GithubReleaseInfo;
-  }
-
-  async function findOrRolloverRelease(cfg: StorageConfig, baseTag = 'skillswap-media'): Promise<GithubReleaseInfo> {
-    const ghHeaders = {
-      Authorization: `Bearer ${cfg.token}`,
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'SkillSwap-Storage',
-    };
-
-    const allReleases: GithubReleaseInfo[] = [];
-    for (let page = 1; page <= 10; page += 1) {
-      const releasesRes = await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases?per_page=100&page=${page}`,
-        { headers: ghHeaders }
-      );
-      if (!releasesRes.ok) {
-        const errText = await releasesRes.text();
-        throw new Error(`Unable to inspect media storage (${releasesRes.status}): ${errText}`);
-      }
-      const batch = (await releasesRes.json()) as GithubReleaseInfo[];
-      if (!Array.isArray(batch) || batch.length === 0) break;
-      allReleases.push(...batch);
-      if (batch.length < 100) break;
-    }
-
-    const decision = selectReleaseOrNextTag(allReleases, baseTag, MAX_GITHUB_RELEASE_ASSETS);
-    if (decision.action === 'reuse') {
-      return decision.release;
-    }
-
-    const existingTags = new Set(allReleases.map((r) => r.tag_name.toLowerCase()));
-    return createStorageRelease(cfg, baseTag, decision.bucketNumber, existingTags);
-  }
-
-  function handleStorageStatus(req: Request, res: Response) {
-    const cfg = resolveStorageConfig(req, 'private') || resolveStorageConfig(req, 'public');
-    res.json({
-      ready: Boolean(cfg),
-      tokenConfigured: Boolean(cfg),
-      maxFileSizeMb: 100,
-      maxAssetsPerRelease: MAX_GITHUB_RELEASE_ASSETS,
-    });
-  }
-
-  app.get('/api/storage/status', requireAuth, handleStorageStatus);
-  app.get('/api/upload/status', requireAuth, handleStorageStatus);
-
-  async function handleStorageUpload(req: AuthenticatedRequest, res: Response) {
-    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-      return res.status(400).json({ error: 'No file payload received.' });
-    }
-
-    const rawHeaderFilename = String(req.headers['x-file-name'] || `media_${Date.now()}.bin`);
-    let decodedFilename = rawHeaderFilename;
-    try {
-      decodedFilename = decodeURIComponent(rawHeaderFilename);
-    } catch {
-      decodedFilename = rawHeaderFilename;
-    }
-    const safeFilename = path.basename(decodedFilename).replace(/[^a-zA-Z0-9._-]/g, '_') || `media_${Date.now()}.bin`;
-    const contentType = String(req.headers['content-type'] || 'application/octet-stream');
-    const publicKindHeader = String(req.headers['x-public-kind'] || '').trim().toLowerCase();
-    const isPublicImage =
-      publicKindHeader === 'thumbnail' ||
-      publicKindHeader === 'avatar' ||
-      publicKindHeader === 'certificate' ||
-      (contentType.toLowerCase().startsWith('image/') && /\.(png|jpe?g|webp)$/i.test(safeFilename));
-
-    const baseTag =
-      publicKindHeader === 'certificate'
-        ? 'skillswap-certificates'
-        : publicKindHeader === 'avatar'
-        ? 'skillswap-avatars'
-        : isPublicImage
-        ? 'skillswap-thumbnails'
-        : 'skillswap-private-media';
-
-    const cfg = resolveStorageConfig(req, isPublicImage ? 'public' : 'private');
-    if (!cfg) {
-      return res.status(503).json({
-        error: 'Cloud media storage is not configured.',
-      });
-    }
-
-    try {
-      const repoRes = await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`,
-        {
-          headers: {
-            Authorization: `Bearer ${cfg.token}`,
-            Accept: 'application/vnd.github+json',
-            'User-Agent': 'SkillSwap-Storage',
-          },
-        }
-      );
-
-      if (!repoRes.ok) {
-        const errBody = await repoRes.text();
-        console.error('Storage repository lookup failed:', repoRes.status, errBody);
-        if (repoRes.status === 401) {
-          return res.status(401).json({
-            error: 'SkillSwap Cloud Storage token was rejected or expired (HTTP 401).',
-          });
-        }
-        if (repoRes.status === 403) {
-          return res.status(403).json({
-            error: 'SkillSwap Cloud Storage credentials lack read/write permission (HTTP 403).',
-          });
-        }
-        if (repoRes.status === 404) {
-          return res.status(404).json({
-            error: 'SkillSwap Cloud Storage bucket was not found or token lacks repo access (HTTP 404).',
-          });
-        }
-        return res.status(502).json({
-          error: 'Cloud media storage could not verify the storage bucket.',
-        });
-      }
-
-      const repoJson = (await repoRes.json()) as {
-        private?: boolean;
-        name?: string;
-        owner?: { login?: string };
-      };
-      const canonicalCfg: StorageConfig = {
-        token: cfg.token,
-        owner: repoJson.owner?.login || cfg.owner,
-        repo: repoJson.name || cfg.repo,
-      };
-      const isPrivateRepo = Boolean(repoJson.private);
-
-      // Search latest release matching baseTag and auto-create a new release at >= 1,000 items
-      let targetRelease = await findOrRolloverRelease(canonicalCfg, baseTag);
-
-      const ext = path.extname(safeFilename);
-      const baseName = path.basename(safeFilename, ext).slice(0, 60) || 'file';
-
-      let uploadedAsset: { id?: number; name?: string; browser_download_url?: string } | null = null;
-      let lastErrorMsg = 'Upload failed.';
-
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const uploadBaseUrl = targetRelease.upload_url.replace(/\{[^}]*\}/g, '');
-        const uniqueName = `${baseName}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}${ext}`;
-        const uploadRes = await fetch(`${uploadBaseUrl}?name=${encodeURIComponent(uniqueName)}`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${canonicalCfg.token}`,
-            Accept: 'application/vnd.github+json',
-            'Content-Type': contentType,
-            'User-Agent': 'SkillSwap-Storage',
-          },
-          body: new Uint8Array(req.body),
-        });
-
-        const upText = await uploadRes.text();
-        let upJson: Record<string, unknown> = {};
-        try {
-          upJson = JSON.parse(upText) as Record<string, unknown>;
-        } catch {
-          upJson = {};
-        }
-
-        if (uploadRes.ok && upJson.browser_download_url) {
-          uploadedAsset = upJson as { id?: number; name?: string; browser_download_url?: string };
-          break;
-        }
-        lastErrorMsg =
-          uploadRes.status === 401
-            ? 'SkillSwap Cloud Storage token was rejected or expired (HTTP 401).'
-            : uploadRes.status === 403
-            ? 'SkillSwap Cloud Storage token lacks upload write permission (HTTP 403).'
-            : String(upJson.message || `Storage upload returned HTTP ${uploadRes.status}`);
-        if (uploadRes.status !== 422) break;
-        // On 422 (e.g., hit 1000-asset release limit), fetch all releases and create next available bucket
-        const refreshRes = await fetch(
-          `https://api.github.com/repos/${encodeURIComponent(canonicalCfg.owner)}/${encodeURIComponent(canonicalCfg.repo)}/releases?per_page=100`,
-          {
-            headers: {
-              Authorization: `Bearer ${canonicalCfg.token}`,
-              Accept: 'application/vnd.github+json',
-              'User-Agent': 'SkillSwap-Storage',
-            },
-          }
-        );
-        const existingList = refreshRes.ok ? ((await refreshRes.json()) as GithubReleaseInfo[]) : [targetRelease];
-        const existingSet = new Set(existingList.map((r) => r.tag_name.toLowerCase()));
-        targetRelease = await createStorageRelease(canonicalCfg, baseTag, existingList.length + 1, existingSet);
-      }
-
-      if (!uploadedAsset?.browser_download_url) {
-        return res.status(502).json({ error: lastErrorMsg });
-      }
-
-      const origin = req.get('host') ? `${req.protocol}://${req.get('host')}` : '';
-      const publicUrl = isPrivateRepo && uploadedAsset.id
-        ? `${origin}/api/storage/asset/${uploadedAsset.id}`
-        : uploadedAsset.browser_download_url;
-
-      return res.json({
-        ok: true,
-        url: publicUrl,
-        filename: safeFilename,
-        size: req.body.length,
-        repo: canonicalCfg.repo,
-        releaseTag: targetRelease.tag_name,
-      });
-    } catch (err) {
-      console.error('Storage upload error:', err);
-      return res.status(502).json({
-        error: err instanceof Error ? err.message : 'Unable to upload file to SkillSwap Storage.',
-      });
-    }
-  }
-
-  app.post('/api/storage/upload', requireAuth, express.raw({ type: '*/*', limit: '100mb' }), handleStorageUpload);
-  app.post('/api/upload/render', requireAuth, express.raw({ type: '*/*', limit: '100mb' }), handleStorageUpload);
-
-  // Seamless inline media streaming proxy (Range-capable, strictly non-attachment)
-  function inferMimeFromFilename(filename: string | undefined, fallback: string): string {
-    const lower = (filename || '').toLowerCase();
-    if (lower.endsWith('.mp4')) return 'video/mp4';
-    if (lower.endsWith('.webm')) return 'video/webm';
-    if (lower.endsWith('.mov')) return 'video/quicktime';
-    if (lower.endsWith('.m4v')) return 'video/x-m4v';
-    if (lower.endsWith('.mp3')) return 'audio/mpeg';
-    if (lower.endsWith('.wav')) return 'audio/wav';
-    if (lower.endsWith('.ogg')) return 'audio/ogg';
-    if (lower.endsWith('.m4a')) return 'audio/mp4';
-    if (lower.endsWith('.pdf')) return 'application/pdf';
-    if (lower.endsWith('.png')) return 'image/png';
-    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-    if (lower.endsWith('.webp')) return 'image/webp';
-    if (lower.endsWith('.txt') || lower.endsWith('.md')) return 'text/plain; charset=utf-8';
-    return fallback;
-  }
-
-  async function forwardInlineStream(upstreamRes: globalThis.Response, res: Response, fallbackName?: string) {
-    const contentType = inferMimeFromFilename(
-      fallbackName,
-      upstreamRes.headers.get('content-type') || 'application/octet-stream'
-    );
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', 'inline');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
-
-    const contentRange = upstreamRes.headers.get('content-range');
-    const contentLength = upstreamRes.headers.get('content-length');
-    if (contentRange) res.setHeader('Content-Range', contentRange);
-    if (contentLength) res.setHeader('Content-Length', contentLength);
-
-    res.status(upstreamRes.status);
-    const arrayBuf = await upstreamRes.arrayBuffer();
-    return res.send(Buffer.from(arrayBuf));
-  }
-
-  app.get('/api/storage/asset/:assetId', async (req, res) => {
-    const assetId = String(req.params.assetId || '').replace(/[^0-9]/g, '');
-    if (!assetId) return res.status(400).send('Invalid asset ID.');
-    const privCfg = resolveStorageConfig(req, 'private');
-    const pubCfg = resolveStorageConfig(req, 'public');
-    let cfg = privCfg || pubCfg;
-    if (!cfg) return res.status(503).send('Storage unavailable.');
-
-    try {
-      let metaRes = await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases/assets/${assetId}`,
-        {
-          headers: {
-            Authorization: `Bearer ${cfg.token}`,
-            Accept: 'application/vnd.github+json',
-            'User-Agent': 'SkillSwap-Storage',
-          },
-        }
-      );
-      if (metaRes.status === 404 && pubCfg && cfg.repo !== pubCfg.repo) {
-        cfg = pubCfg;
-        metaRes = await fetch(
-          `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases/assets/${assetId}`,
-          {
-            headers: {
-              Authorization: `Bearer ${cfg.token}`,
-              Accept: 'application/vnd.github+json',
-              'User-Agent': 'SkillSwap-Storage',
-            },
-          }
-        );
-      }
-      const meta = metaRes.ok ? ((await metaRes.json()) as { content_type?: string; name?: string }) : {};
-
-      const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
-      const assetRes = await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/releases/assets/${assetId}`,
-        {
-          headers: {
-            Authorization: `Bearer ${cfg.token}`,
-            Accept: 'application/octet-stream',
-            'User-Agent': 'SkillSwap-Storage',
-            ...(rangeHeader ? { Range: rangeHeader } : {}),
-          },
-        }
-      );
-
-      if (!assetRes.ok && assetRes.status !== 206) {
-        return res.status(assetRes.status).send('Media not found.');
-      }
-
-      const contentType = meta.content_type || inferMimeFromFilename(meta.name, 'application/octet-stream');
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Content-Disposition', 'inline');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-
-      const contentRange = assetRes.headers.get('content-range');
-      const contentLength = assetRes.headers.get('content-length');
-      if (contentRange) res.setHeader('Content-Range', contentRange);
-      if (contentLength) res.setHeader('Content-Length', contentLength);
-
-      res.status(assetRes.status);
-      const arrayBuf = await assetRes.arrayBuffer();
-      return res.send(Buffer.from(arrayBuf));
-    } catch {
-      return res.status(502).send('Failed to stream media asset.');
-    }
-  });
-
-  app.get('/api/storage/inline', async (req, res) => {
-    const rawUrl = String(req.query.url || '').trim();
-    if (!rawUrl) return res.status(400).send('Missing URL.');
-    let parsed: URL;
-    try {
-      parsed = new URL(rawUrl);
-    } catch {
-      return res.status(400).send('Invalid URL.');
-    }
-    const allowedHosts = ['github.com', 'objects.githubusercontent.com', 'raw.githubusercontent.com'];
-    if (parsed.protocol !== 'https:' || !allowedHosts.includes(parsed.hostname.toLowerCase())) {
-      return res.status(403).send('Unsupported inline media host.');
-    }
-    try {
-      const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
-      const upstreamRes = await fetch(parsed.toString(), {
-        headers: {
-          'User-Agent': 'SkillSwap-Storage',
-          ...(rangeHeader ? { Range: rangeHeader } : {}),
-        },
-      });
-      if (!upstreamRes.ok && upstreamRes.status !== 206) {
-        return res.status(upstreamRes.status).send('Unable to load media.');
-      }
-      return forwardInlineStream(upstreamRes, res, parsed.pathname);
-    } catch {
-      return res.status(502).send('Failed to stream inline media.');
-    }
-  });
-
-  // ---------------------------------------------------------------------------
-  // GitHub Repository Uploader (Server-side OAuth or PAT — Never leaks tokens)
-  // ---------------------------------------------------------------------------
-  app.get('/api/github/status', requireAuth, async (req, res) => {
-    const { token, source, login } = getGithubTokenForReq(req);
-    const oauthConfigured = Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
-
-    if (!token) {
-      return res.json({
-        connected: false,
-        oauthConfigured,
-        source: 'none',
-        login: null,
-      });
-    }
-
-    try {
-      const ghRes = await fetch('https://api.github.com/user', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'SkillSwap-App',
-        },
-      });
-      if (!ghRes.ok) {
-        return res.json({
-          connected: false,
-          oauthConfigured,
-          source: 'none',
-          login: null,
-          error: `GitHub token rejected (${ghRes.status}). Reconnect or update GITHUB_SECRET_TOKEN.`,
-        });
-      }
-      const userJson = (await ghRes.json()) as { login: string; avatar_url?: string };
-      return res.json({
-        connected: true,
-        oauthConfigured,
-        source,
-        login: login || userJson.login,
-        avatarUrl: userJson.avatar_url || '',
-      });
-    } catch (err) {
-      return res.json({
-        connected: false,
-        oauthConfigured,
-        source: 'none',
-        error: err instanceof Error ? err.message : 'Unable to reach GitHub API.',
-      });
-    }
-  });
-
-  app.get('/api/github/oauth/url', requireAuth, (req, res) => {
-    const clientId = process.env.GITHUB_CLIENT_ID;
-    if (!clientId) {
-      return res.status(503).json({
-        error: 'GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are not configured on the server.',
-      });
-    }
-    const state = crypto.randomBytes(16).toString('hex');
-    oauthStates.set(state, Date.now());
-    const appUrl = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
-    const redirectUri = `${appUrl}/api/github/oauth/callback`;
-    const url = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent('public_repo')}&state=${state}`;
-    res.json({ url });
-  });
-
-  app.get('/api/github/oauth/callback', async (req, res) => {
-    const code = String(req.query.code || '');
-    const state = String(req.query.state || '');
-    if (!code || !state || !oauthStates.has(state)) {
-      return res.status(400).send('Invalid or expired OAuth state.');
-    }
-    oauthStates.delete(state);
-
-    const clientId = process.env.GITHUB_CLIENT_ID || '';
-    const clientSecret = process.env.GITHUB_CLIENT_SECRET || '';
-    if (!clientId || !clientSecret) {
-      return res.status(503).send('GitHub OAuth credentials not configured.');
-    }
-
-    try {
-      const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
-      });
-      const tokenData = (await tokenRes.json()) as { access_token?: string; error_description?: string };
-      if (!tokenData.access_token) {
-        return res.status(400).send(tokenData.error_description || 'Failed to exchange GitHub code.');
-      }
-
-      const userRes = await fetch('https://api.github.com/user', {
-        headers: {
-          Authorization: `Bearer ${tokenData.access_token}`,
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'SkillSwap-App',
-        },
-      });
-      const userJson = (await userRes.json()) as { login?: string };
-
-      const sid = crypto.randomBytes(24).toString('hex');
-      githubSessions.set(sid, {
-        token: tokenData.access_token,
-        login: userJson.login || 'github-user',
-        createdAt: Date.now(),
-      });
-
-      res.cookie('ss_gh_sid', sid, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'none',
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
-
-      res.send(`<!doctype html><html><body><script>
-        if (window.opener) {
-          window.opener.postMessage({ type: 'SKILLSWAP_GITHUB_AUTH', connected: true }, '*');
-        }
-        window.close();
-      </script><p>GitHub connected. You may close this window.</p></body></html>`);
-    } catch (err) {
-      res.status(500).send(err instanceof Error ? err.message : 'GitHub OAuth error.');
-    }
-  });
-
-  app.post('/api/github/disconnect', requireAuth, (req, res) => {
-    const cookies = parseCookies(req);
-    const sid = cookies['ss_gh_sid'];
-    if (sid) githubSessions.delete(sid);
-    res.clearCookie('ss_gh_sid', { httpOnly: true, secure: true, sameSite: 'none' });
-    res.json({ ok: true });
-  });
-
-  app.get('/api/github/repos', requireAuth, async (req, res) => {
-    const { token } = getGithubTokenForReq(req);
-    if (!token) return res.status(401).json({ error: 'GitHub is not connected.' });
-
-    try {
-      const ghRes = await fetch('https://api.github.com/user/repos?per_page=50&sort=updated', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'SkillSwap-App',
-        },
-      });
-      if (!ghRes.ok) {
-        return res.status(ghRes.status).json({ error: `GitHub API error (${ghRes.status})` });
-      }
-      const repos = (await ghRes.json()) as Array<{
-        full_name: string;
-        name: string;
-        owner: { login: string };
-        default_branch: string;
-        private: boolean;
-      }>;
-      res.json({
-        repos: repos.map((r) => ({
-          fullName: r.full_name,
-          name: r.name,
-          owner: r.owner.login,
-          defaultBranch: r.default_branch,
-          isPrivate: r.private,
-        })),
-      });
-    } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to list GitHub repos.' });
-    }
-  });
-
-  app.get('/api/github/branches', requireAuth, async (req, res) => {
-    const { token } = getGithubTokenForReq(req);
-    if (!token) return res.status(401).json({ error: 'GitHub is not connected.' });
-    const owner = String(req.query.owner || '').trim();
-    const repo = String(req.query.repo || '').trim();
-    if (!owner || !repo) return res.status(400).json({ error: 'owner and repo are required.' });
-
-    try {
-      const ghRes = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches?per_page=50`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'SkillSwap-App',
-        },
-      });
-      if (!ghRes.ok) return res.status(ghRes.status).json({ error: `GitHub API error (${ghRes.status})` });
-      const branches = (await ghRes.json()) as Array<{ name: string }>;
-      res.json({ branches: branches.map((b) => b.name) });
-    } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to load branches.' });
-    }
-  });
-
-  app.get('/api/github/contents', requireAuth, async (req, res) => {
-    const { token } = getGithubTokenForReq(req);
-    if (!token) return res.status(401).json({ error: 'GitHub is not connected.' });
-    const owner = String(req.query.owner || '').trim();
-    const repo = String(req.query.repo || '').trim();
-    const branch = String(req.query.branch || 'main').trim();
-    const folderPath = String(req.query.path || '').replace(/^\/+|\/+$/g, '');
-    if (!owner || !repo) return res.status(400).json({ error: 'owner and repo are required.' });
-
-    try {
-      const encodedPath = folderPath ? `/${folderPath.split('/').map(encodeURIComponent).join('/')}` : '';
-      const ghRes = await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents${encodedPath}?ref=${encodeURIComponent(branch)}`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: 'application/vnd.github+json',
-            'User-Agent': 'SkillSwap-App',
-          },
-        }
-      );
-      if (ghRes.status === 404) return res.json({ items: [] });
-      if (!ghRes.ok) return res.status(ghRes.status).json({ error: `GitHub API error (${ghRes.status})` });
-      const raw = await ghRes.json();
-      const items = Array.isArray(raw) ? raw : [raw];
-      res.json({
-        items: items.map((i: { name: string; path: string; type: string; sha: string; size?: number }) => ({
-          name: i.name,
-          path: i.path,
-          type: i.type,
-          sha: i.sha,
-          size: i.size || 0,
-        })),
-      });
-    } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to browse repository contents.' });
-    }
-  });
-
-  app.post('/api/github/commit', requireAuth, async (req, res) => {
-    const { token } = getGithubTokenForReq(req);
-    if (!token) return res.status(401).json({ error: 'GitHub is not connected.' });
-
-    const { owner, repo, branch, filePath, contentBase64, commitMessage, allowOverwrite } = req.body as {
-      owner?: string;
-      repo?: string;
-      branch?: string;
-      filePath?: string;
-      contentBase64?: string;
-      commitMessage?: string;
-      allowOverwrite?: boolean;
-    };
-
-    if (!owner || !repo || !branch || !filePath || !contentBase64 || !commitMessage) {
-      return res.status(400).json({ error: 'owner, repo, branch, filePath, contentBase64, and commitMessage are required.' });
-    }
-
-    const cleanPath = filePath.replace(/^\/+|\/+$/g, '');
-    if (!cleanPath || cleanPath.includes('..')) {
-      return res.status(400).json({ error: 'Invalid target file path.' });
-    }
-
-    const byteLength = Buffer.from(contentBase64, 'base64').length;
-    if (byteLength > 25 * 1024 * 1024) {
-      return res.status(413).json({ error: 'File exceeds GitHub Contents API 25 MB limit.' });
-    }
-
-    try {
-      const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${cleanPath.split('/').map(encodeURIComponent).join('/')}`;
-      // Check if file already exists to prevent accidental overwrite
-      const existingRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'SkillSwap-App',
-        },
-      });
-
-      let existingSha: string | undefined;
-      if (existingRes.ok) {
-        const existingJson = (await existingRes.json()) as { sha?: string };
-        existingSha = existingJson.sha;
-        if (existingSha && !allowOverwrite) {
-          return res.status(409).json({
-            conflict: true,
-            error: `File "${cleanPath}" already exists on branch "${branch}". Confirm overwrite to commit.`,
-          });
-        }
-      }
-
-      const putRes = await fetch(apiUrl, {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-          'Content-Type': 'application/json',
-          'User-Agent': 'SkillSwap-App',
-        },
-        body: JSON.stringify({
-          message: commitMessage.trim().slice(0, 200),
-          content: contentBase64,
-          branch,
-          ...(existingSha ? { sha: existingSha } : {}),
-        }),
-      });
-
-      const putJson = (await putRes.json()) as {
-        commit?: { sha?: string; html_url?: string };
-        content?: { path?: string; html_url?: string };
-        message?: string;
-      };
-
-      if (!putRes.ok || !putJson.commit?.sha) {
-        return res.status(putRes.status || 502).json({
-          error: putJson.message || 'GitHub did not confirm a commit.',
-        });
-      }
-
-      return res.json({
-        ok: true,
-        commitSha: putJson.commit.sha,
-        commitUrl: putJson.commit.html_url || '',
-        fileUrl: putJson.content?.html_url || '',
-        path: putJson.content?.path || cleanPath,
-      });
-    } catch (err) {
-      return res.status(502).json({
-        error: err instanceof Error ? err.message : 'GitHub commit request failed.',
-      });
-    }
-  });
-
-  // ---------------------------------------------------------------------------
   // Rewarded-Ad SSV Status Endpoint (Never fakes verified rewards)
   // ---------------------------------------------------------------------------
   app.post('/api/rewards/ad-verify', requireAuth, (_req, res) => {
@@ -3122,9 +2324,23 @@ async function startServer() {
   // First-Party Android APK Proxy (Masks external host in browser URL bar)
   // ---------------------------------------------------------------------------
   const SKILLSWAP_APK_SOURCE_URL =
+    (process.env.APK_DOWNLOAD_URL || '').trim() ||
     'https://github.com/rdpaction7/Skillswpa/releases/download/V200/knackbit.apk';
+  const isValidApkSourceUrl = (raw: string): boolean => {
+    if (!raw) return false;
+    try {
+      return new URL(raw).protocol === 'https:';
+    } catch {
+      return false;
+    }
+  };
 
   const handleApkDownload = async (req: Request, res: Response) => {
+    if (!isValidApkSourceUrl(SKILLSWAP_APK_SOURCE_URL)) {
+      return req.method === 'HEAD'
+        ? res.status(503).end()
+        : res.status(503).send('SkillSwap APK download URL is not configured.');
+    }
     if (req.method === 'HEAD') {
       try {
         let probe = await fetch(SKILLSWAP_APK_SOURCE_URL, {
@@ -3260,7 +2476,7 @@ async function startServer() {
         res.json({
           status: 'ok',
           service: 'SkillSwap API & Media Storage Server',
-          endpoints: ['/api/health', '/api/storage/status', '/api/storage/upload', '/api/admin/status', '/api/admin/command'],
+          endpoints: ['/api/health', '/api/tigris/status', '/api/admin/status', '/api/admin/command'],
         });
       });
     }

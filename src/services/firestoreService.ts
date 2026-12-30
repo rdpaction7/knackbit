@@ -29,16 +29,17 @@ import {
   syncSuspendedUsersToSupabase,
   type SuspendedUsersSyncResult,
 } from '@/src/services/suspendedUsersService';
-import { uploadCertificateImageToSkillswpa } from '@/src/services/courseFilesService';
+import {
+  runVideoServerTest,
+  uploadCertificateImageToSkillswpa,
+} from '@/src/services/courseFilesService';
 import {
   clampDailyVideoLimitSeconds,
   DEFAULT_DAILY_VIDEO_SWAP_SECONDS,
   getTodayUtcDateKey,
 } from '@/src/lib/ratingsAndQuota';
 import {
-  DEFAULT_TELEGRAM_CHANNEL_ID,
   normalizeHttpsBaseUrl,
-  normalizeTelegramChannelId,
   normalizeVideoServerProvider,
 } from '@/src/lib/videoServer';
 import type {
@@ -2124,12 +2125,10 @@ export async function adminSyncSuspendedUsersToSupabase(): Promise<SuspendedUser
   return syncSuspendedUsersToSupabase(suspended);
 }
 
-export const adminSyncSuspendedUsersToGithub = adminSyncSuspendedUsersToSupabase;
-
 export async function adminSetUserAccountStatus(
   uid: string,
   status: 'active' | 'suspended'
-): Promise<{ status: 'active' | 'suspended'; supabaseSync?: SuspendedUsersSyncResult; githubSync?: SuspendedUsersSyncResult }> {
+): Promise<{ status: 'active' | 'suspended'; supabaseSync?: SuspendedUsersSyncResult }> {
   const firestore = requireDb();
   try {
     await updateDoc(doc(firestore, 'users', uid), {
@@ -2151,7 +2150,7 @@ export async function adminSetUserAccountStatus(
       error: syncErr instanceof Error ? syncErr.message : 'Supabase sync failed.',
     };
   }
-  return { status, supabaseSync, githubSync: supabaseSync };
+  return { status, supabaseSync };
 }
 
 export async function adminUpsertCategory(params: {
@@ -3514,27 +3513,52 @@ export async function adminExecuteCommandViaFirestore(
       };
     }
 
-    // 37c. /server <status|set> [b2|telegram] [https://stream-url] [channelId]
-    if (cmd === 'server') {
+    // 37b. /servertest [archive|b2|all]
+    if (cmd === 'servertest') {
+      const rawTarget = cleanToken(args[0] || 'all').toLowerCase();
+      const target: 'all' | 'active' | 'b2' | 'archive' =
+        rawTarget === 'b2' || rawTarget === 'backblaze'
+          ? 'b2'
+          : rawTarget === 'archive' || rawTarget === 'ia' || rawTarget === 'internetarchive'
+            ? 'archive'
+            : rawTarget === 'active'
+              ? 'active'
+              : 'all';
+      const report = await runVideoServerTest(target);
+      const allCheckedOk =
+        (report.b2 ? report.b2.ok : true) && (report.archive ? report.archive.ok : true);
+      return {
+        ok: true,
+        action: 'servertest',
+        message: allCheckedOk
+          ? 'Storage server connectivity checks passed.'
+          : 'One or more storage server checks need attention.',
+        lines: report.summaryLines,
+      };
+    }
+
+    // 37c. /server & /serverswitch <archive|b2|status> [https://your-worker.workers.dev]
+    if (cmd === 'server' || cmd === 'serverswitch') {
       const subArg = cleanToken(args[0] || 'status').toLowerCase();
       const settingRef = doc(firestore, 'platformSettings', 'videoServer');
       const existingSnap = await getDoc(settingRef);
       const current = existingSnap.exists() ? (existingSnap.data() as VideoServerSetting) : null;
 
       if (subArg === 'status' || subArg === 'info' || subArg === 'get') {
-        const provider = current?.provider === 'telegram' ? 'telegram' : 'b2';
-        const baseUrl = current?.telegramStreamBaseUrl || '';
-        const channelId = current?.telegramChannelId || DEFAULT_TELEGRAM_CHANNEL_ID;
+        const provider = current?.provider === 'b2' ? 'b2' : 'archive';
+        const workerUrl = current?.cfWorkerBaseUrl || 'https://nameless-bar-9553.tanishqlalwani1.workers.dev';
         return {
           ok: true,
-          action: 'server',
-          message: `Active video server: ${provider === 'telegram' ? 'Telegram MTProto' : 'Backblaze B2'}.`,
+          action: cmd,
+          message: `Active storage backend: ${provider === 'archive' ? 'Internet Archive (CF Proxy)' : 'Backblaze B2'}.`,
           lines: [
             `Provider: ${provider}`,
-            `Telegram Stream URL: ${baseUrl || '(not set yet)'}`,
-            `Telegram Channel ID: ${channelId}`,
-            baseUrl ? `Sample test stream: ${baseUrl}/stream/3` : 'Usage: /server set telegram https://your-space.hf.space',
-            'Switch back anytime: /server set b2',
+            `CF Worker URL: ${workerUrl || '(not set yet)'}`,
+            'Archive bucket & credentials stay strictly in Worker/server env vars.',
+            workerUrl
+              ? `Health check: ${workerUrl}/health`
+              : 'Usage: /serverswitch archive https://your-worker.workers.dev',
+            'Switch back anytime: /serverswitch b2 · Run /servertest to verify.',
           ],
         };
       }
@@ -3544,40 +3568,32 @@ export async function adminExecuteCommandViaFirestore(
       const targetProvider = isSetVerb ? normalizeVideoServerProvider(args[1]) : directProvider;
       if (!targetProvider) {
         throw new CommandValidationError(
-          'Usage: /server <status|set> [b2|telegram] [https://stream-url] [channelId]'
+          'Usage: /serverswitch <archive|b2|status> [https://your-worker.workers.dev]'
         );
       }
 
       const urlArg = isSetVerb ? args[2] : args[1];
-      const channelArg = isSetVerb ? args[3] : args[2];
-      let nextBaseUrl = current?.telegramStreamBaseUrl || '';
-      let nextChannelId = current?.telegramChannelId || DEFAULT_TELEGRAM_CHANNEL_ID;
+      let nextWorkerUrl = current?.cfWorkerBaseUrl || '';
 
       if (urlArg !== undefined) {
         try {
-          nextBaseUrl = normalizeHttpsBaseUrl(urlArg);
+          nextWorkerUrl = normalizeHttpsBaseUrl(urlArg);
         } catch (err) {
-          throw new CommandValidationError(err instanceof Error ? err.message : 'Invalid Telegram stream URL.');
+          throw new CommandValidationError(
+            err instanceof Error ? err.message : 'Invalid Cloudflare Worker URL.'
+          );
         }
       }
-      if (channelArg !== undefined) {
-        try {
-          nextChannelId = normalizeTelegramChannelId(channelArg);
-        } catch (err) {
-          throw new CommandValidationError(err instanceof Error ? err.message : 'Invalid Telegram channel ID.');
-        }
-      }
-      if (targetProvider === 'telegram' && !nextBaseUrl) {
+      if (targetProvider === 'archive' && !nextWorkerUrl) {
         throw new CommandValidationError(
-          'Provide your deployed Telegram streamer URL first: /server set telegram https://your-space.hf.space'
+          'Provide your deployed Cloudflare Worker URL first: /serverswitch archive https://your-worker.workers.dev'
         );
       }
 
       await setDoc(settingRef, {
         id: 'videoServer',
         provider: targetProvider,
-        telegramStreamBaseUrl: nextBaseUrl,
-        telegramChannelId: nextChannelId,
+        cfWorkerBaseUrl: nextWorkerUrl,
         updatedBy: actor.uid,
         updatedAt: serverTimestamp(),
       });
@@ -3585,27 +3601,26 @@ export async function adminExecuteCommandViaFirestore(
       const auditId = await writeAuditLog({
         targetLabel: `server:${targetProvider}`,
         reason:
-          targetProvider === 'telegram'
-            ? `Switched video server to Telegram MTProto (${nextBaseUrl})`
-            : 'Switched video server to Backblaze B2',
+          targetProvider === 'archive'
+            ? `Switched storage backend to Internet Archive CF Proxy (${nextWorkerUrl})`
+            : 'Switched storage backend to Backblaze B2',
       });
 
       return {
         ok: true,
-        action: 'server',
+        action: cmd,
         auditId,
         refreshScopes: ['audit'],
         message:
-          targetProvider === 'telegram'
-            ? `Video server switched to Telegram MTProto (${nextBaseUrl}).`
-            : 'Video server switched to Backblaze B2.',
+          targetProvider === 'archive'
+            ? `Storage switched to Internet Archive (CF Proxy: ${nextWorkerUrl}).`
+            : 'Storage switched to Backblaze B2.',
         lines:
-          targetProvider === 'telegram'
+          targetProvider === 'archive'
             ? [
-                `Provider: telegram`,
-                `Stream Base URL: ${nextBaseUrl}`,
-                `Channel ID: ${nextChannelId}`,
-                `Test URL: ${nextBaseUrl}/stream/3`,
+                'Provider: archive (all files via CF Worker expiring links)',
+                `CF Worker URL: ${nextWorkerUrl}`,
+                'Run /servertest to verify Worker + secrets.',
               ]
             : ['Provider: b2 (Backblaze B2 + CDN)'],
       };

@@ -101,8 +101,6 @@ export async function checkAccountSuspendedViaSupabase(identity: {
   return false;
 }
 
-export const checkAccountSuspendedViaGithub = checkAccountSuspendedViaSupabase;
-
 /**
  * Writes the active suspended users list via Supabase Edge Function (`knackbit-sync`).
  */
@@ -221,5 +219,3 @@ export async function syncSuspendedUsersToSupabase(
     reason: 'Supabase environment variables are not configured.',
   };
 }
-
-export const syncSuspendedUsersToGithub = syncSuspendedUsersToSupabase;

@@ -1,8 +1,0 @@
-name = "skillswap-uploader"
-main = "worker.ts"
-compatibility_date = "2024-09-23"
-
-[vars]
-GITHUB_OWNER = "rdpaction7"
-PRIVATE_COURSE_REPO = "course"
-PUBLIC_REPO = "Skillswpa"

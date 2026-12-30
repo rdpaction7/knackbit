@@ -330,10 +330,24 @@ export const ADMIN_COMMAND_REFERENCE: AdminCommandDoc[] = [
   },
   {
     command: '/server',
-    usage: '/server <status|set> [b2|telegram] [https://stream-url] [channelId]',
-    example: '/server set telegram https://your-space.hf.space',
+    usage: '/server <status|set> [b2|archive] [https://your-worker.workers.dev]',
+    example: '/server set archive https://skillswap-archive.you.workers.dev',
     category: 'Platform & Moderation',
-    description: 'Switches the active video backend between Backblaze B2 (b2) and Telegram MTProto streaming (telegram). Use /server status to inspect.',
+    description: 'Switches the active storage backend between Backblaze B2 (b2) and Internet Archive via Cloudflare Worker proxy (archive).',
+  },
+  {
+    command: '/serverswitch',
+    usage: '/serverswitch <archive|b2|status> [https://your-worker.workers.dev]',
+    example: '/serverswitch archive https://skillswap-archive.you.workers.dev',
+    category: 'Platform & Moderation',
+    description: 'Switches all storage (videos, docs, zips, thumbnails, avatars, certificates) between Internet Archive (CF Proxy) and Backblaze B2.',
+  },
+  {
+    command: '/servertest',
+    usage: '/servertest [archive|b2|all]',
+    example: '/servertest',
+    category: 'Platform & Moderation',
+    description: 'Runs live server-side connectivity, auth, and CF Worker proxy diagnostics for Backblaze B2 and Internet Archive.',
   },
   {
     command: '/audit',

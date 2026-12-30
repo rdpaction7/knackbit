@@ -10,10 +10,9 @@ SkillSwap is a peer-to-peer skill exchange community and online course marketpla
 - **Authentication & Database**: Firebase Auth (Email/Password + Google Sign-In) and Cloud Firestore (`skillswap-80174` / database `ai-studio-remixuntitled-0d0760a3-b643-46f1-8338-81d53b6611b0`) secured by `firestore.rules`.
 - **Android App Wrapper**: Capacitor (`@capacitor/android`, `@capgo/capacitor-social-login`) using the native Google Sign-In bridge (`?nativeGoogleAuth=1`).
 - **Serverless & Express Backend (`api/` & `server.ts`)**:
-  - Private course archive management (`/api/course-files/*`) storing ZIPs, PDFs, and course videos in private GitHub Releases via server-side `GITHUB_SECRET_TOKEN`, gated behind Firebase token and Firestore enrollment checks.
+  - Storage management (`/api/tigris/*`) supporting Backblaze B2 for videos and Internet Archive via Cloudflare Worker proxy for all files, videos, thumbnails, avatars, and certificates (with 2–3 hour expiring signed links).
   - Suspended users & certificate ID ledger read via Supabase RPC (`is_user_suspended`, `list_suspended_users`, `get_certificate_by_code`) and written via Supabase Edge Function (`knackbit-sync`).
-  - Course thumbnail uploads to the public thumbnails repository (`Skillswpa`).
-  - APK download proxy (`/api/download/apk`) and Admin Console commands (`/List`, `/Givem`, `/Takem`, course moderation).
+  - APK download proxy (`/api/download/apk`) and Admin Console commands (`/List`, `/Givem`, `/Takem`, `/serverswitch`, `/servertest`, course moderation).
 - **SEO & Domain Verification**:
   - Consolidated JSON-LD (`Organization`, `WebSite`, `WebPage`) in `index.html`, plus route-specific canonical HTML shells pre-rendered at build time (`/`, `/courses`, `/discover`, `/privacy`, `/terms`) and dynamic SPA meta syncing via `src/lib/seo.ts`.
   - Crawler rules in `public/robots.txt`, `public/sitemap.xml`, and `X-Robots-Tag` headers in `vercel.json` and `server.ts` for private workspace and API routes.
@@ -37,10 +36,9 @@ npm install
 
 ### 3. Environment Variables (`.env` / Vercel)
 Copy `.env.example` to `.env` for local backend usage and configure secrets in Vercel Environment Variables:
-- `GITHUB_SECRET_TOKEN`: GitHub Personal Access Token (server-side only in Vercel Environment Variables, Contents Read & Write permissions) for private course archive releases and thumbnail uploads.
-- `GITHUB_OWNER`: GitHub owner/username (`rdpaction7`).
-- `GITHUB_THUMBNAILS_REPO`: Public repository for course thumbnails (`Skillswpa`).
-- `GITHUB_PRIVATE_COURSE_REPO`: Private repository storing course ZIP/PDF/video release assets (`course`).
+- `ACCESS`, `B2_KEY_ID`, `B2_BUCKET`, `B2_ENDPOINT`, `B2_REGION`, `VIDEO_CDN_URL`: Backblaze B2 server-side storage credentials and CDN URL.
+- `CF_ARCHIVE_PROXY_SECRET`, `CF_ARCHIVE_TTL_SECONDS`, `CF_ARCHIVE_WORKER_URL`: Internet Archive Cloudflare Worker proxy settings (bucket name and Internet Archive S3 keys live strictly inside the Cloudflare Worker).
+- `APK_DOWNLOAD_URL`: Optional HTTPS URL for the Android APK download proxy (`/api/download/apk`).
 - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`), `SUPABASE_EDGE_URL`, `SUPABASE_EDGE_SECRET` (and `FUNCTION_*` equivalents): Server-side Supabase RPC & Edge Function credentials (`VITE_SUPABASE_URL` & `VITE_SUPABASE_ANON_KEY` optional for client RPC fallback).
 - `FIREBASE_SERVICE_ACCOUNT_KEY`: Optional Firebase Admin service account JSON string for elevated Admin SDK queries.
 - `ADMIN_ALLOWLIST_EMAILS`: Comma-separated admin emails.
@@ -64,7 +62,7 @@ Copy `.env.example` to `.env` for local backend usage and configure secrets in V
 
 ## Deployment Checklist
 
-- [ ] Configure `GITHUB_SECRET_TOKEN`, repository environment variables, and Supabase RPC/Edge Function secrets in Vercel.
+- [ ] Configure storage (`ACCESS` / `CF_ARCHIVE_PROXY_SECRET`) and Supabase RPC/Edge Function secrets in Vercel.
 - [ ] Verify authorized domains and sign-in providers in Firebase Authentication Console.
 - [ ] Confirm `firestore.rules` and `firestore.indexes.json` are deployed.
 - [ ] Verify `/robots.txt`, `/sitemap.xml`, and `/zohoverify/verifyforzoho.html` resolve directly on `https://skillswap.is-a.dev/`.

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { auth } from '@/src/lib/firebase';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db } from '@/src/lib/firebase';
 import { getPrivateCourseConfig, getSkillSwapConfig, isConfiguredValue } from '@/src/lib/appConfig';
 import { renderCertificatePngBlob } from '@/src/lib/certificatePdf';
 import type { Certificate } from '@/src/types';
@@ -26,9 +27,6 @@ export interface CourseStorageStatusResponse {
   tokenConfigured: boolean;
   privateRepoConfigured: boolean;
   ready: boolean;
-  githubOwner: string;
-  thumbnailsRepo: string;
-  privateCourseRepo: string | null;
 }
 
 export interface CourseFilesListResponse {
@@ -66,18 +64,9 @@ function toAsciiHeader(value: string): string {
   return value.replace(/[^\x20-\x7E]/g, '').trim();
 }
 
-function getCourseFilesUrl(endpointPath: string, isUploadEndpoint = false): string {
+function getCourseFilesUrl(endpointPath: string): string {
   const cfg = getPrivateCourseConfig();
   const skillCfg = getSkillSwapConfig();
-
-  // Route streaming file uploads directly to the Cloudflare Worker when configured
-  // so up to 100 MB (Free) / 500 MB (Paid) files transfer in 1 single request.
-  if (isUploadEndpoint && isConfiguredValue(skillCfg.cloudflareWorkerUrl)) {
-    const base = skillCfg.cloudflareWorkerUrl.trim().replace(/\/+$/, '');
-    if (/^https?:\/\//i.test(base)) {
-      return `${base}${endpointPath}`;
-    }
-  }
 
   if (isConfiguredValue(cfg.vercelApiBaseUrl)) {
     const base = cfg.vercelApiBaseUrl.trim().replace(/\/+$/, '');
@@ -95,8 +84,7 @@ function getCourseFilesUrl(endpointPath: string, isUploadEndpoint = false): stri
 }
 
 /**
- * Video server endpoints live on the same-origin app server (/api/tigris/*).
- * Never hijack them with renderServerUrl or cloudflareWorkerUrl, which may only serve legacy routes.
+ * Storage server endpoints live on the same-origin app server (/api/tigris/*).
  */
 function getVideoServerUrl(endpointPath: string): string {
   const cfg = getPrivateCourseConfig();
@@ -114,10 +102,8 @@ export function getUploadSizeLimitInfo(): { maxBytes: number; maxMb: number; isC
   const skillCfg = getSkillSwapConfig();
   const isCustomServer =
     (isConfiguredValue(cfg.vercelApiBaseUrl) && /^https?:\/\//i.test(cfg.vercelApiBaseUrl.trim())) ||
-    (isConfiguredValue(skillCfg.cloudflareWorkerUrl) && /^https?:\/\//i.test(skillCfg.cloudflareWorkerUrl.trim())) ||
     (isConfiguredValue(skillCfg.renderServerUrl) && /^https?:\/\//i.test(skillCfg.renderServerUrl.trim()));
 
-  // Client allows direct uploads up to 100 MB (or 5 GB when Tigris presigned URLs are configured).
   return { maxBytes: 100 * 1024 * 1024, maxMb: 100, isCustomServer };
 }
 
@@ -151,6 +137,7 @@ export function formatUploadStatsLabel(info: UploadProgressInfo | null): string 
 
 interface TigrisPresignUploadResponse {
   ok: true;
+  provider?: 'b2' | 'archive';
   bucket: string;
   key: string;
   filename: string;
@@ -630,11 +617,82 @@ async function runParallelMultipartUpload(params: {
   }
 }
 
+async function isArchiveProviderActive(): Promise<boolean> {
+  if (!db) return true;
+  try {
+    const snap = await getDoc(doc(db, 'platformSettings', 'videoServer'));
+    if (!snap.exists()) return true;
+    return String(snap.data()?.provider || 'archive').toLowerCase() !== 'b2';
+  } catch {
+    return true;
+  }
+}
+
+async function uploadAnyFileToArchive(params: {
+  purpose: 'skill_demo' | 'course_file' | 'swap_video' | 'thumbnail' | 'avatar' | 'certificate';
+  courseId?: string;
+  conversationId?: string;
+  certificateCode?: string;
+  file: Blob;
+  filename: string;
+  onProgress?: (pct: number) => void;
+  onProgressDetail?: (info: UploadProgressInfo) => void;
+}): Promise<TigrisPresignUploadResponse> {
+  const token = await getFirebaseAuthToken();
+  const contentType = params.file.type || 'application/octet-stream';
+
+  const res = await fetch(getVideoServerUrl('/api/tigris/presign-upload'), {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      purpose: params.purpose,
+      courseId: params.courseId || undefined,
+      conversationId: params.conversationId || undefined,
+      certificateCode: params.certificateCode || undefined,
+      filename: params.filename,
+      contentType,
+      size: params.file.size,
+    }),
+  });
+
+  if (res.status === 503) {
+    throw await parseErrorResponse(
+      res,
+      'Internet Archive Cloudflare Worker proxy is not configured yet.'
+    );
+  }
+  if (!res.ok) {
+    throw await parseErrorResponse(res, 'Unable to initialize upload to Internet Archive proxy.');
+  }
+
+  const presign = (await res.json()) as TigrisPresignUploadResponse;
+  if (!presign?.uploadUrl || !presign?.key) {
+    throw new CourseFilesApiError(
+      502,
+      'Storage server did not return a valid Cloudflare Worker upload URL.',
+      'ARCHIVE_INVALID_RESPONSE'
+    );
+  }
+
+  await sendXhrPutRaw({
+    url: presign.uploadUrl,
+    method: 'PUT',
+    file: params.file,
+    contentType: presign.contentType || contentType,
+    onProgress: params.onProgress,
+    onProgressDetail: params.onProgressDetail,
+  });
+
+  return presign;
+}
+
 /**
- * Uploads videos directly to the private video server.
- * Uses parallel multipart chunks for videos > 8 MB (4-6 concurrent streams with retries)
- * and a single direct presigned PUT for smaller clips.
- * Never falls back to legacy Releases storage for videos.
+ * Uploads videos directly to the active storage backend (Backblaze B2 or Internet Archive CF Proxy).
+ * On Backblaze B2: uses parallel multipart chunks for videos > 8 MB and single presigned PUT for smaller clips.
+ * On Internet Archive (CF Proxy): streams directly via an expiring HMAC-signed Worker URL (origin & bucket hidden).
  */
 async function uploadVideoToServer(params: {
   purpose: 'skill_demo' | 'course_file' | 'swap_video';
@@ -647,6 +705,11 @@ async function uploadVideoToServer(params: {
 }): Promise<TigrisPresignUploadResponse> {
   const token = await getFirebaseAuthToken();
   const contentType = params.file.type || 'video/mp4';
+  const archiveActive = await isArchiveProviderActive();
+
+  if (archiveActive) {
+    return uploadAnyFileToArchive(params);
+  }
 
   if (params.file.size > MULTIPART_THRESHOLD_BYTES) {
     try {
@@ -721,10 +784,9 @@ async function uploadVideoToServer(params: {
   });
 
   if (res.status === 503) {
-    throw new CourseFilesApiError(
-      503,
-      'Video server is not configured yet. Add the ACCESS secret on the server and redeploy.',
-      'SERVER_MEDIA_NOT_CONFIGURED'
+    throw await parseErrorResponse(
+      res,
+      'Video server is not configured yet. Add required secrets on the server and redeploy.'
     );
   }
   if (res.status === 404) {
@@ -738,6 +800,26 @@ async function uploadVideoToServer(params: {
     throw await parseErrorResponse(res, 'Unable to initialize video upload to server.');
   }
   const presign = (await res.json()) as TigrisPresignUploadResponse;
+
+  if (presign?.provider === 'archive') {
+    if (!presign.uploadUrl || !presign.key) {
+      throw new CourseFilesApiError(
+        502,
+        'Storage server did not return a valid Cloudflare Worker upload URL.',
+        'ARCHIVE_INVALID_RESPONSE'
+      );
+    }
+    await sendXhrPutRaw({
+      url: presign.uploadUrl,
+      method: 'PUT',
+      file: params.file,
+      contentType: presign.contentType || contentType,
+      onProgress: params.onProgress,
+      onProgressDetail: params.onProgressDetail,
+    });
+    return presign;
+  }
+
   if (!presign?.uploadUrl || !presign?.key) {
     throw new CourseFilesApiError(
       502,
@@ -771,6 +853,52 @@ async function uploadVideoToServer(params: {
   }
 
   return presign;
+}
+
+export interface VideoServerTestResponse {
+  ok: true;
+  activeProvider: 'b2' | 'archive';
+  target: string;
+  b2?: {
+    checked: true;
+    ok: boolean;
+    configured: boolean;
+    bucket: string;
+    latencyMs: number;
+    status: number | null;
+    corsReady: boolean | null;
+    detail: string;
+  };
+  archive?: {
+    checked: true;
+    ok: boolean;
+    workerConfigured: boolean;
+    proxySecretConfiguredOnApp: boolean;
+    workerBucketSet: boolean | null;
+    workerCredentialsSet: boolean | null;
+    workerSecretSet: boolean | null;
+    linkTtlSeconds: number;
+    latencyMs: number;
+    status: number | null;
+    detail: string;
+  };
+  summaryLines: string[];
+}
+
+export async function runVideoServerTest(
+  target: 'all' | 'active' | 'b2' | 'archive' = 'all'
+): Promise<VideoServerTestResponse> {
+  const token = await getFirebaseAuthToken();
+  const res = await fetch(getVideoServerUrl(`/api/tigris/test?target=${encodeURIComponent(target)}`), {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res, 'Unable to run storage server diagnostics.');
+  }
+  return (await res.json()) as VideoServerTestResponse;
 }
 
 function isVideoUploadFile(file: File | Blob, filename: string): boolean {
@@ -931,14 +1059,14 @@ function sendXhrBinary(params: {
 export async function uploadPrivateCourseFile(
   courseId: string,
   file: File,
-  courseTitle = '',
+  _courseTitle = '',
   onProgress?: (pct: number) => void,
   onProgressDetail?: (info: UploadProgressInfo) => void
 ): Promise<CoursePrivateFileSummary> {
   const filename = file.name || `course_file_${Date.now()}.bin`;
-  // Videos strictly go to the private video server; all other course files go to Releases.
-  if (isVideoUploadFile(file, filename)) {
-    const videoResult = await uploadVideoToServer({
+  // Route ALL course files to Internet Archive when active, and videos to Backblaze B2.
+  if (isVideoUploadFile(file, filename) || (await isArchiveProviderActive())) {
+    const result = await uploadVideoToServer({
       purpose: 'course_file',
       courseId,
       file,
@@ -949,41 +1077,23 @@ export async function uploadPrivateCourseFile(
     const nowIso = new Date().toISOString();
     return {
       id: Date.now(),
-      name: videoResult.key,
-      displayName: videoResult.filename,
-      size: videoResult.size,
-      contentType: videoResult.contentType,
-      kind: 'video',
+      name: result.key,
+      displayName: result.filename,
+      size: result.size,
+      contentType: result.contentType,
+      kind: inferClientKind(result.filename),
       createdAt: nowIso,
       updatedAt: nowIso,
-      releaseTag: 'server',
-      url: videoResult.accessUrl,
+      releaseTag: result.provider === 'archive' ? 'archive' : 'server',
+      url: result.accessUrl,
     };
   }
 
-  const { maxBytes } = getUploadSizeLimitInfo();
-  if (file.size > maxBytes) {
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-    throw new CourseFilesApiError(
-      413,
-      `File size (${sizeMb} MB) exceeds the 100 MB upload limit.`,
-      'PAYLOAD_TOO_LARGE'
-    );
-  }
-  const token = await getFirebaseAuthToken();
-  const data = await sendXhrBinary({
-    url: getCourseFilesUrl('/api/course-files/upload', true),
-    method: 'POST',
-    token,
-    file,
-    headers: {
-      'x-course-id': toAsciiHeader(courseId),
-      'x-file-name': encodeURIComponent(filename),
-      'x-course-title': encodeURIComponent((courseTitle || '').slice(0, 80)),
-    },
-    onProgress,
-  });
-  return data.file as CoursePrivateFileSummary;
+  throw new CourseFilesApiError(
+    410,
+    'Non-video course files require Internet Archive storage. Switch via /serverswitch archive <worker-url>.',
+    'STORAGE_NOT_CONFIGURED'
+  );
 }
 
 function inferClientKind(filename: string): CoursePrivateFileKind {
@@ -1072,14 +1182,14 @@ export async function uploadMessageSwapVideo(
 
 export async function replacePrivateCourseFile(
   courseId: string,
-  assetId: number | string,
+  _assetId: number | string,
   file: File,
   onProgress?: (pct: number) => void,
   onProgressDetail?: (info: UploadProgressInfo) => void
 ): Promise<CoursePrivateFileSummary> {
   const filename = file.name || `course_file_${Date.now()}.bin`;
-  if (isVideoUploadFile(file, filename)) {
-    const videoResult = await uploadVideoToServer({
+  if (isVideoUploadFile(file, filename) || (await isArchiveProviderActive())) {
+    const result = await uploadVideoToServer({
       purpose: 'course_file',
       courseId,
       file,
@@ -1090,41 +1200,23 @@ export async function replacePrivateCourseFile(
     const nowIso = new Date().toISOString();
     return {
       id: Date.now(),
-      name: videoResult.key,
-      displayName: videoResult.filename,
-      size: videoResult.size,
-      contentType: videoResult.contentType,
-      kind: 'video',
+      name: result.key,
+      displayName: result.filename,
+      size: result.size,
+      contentType: result.contentType,
+      kind: inferClientKind(result.filename),
       createdAt: nowIso,
       updatedAt: nowIso,
-      releaseTag: 'server',
-      url: videoResult.accessUrl,
+      releaseTag: result.provider === 'archive' ? 'archive' : 'server',
+      url: result.accessUrl,
     };
   }
 
-  const { maxBytes } = getUploadSizeLimitInfo();
-  if (file.size > maxBytes) {
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-    throw new CourseFilesApiError(
-      413,
-      `File size (${sizeMb} MB) exceeds the 100 MB upload limit.`,
-      'PAYLOAD_TOO_LARGE'
-    );
-  }
-  const token = await getFirebaseAuthToken();
-  const data = await sendXhrBinary({
-    url: getCourseFilesUrl('/api/course-files/replace'),
-    method: 'POST',
-    token,
-    file,
-    headers: {
-      'x-course-id': toAsciiHeader(courseId),
-      'x-asset-id': toAsciiHeader(String(assetId)),
-      'x-file-name': encodeURIComponent(filename),
-    },
-    onProgress,
-  });
-  return data.file as CoursePrivateFileSummary;
+  throw new CourseFilesApiError(
+    410,
+    'Non-video course files require Internet Archive storage. Switch via /serverswitch archive <worker-url>.',
+    'STORAGE_NOT_CONFIGURED'
+  );
 }
 
 export async function deletePrivateCourseFile(courseId: string, assetId: number | string): Promise<void> {
@@ -1215,49 +1307,29 @@ export async function uploadPublicImageToSkillswpa(
     ('name' in file && typeof (file as File).name === 'string' && (file as File).name) ||
     `${kind}_${Date.now()}${inferredExt}`;
 
-  // All non-video images (thumbnails, avatars, certificates) remain on Releases storage.
-
-  const { maxBytes } = getUploadSizeLimitInfo();
-  if (file.size > maxBytes) {
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-    throw new CourseFilesApiError(
-      413,
-      `Image size (${sizeMb} MB) exceeds the 100 MB upload limit.`,
-      'PAYLOAD_TOO_LARGE'
-    );
-  }
-  const token = await getFirebaseAuthToken();
-
-  const headers: Record<string, string> = {
-    'x-public-kind': kind,
-    'x-file-name': encodeURIComponent(rawName),
-  };
-  if (options?.courseId) {
-    headers['x-course-id'] = toAsciiHeader(options.courseId);
-  }
-  if (options?.certificateCode) {
-    headers['x-certificate-code'] = toAsciiHeader(options.certificateCode);
+  // When Internet Archive (CF Proxy) is active, route thumbnails, avatars, and certificates there.
+  if (await isArchiveProviderActive()) {
+    const result = await uploadAnyFileToArchive({
+      purpose: kind,
+      courseId: options?.courseId,
+      certificateCode: options?.certificateCode,
+      file,
+      filename: rawName,
+      onProgress: options?.onProgress,
+    });
+    return {
+      url: result.accessUrl,
+      filename: result.filename,
+      releaseTag: 'archive',
+      publicKind: kind,
+    };
   }
 
-  const data = await sendXhrBinary({
-    url: getCourseFilesUrl('/api/course-files/thumbnail', true),
-    method: 'POST',
-    token,
-    file,
-    headers,
-    onProgress: options?.onProgress,
-  });
-  return {
-    url: String(data.url || ''),
-    filename: String(data.filename || rawName),
-    assetId: typeof data.assetId === 'number' ? data.assetId : undefined,
-    repo: typeof data.repo === 'string' ? data.repo : undefined,
-    releaseTag: typeof data.releaseTag === 'string' ? data.releaseTag : undefined,
-    publicKind:
-      data.publicKind === 'thumbnail' || data.publicKind === 'avatar' || data.publicKind === 'certificate'
-        ? data.publicKind
-        : kind,
-  };
+  throw new CourseFilesApiError(
+    410,
+    'Image uploads (thumbnails, avatars, certificates) require Internet Archive storage. Switch via /serverswitch archive <worker-url>.',
+    'STORAGE_NOT_CONFIGURED'
+  );
 }
 
 export async function uploadThumbnailToSkillswpa(

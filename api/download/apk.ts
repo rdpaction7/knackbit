@@ -1,5 +1,16 @@
 const APK_SOURCE_URL =
+  (process.env.APK_DOWNLOAD_URL || '').trim() ||
   'https://github.com/rdpaction7/Skillswpa/releases/download/V200/knackbit.apk';
+
+function isValidApkSourceUrl(raw: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 async function checkUpstreamApkAvailability(): Promise<{ ok: boolean; contentLength: string | null }> {
   try {
@@ -31,6 +42,9 @@ async function checkUpstreamApkAvailability(): Promise<{ ok: boolean; contentLen
 }
 
 export async function HEAD(): Promise<Response> {
+  if (!isValidApkSourceUrl(APK_SOURCE_URL)) {
+    return new Response(null, { status: 503 });
+  }
   const probe = await checkUpstreamApkAvailability();
   if (!probe.ok) {
     return new Response(null, { status: 502 });
@@ -48,6 +62,9 @@ export async function HEAD(): Promise<Response> {
 }
 
 export async function GET(): Promise<Response> {
+  if (!isValidApkSourceUrl(APK_SOURCE_URL)) {
+    return new Response('SkillSwap APK download URL is not configured.', { status: 503 });
+  }
   try {
     const upstream = await fetch(APK_SOURCE_URL, {
       method: 'GET',

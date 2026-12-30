@@ -31,7 +31,7 @@ import {
   subscribeToBroadcasts,
   subscribeToVideoServerSetting,
 } from '@/src/services/firestoreService';
-import { DEFAULT_TELEGRAM_CHANNEL_ID, resolveVideoServerLabel } from '@/src/lib/videoServer';
+import { resolveVideoServerLabel } from '@/src/lib/videoServer';
 import type { AdminAuditLog, Course, CourseChangeRequest, PlatformBroadcast, Report, SkillCategory, SkillListing, VideoServerSetting } from '@/src/types';
 
 interface ConsoleEntry {
@@ -99,10 +99,9 @@ export function AdminConsolePage() {
     popup: PlatformBroadcast | null;
   }>({ header: null, popup: null });
 
-  // Video Server Switcher State (/server set b2 | telegram)
+  // Storage Backend Switcher State (/serverswitch archive | b2)
   const [videoServer, setVideoServer] = useState<VideoServerSetting | null>(null);
-  const [tgUrlDraft, setTgUrlDraft] = useState('');
-  const [tgChannelDraft, setTgChannelDraft] = useState(DEFAULT_TELEGRAM_CHANNEL_ID);
+  const [cfWorkerUrlDraft, setCfWorkerUrlDraft] = useState('');
 
   // Data Tabs State
   const [users, setUsers] = useState<
@@ -226,11 +225,8 @@ export function AdminConsolePage() {
     });
     const unsubVideoServer = subscribeToVideoServerSetting((setting) => {
       setVideoServer(setting);
-      if (setting?.telegramStreamBaseUrl) {
-        setTgUrlDraft((prev) => prev || setting.telegramStreamBaseUrl);
-      }
-      if (setting?.telegramChannelId) {
-        setTgChannelDraft(setting.telegramChannelId);
+      if (setting?.cfWorkerBaseUrl) {
+        setCfWorkerUrlDraft((prev) => prev || setting.cfWorkerBaseUrl);
       }
     });
     return () => {
@@ -649,19 +645,19 @@ export function AdminConsolePage() {
               </div>
             </div>
 
-            {/* Video Server Switcher (/server set b2 | telegram) */}
+            {/* Storage Backend Switcher (/serverswitch archive | b2 & /servertest) */}
             <div className="w-full min-w-0 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2D8C8]/70 pb-3">
                 <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-[#231B15]">
                   <Server className="h-4 w-4 shrink-0 text-[#8C6239]" />
-                  <span className="truncate">Video Streaming Server</span>
+                  <span className="truncate">Storage Backend (All Files &amp; Videos)</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                      videoServer?.provider === 'telegram'
-                        ? 'bg-[#EEF2EB] text-[#3F4D34]'
-                        : 'bg-[#F3EDE2] text-[#6B4A2B]'
+                      videoServer?.provider === 'b2'
+                        ? 'bg-[#F3EDE2] text-[#6B4A2B]'
+                        : 'bg-[#EEF2EB] text-[#3F4D34]'
                     }`}
                   >
                     Active: {resolveVideoServerLabel(videoServer)}
@@ -669,56 +665,51 @@ export function AdminConsolePage() {
                   <button
                     type="button"
                     disabled={runningCmd}
-                    onClick={() => void runParsedCommand('/server status')}
+                    onClick={() => void runParsedCommand('/servertest')}
+                    className="inline-flex shrink-0 items-center rounded-lg border border-[#8C6239]/35 bg-[#F6EFE4] px-2.5 py-1 text-xs font-medium text-[#6B4A2B] hover:bg-[#EFE5D6] disabled:opacity-50"
+                  >
+                    /servertest
+                  </button>
+                  <button
+                    type="button"
+                    disabled={runningCmd}
+                    onClick={() => void runParsedCommand('/serverswitch status')}
                     className="inline-flex shrink-0 items-center rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-2.5 py-1 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2] disabled:opacity-50"
                   >
-                    /server status
+                    Status
                   </button>
                 </div>
               </div>
 
               <div className="mt-3 grid min-w-0 gap-2.5 sm:grid-cols-12">
-                <div className="min-w-0 sm:col-span-6">
+                <div className="min-w-0 sm:col-span-8">
                   <label className="block text-[11px] font-medium text-[#5E5044]">
-                    Telegram Stream Base URL (HTTPS)
+                    Cloudflare Worker Proxy URL (HTTPS)
                   </label>
                   <input
                     type="url"
-                    value={tgUrlDraft}
-                    onChange={(e) => setTgUrlDraft(e.target.value)}
-                    placeholder="https://your-space.hf.space"
+                    value={cfWorkerUrlDraft}
+                    onChange={(e) => setCfWorkerUrlDraft(e.target.value)}
+                    placeholder="https://nameless-bar-9553.tanishqlalwani1.workers.dev"
                     className="mt-1 w-full min-w-0 rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs text-[#231B15] focus:border-[#8C6239] focus:outline-none"
                   />
                 </div>
-                <div className="min-w-0 sm:col-span-3">
-                  <label className="block text-[11px] font-medium text-[#5E5044]">
-                    Channel ID
-                  </label>
-                  <input
-                    type="text"
-                    value={tgChannelDraft}
-                    onChange={(e) => setTgChannelDraft(e.target.value)}
-                    placeholder={DEFAULT_TELEGRAM_CHANNEL_ID}
-                    className="font-mono-tabular mt-1 w-full min-w-0 rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs text-[#231B15] focus:border-[#8C6239] focus:outline-none"
-                  />
-                </div>
-                <div className="flex min-w-0 items-end gap-2 sm:col-span-3">
+                <div className="flex min-w-0 items-end gap-2 sm:col-span-4">
                   <button
                     type="button"
-                    disabled={runningCmd || !tgUrlDraft.trim()}
+                    disabled={runningCmd || !cfWorkerUrlDraft.trim()}
                     onClick={() => {
-                      const cleanUrl = tgUrlDraft.trim().replace(/\/+$/, '');
-                      const cleanChan = tgChannelDraft.trim() || DEFAULT_TELEGRAM_CHANNEL_ID;
-                      void runParsedCommand(`/server set telegram ${cleanUrl} ${cleanChan}`);
+                      const cleanUrl = cfWorkerUrlDraft.trim().replace(/\/+$/, '');
+                      void runParsedCommand(`/serverswitch archive ${cleanUrl}`);
                     }}
                     className="inline-flex min-h-[38px] flex-1 items-center justify-center rounded-lg bg-[#4E5D42] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#3F4D34] disabled:opacity-50"
                   >
-                    Use TG
+                    Use Archive
                   </button>
                   <button
                     type="button"
                     disabled={runningCmd}
-                    onClick={() => void runParsedCommand('/server set b2')}
+                    onClick={() => void runParsedCommand('/serverswitch b2')}
                     className="inline-flex min-h-[38px] flex-1 items-center justify-center rounded-lg border border-[#D8CBB8] bg-[#FAF7F2] px-2.5 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2] disabled:opacity-50"
                   >
                     Use B2
@@ -726,7 +717,7 @@ export function AdminConsolePage() {
                 </div>
               </div>
               <p className="mt-2 font-mono-tabular text-[11px] text-[#7A6B5C]">
-                CLI: /server set telegram https://your-space.hf.space · /server set b2
+                CLI: /serverswitch archive https://your-worker.workers.dev · /serverswitch b2 · /servertest
               </p>
             </div>
 

@@ -5,6 +5,8 @@ import {
   handleTigrisPresignDownload,
   handleTigrisPresignUpload,
   handleTigrisProxyUpload,
+  handleTigrisPublicImage,
+  handleTigrisServerTest,
   handleTigrisStatus,
 } from './_lib.js';
 
@@ -42,6 +44,14 @@ async function dispatch(request: Request): Promise<Response> {
       return request.method === 'POST' ? handleTigrisMultipart(request) : methodNotAllowed();
     case 'presign-download':
       return request.method === 'GET' ? handleTigrisPresignDownload(request) : methodNotAllowed();
+    case 'public-image':
+      return request.method === 'GET' || request.method === 'HEAD'
+        ? handleTigrisPublicImage(request)
+        : methodNotAllowed();
+    case 'test':
+      return request.method === 'GET' || request.method === 'POST'
+        ? handleTigrisServerTest(request)
+        : methodNotAllowed();
     case 'delete':
       return request.method === 'DELETE' || request.method === 'POST'
         ? handleTigrisDelete(request)
