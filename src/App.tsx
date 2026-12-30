@@ -407,7 +407,7 @@ function SkillSwapShell() {
   }
 
   return (
-    <div className="flex min-h-screen w-full max-w-full flex-col overflow-x-hidden bg-[#FAF7F2] text-[#231B15]">
+    <div className="flex min-h-screen w-full max-w-full flex-col overflow-x-clip bg-[#FAF7F2] text-[#231B15]">
       <TopNav
         activePage={activePage}
         onNavigate={navigateTo}

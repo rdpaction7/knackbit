@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, FileText, Gauge, Moon, Smartphone, Sun, X } from 'lucide-react';
 import { useUiSettings } from '@/src/contexts/UiSettingsContext';
 import { downloadSkillSwapApk, isInsideAndroidAppWrapper } from '@/src/lib/apkDownload';
 import { useToast } from '@/src/components/ui/Toast';
 import { LiquidGlassSwitch } from '@/src/components/ui/LiquidGlassPrimitives';
+import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 import type { AppPage } from '@/src/components/layout/TopNav';
 
 interface DisplaySettingsPanelProps {
@@ -184,25 +186,27 @@ export function DisplaySettingsModal({
   onClose: () => void;
   onNavigate?: (page: AppPage) => void;
 }) {
+  useBodyScrollLock(open, onClose);
+
   if (!open) return null;
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Settings"
       onClick={onClose}
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-[#231B15]/55 p-0 sm:items-center sm:p-4"
+      className="ss-modal-overlay"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[24px] shadow-2xl sm:max-h-[90vh] sm:rounded-[24px]"
+        className="ss-modal-card max-w-lg rounded-[24px] shadow-2xl"
       >
         <button
           type="button"
           onClick={onClose}
           aria-label="Close settings"
-          className="absolute right-4 top-4 z-10 rounded-full p-2 text-[#5E5044] transition-colors hover:bg-[#F3EDE2]"
+          className="absolute right-4 top-4 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]"
         >
           <X className="h-4 w-4" />
         </button>
@@ -210,4 +214,6 @@ export function DisplaySettingsModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

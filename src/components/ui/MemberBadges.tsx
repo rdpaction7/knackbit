@@ -35,7 +35,7 @@ interface MemberNameBadgesProps {
 }
 
 /**
- * Subtle inline identity icons next to a member's name:
+ * Crisp inline identity icons next to a member's name:
  * - Crown for Owner
  * - ShieldCheck for Admin
  * - Shield for Moderator
@@ -54,38 +54,38 @@ export function MemberNameBadges({
     <span className={`inline-flex shrink-0 items-center gap-1 align-middle ${className}`}>
       {roleBadge === 'owner' && (
         <span
-          title="Owner"
+          title="Platform Owner"
           aria-label="Owner"
-          className="inline-flex items-center text-amber-500"
+          className="ss-role-icon-owner inline-flex items-center"
         >
-          <Crown className={iconCls} strokeWidth={2.2} />
+          <Crown className={iconCls} strokeWidth={2.3} />
         </span>
       )}
       {roleBadge === 'admin' && (
         <span
-          title="Admin"
+          title="Administrator"
           aria-label="Admin"
-          className="inline-flex items-center text-sky-500"
+          className="ss-role-icon-admin inline-flex items-center"
         >
-          <ShieldCheck className={iconCls} strokeWidth={2.2} />
+          <ShieldCheck className={iconCls} strokeWidth={2.3} />
         </span>
       )}
       {roleBadge === 'moderator' && (
         <span
-          title="Moderator"
+          title="Community Moderator"
           aria-label="Moderator"
-          className="inline-flex items-center text-indigo-400"
+          className="ss-role-icon-mod inline-flex items-center"
         >
-          <Shield className={iconCls} strokeWidth={2.2} />
+          <Shield className={iconCls} strokeWidth={2.3} />
         </span>
       )}
       {isVerified && (
         <span
           title="Verified SkillSwapper"
           aria-label="Verified SkillSwapper"
-          className="inline-flex items-center text-[var(--brand-mint-ink)]"
+          className="ss-role-icon-verified inline-flex items-center"
         >
-          <BadgeCheck className={iconCls} strokeWidth={2.2} />
+          <BadgeCheck className={iconCls} strokeWidth={2.3} />
         </span>
       )}
     </span>
@@ -99,7 +99,8 @@ interface MemberRoleBioTagsProps {
 }
 
 /**
- * Discord-style compact role tags displayed inside a member's profile bio / card.
+ * Discord-style role tags displayed inside a member's bio / profile card.
+ * Styled with dual-theme CSS tokens for crisp contrast in both Light and Dark mode.
  */
 export function MemberRoleBioTags({
   roleBadge = 'member',
@@ -111,26 +112,34 @@ export function MemberRoleBioTags({
   return (
     <div className={`flex flex-wrap items-center gap-1.5 ${className}`} aria-label="Member roles">
       {roleBadge === 'owner' && (
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-semibold tracking-tight text-amber-500">
-          <Crown className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+        <span className="ss-role-tag ss-role-owner">
+          <span className="ss-role-tag-dot" aria-hidden="true">
+            <Crown className="h-3 w-3" strokeWidth={2.4} />
+          </span>
           Owner
         </span>
       )}
       {roleBadge === 'admin' && (
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/35 bg-sky-500/12 px-2 py-0.5 text-[11px] font-semibold tracking-tight text-sky-400">
-          <ShieldCheck className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+        <span className="ss-role-tag ss-role-admin">
+          <span className="ss-role-tag-dot" aria-hidden="true">
+            <ShieldCheck className="h-3 w-3" strokeWidth={2.4} />
+          </span>
           Admin
         </span>
       )}
       {roleBadge === 'moderator' && (
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-indigo-400/35 bg-indigo-400/12 px-2 py-0.5 text-[11px] font-semibold tracking-tight text-indigo-300">
-          <Shield className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+        <span className="ss-role-tag ss-role-mod">
+          <span className="ss-role-tag-dot" aria-hidden="true">
+            <Shield className="h-3 w-3" strokeWidth={2.4} />
+          </span>
           Moderator
         </span>
       )}
       {isVerified && (
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-[#00D68F]/35 bg-[#00D68F]/10 px-2 py-0.5 text-[11px] font-semibold tracking-tight text-[var(--brand-mint-ink)]">
-          <BadgeCheck className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+        <span className="ss-role-tag ss-role-verified">
+          <span className="ss-role-tag-dot" aria-hidden="true">
+            <BadgeCheck className="h-3 w-3" strokeWidth={2.4} />
+          </span>
           Verified SkillSwapper
         </span>
       )}

@@ -305,21 +305,21 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
         >
           {activeConv && activeOther ? (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2D8C8] px-5 py-3.5">
+              <div className="flex flex-col gap-2.5 border-b border-[#E2D8C8] px-4 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex min-w-0 items-center gap-3">
                   <button
                     type="button"
                     onClick={() => setMobileShowChat(false)}
-                    className="rounded-full border border-[#E2D8C8] px-3 py-1 text-xs font-medium text-[#5E5044] md:hidden"
+                    className="shrink-0 rounded-full border border-[#E2D8C8] px-3 py-1 text-xs font-medium text-[#5E5044] md:hidden"
                   >
                     Back
                   </button>
                   <MemberAvatar
                     name={activeOther.name}
                     seed={activeOther.uid}
-                    size={36}
+                    size={38}
                     interactive={false}
-                    className="ring-1 ring-[#E2D8C8]"
+                    className="shrink-0 ring-1 ring-[#E2D8C8]"
                   />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -332,15 +332,15 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                       />
                       <StarRatingBadge summary={partnerRatingSummary} />
                     </div>
-                    <p className="flex items-center gap-1 text-[11px] text-[#847566]">
+                    <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[#847566]">
                       {bothVerified ? (
-                        <span className="text-[var(--brand-mint-ink)]">
+                        <span className="truncate font-medium text-[var(--brand-mint-ink)]">
                           Verified swap pair · 1–2h/day video lessons unlocked
                         </span>
                       ) : (
                         <>
-                          <Lock className="h-3 w-3 text-[#8C6239]" />
-                          <span>
+                          <Lock className="h-3 w-3 shrink-0 text-[#8C6239]" />
+                          <span className="truncate">
                             {!selfVerified
                               ? 'Verify your demo to unlock video swaps'
                               : 'Partner not verified for video swaps yet'}
@@ -352,34 +352,44 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowLessonsPanel((v) => !v);
-                      setShowRatingPanel(false);
-                    }}
-                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                      showLessonsPanel
-                        ? 'border-[#00D68F]/50 bg-[#00D68F]/15 text-[#231B15]'
-                        : 'border-[#E2D8C8] text-[#231B15] hover:bg-[#F3EDE2]'
-                    }`}
-                  >
-                    <CalendarClock className="h-3.5 w-3.5 text-[#8C6239]" />
-                    Lessons{scheduledLessons.length > 0 ? ` (${scheduledLessons.filter((l) => l.status === 'scheduled').length})` : ''}
-                  </button>
+                  {(() => {
+                    const upcomingLessons = scheduledLessons.filter((l) => l.status === 'scheduled').length;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowLessonsPanel((v) => !v);
+                          setShowRatingPanel(false);
+                        }}
+                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                          showLessonsPanel
+                            ? 'border-[#00D68F]/50 bg-[#00D68F]/14 text-[#231B15]'
+                            : 'border-[#E2D8C8] text-[#231B15] hover:bg-[#F3EDE2]'
+                        }`}
+                      >
+                        <CalendarClock className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+                        <span>Lessons</span>
+                        {upcomingLessons > 0 && (
+                          <span className="font-mono-tabular rounded-full bg-[#00D68F] px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#041B16]">
+                            {upcomingLessons}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     onClick={() => {
                       setShowRatingPanel((v) => !v);
                       setShowLessonsPanel(false);
                     }}
-                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                       showRatingPanel
-                        ? 'border-amber-400/60 bg-amber-400/15 text-[#231B15]'
-                        : 'border-[#E2D8C8] text-[#5E5044] hover:bg-[#F3EDE2]'
+                        ? 'border-amber-500/45 bg-amber-500/14 text-[#231B15]'
+                        : 'border-[#E2D8C8] text-[#5E5044] hover:bg-[#F3EDE2] hover:text-[#231B15]'
                     }`}
                   >
-                    <Star className="h-3.5 w-3.5 text-amber-400" />
+                    <Star className="ss-star-color h-3.5 w-3.5" />
                     Rate
                   </button>
                   <button
@@ -464,7 +474,11 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                       <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                         <div
                           className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed sm:max-w-[74%] ${
-                            mine
+                            isVideoSwap
+                              ? mine
+                                ? 'border border-[#00D68F]/30 bg-[#231B15] text-[#FAF7F2]'
+                                : 'border border-[#E2D8C8] bg-[#FFFDF9] text-[#231B15]'
+                              : mine
                               ? 'bg-[#231B15] text-[#FAF7F2]'
                               : 'bg-[#F3EDE2] text-[#231B15]'
                           }`}
@@ -472,16 +486,18 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                           {isVideoSwap && m.videoUrl ? (
                             <div className="space-y-2">
                               {m.swapTopic && (
-                                <p className="text-xs font-semibold opacity-90">{m.swapTopic}</p>
+                                <p className="text-xs font-semibold tracking-tight opacity-95">
+                                  {m.swapTopic}
+                                </p>
                               )}
-                              <div className="overflow-hidden rounded-xl">
+                              <div className="overflow-hidden rounded-xl border border-white/10">
                                 <ProtectedVideoPlayer
                                   src={m.videoUrl}
                                   title={m.swapTopic || m.videoFilename || 'Swap Video'}
                                   compact
                                 />
                               </div>
-                              <p className="text-xs opacity-85">{m.text}</p>
+                              <p className="text-xs leading-relaxed opacity-85">{m.text}</p>
                             </div>
                           ) : (
                             m.text

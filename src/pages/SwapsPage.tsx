@@ -234,9 +234,13 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
                       <button
                         type="button"
                         onClick={() => setRatingSwapId(isRatingOpen ? null : swap.id)}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
+                        className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium transition-colors ${
+                          isRatingOpen
+                            ? 'border-amber-500/45 bg-amber-500/14 text-[#231B15]'
+                            : 'border-[#E2D8C8] text-[#231B15] hover:bg-[#F3EDE2]'
+                        }`}
                       >
-                        <Star className="h-3.5 w-3.5 text-amber-400" />
+                        <Star className="ss-star-color h-3.5 w-3.5" />
                         {isRatingOpen ? 'Hide Rating' : 'Rate'}
                       </button>
                     )}
@@ -285,7 +289,7 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
                 </div>
 
                 {isRatingOpen && (
-                  <div className="mt-5 rounded-xl border border-[#E2D8C8] bg-[#F3EDE2]/45 p-4 md:ml-[60px]">
+                  <div className="mt-5 rounded-2xl border border-[#E2D8C8] bg-[#F3EDE2]/45 p-4 sm:p-5 md:ml-[60px]">
                     <RateTargetPanel
                       targetType="swap"
                       targetId={swap.id}

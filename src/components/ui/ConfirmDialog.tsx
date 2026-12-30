@@ -1,5 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -24,6 +25,8 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  useBodyScrollLock(open, busy ? undefined : onCancel);
+
   if (!open) return null;
 
   const modalContent = (
@@ -31,9 +34,13 @@ export function ConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#231B15]/45 p-4"
+      onClick={busy ? undefined : onCancel}
+      className="ss-modal-overlay"
     >
-      <div className="lg-modal w-full max-w-md p-6">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="lg-modal ss-modal-card max-w-md rounded-[24px] p-6"
+      >
         <h3 id="confirm-dialog-title" className="font-serif-display text-xl font-semibold text-[#231B15]">
           {title}
         </h3>

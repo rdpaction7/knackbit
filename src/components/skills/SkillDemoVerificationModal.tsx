@@ -12,6 +12,7 @@ import {
   type UploadProgressInfo,
 } from '@/src/services/courseFilesService';
 import { submitSkillDemoVerification } from '@/src/services/firestoreService';
+import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 import type { SkillDemoVerification } from '@/src/types';
 
 interface SkillDemoVerificationModalProps {
@@ -62,6 +63,8 @@ export function SkillDemoVerificationModal({
       setReleaseTag('');
     }
   }, [open, existingVerification, profile]);
+
+  useBodyScrollLock(Boolean(open && user), onClose);
 
   if (!open || !user) return null;
 
@@ -135,28 +138,33 @@ export function SkillDemoVerificationModal({
       role="dialog"
       aria-modal="true"
       aria-label="SkillSwapper Demo Verification"
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-[#231B15]/50 sm:items-center sm:p-4"
+      onClick={onClose}
+      className="ss-modal-overlay"
     >
-      <div className="lg-modal relative max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-[28px] p-5 sm:max-h-[90vh] sm:rounded-[28px] sm:p-6">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="lg-modal ss-modal-card max-w-xl rounded-[24px] p-5 sm:p-6"
+      >
         <button
           type="button"
           onClick={onClose}
           aria-label="Close skill verification dialog"
-          className="absolute right-4 top-4 rounded-full p-2 text-[#5E5044] hover:bg-[#F3EDE2]"
+          className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]"
         >
           <X className="h-4 w-4" />
         </button>
 
-        <div className="pr-8">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#8C6239]">
-            SkillSwapper Verification
-          </p>
-          <h2 className="mt-1 font-serif-display text-2xl font-semibold text-[#231B15]">
+        <div className="pr-10">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--brand-mint-ink)]">
+            <Video className="h-3.5 w-3.5" />
+            <span>SkillSwapper Verification</span>
+          </div>
+          <h2 className="mt-1.5 font-serif-display text-xl font-semibold text-[#231B15] sm:text-2xl">
             Upload a Skill Demo Video
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-[#5E5044]">
-            To keep SkillSwap authentic, record a brief 30–90 second clip showing your real craft or teaching process.
-            Your video is stored privately on the server and reviewed only by moderators.
+            Record a brief 30–90 second clip showing your real craft or teaching process.
+            Stored privately on the server and reviewed only by moderators.
           </p>
         </div>
 

@@ -26,6 +26,7 @@ import {
 } from '@/src/components/ui/MemberBadges';
 import { RateTargetPanel, StarRatingBadge } from '@/src/components/ratings/StarRating';
 import { buildRatingSummaryMap, makeRatingTargetKey } from '@/src/lib/ratingsAndQuota';
+import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 import {
   DEFAULT_CATEGORIES,
   SHOWCASE_PROFILES,
@@ -97,6 +98,12 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
     targetOwnerId: string;
     targetLabel: string;
   } | null>(null);
+
+  useBodyScrollLock(Boolean(showAddSkill || swapTarget || ratingTarget), () => {
+    if (ratingTarget) setRatingTarget(null);
+    else if (swapTarget) setSwapTarget(null);
+    else if (showAddSkill) setShowAddSkill(false);
+  });
 
   const loadData = async () => {
     setLoading(true);
@@ -545,7 +552,7 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                                   targetLabel: skill.title,
                                 })
                               }
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#E2D8C8] text-amber-400 transition-colors hover:bg-[#F3EDE2]"
+                              className="ss-star-color inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#E2D8C8] transition-colors hover:bg-[#F3EDE2]"
                             >
                               <Star className="h-3.5 w-3.5" />
                             </button>
@@ -664,7 +671,7 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                           }
                         }}
                         title={badge.roleBadge === 'moderator' ? 'Remove Moderator badge' : 'Grant Moderator badge'}
-                        className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2D8C8] px-3 py-1.5 text-xs font-medium text-indigo-300 transition-colors hover:bg-[#F3EDE2]"
+                        className="ss-role-mod-btn inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors"
                       >
                         <Shield className="h-3.5 w-3.5" />
                         {badge.roleBadge === 'moderator' ? 'Unmod' : 'Mod'}
@@ -683,7 +690,7 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                         }
                         className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2D8C8] px-3 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
                       >
-                        <Star className="h-3.5 w-3.5 text-amber-400" />
+                        <Star className="ss-star-color h-3.5 w-3.5" />
                         Rate
                       </button>
                     )}
@@ -715,20 +722,37 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
       {/* Add Skill Modal */}
       {showAddSkill && (() => {
         const modal = (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end justify-center bg-[#231B15]/50 sm:items-center sm:p-4">
-          <div className="lg-modal relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[24px] p-6 sm:max-h-[90vh] sm:rounded-[24px]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Offer a skill"
+            onClick={() => setShowAddSkill(false)}
+            className="ss-modal-overlay"
+          >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="lg-modal ss-modal-card max-w-lg rounded-[24px] p-5 sm:p-6"
+          >
             <button
               type="button"
               onClick={() => setShowAddSkill(false)}
               aria-label="Close skill dialog"
-              className="absolute right-4 top-4 rounded-full p-2 text-[#5E5044] hover:bg-[#F3EDE2]"
+              className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]"
             >
               <X className="h-4 w-4" />
             </button>
-            <h2 className="text-xl font-semibold tracking-tight text-[#231B15]">Offer a skill</h2>
-            <p className="mt-1 text-xs text-[#5E5044]">
-              Your demo verification is approved. Listings are reviewed briefly before going live.
-            </p>
+            <div className="pr-10">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--brand-mint-ink)]">
+                <Plus className="h-3.5 w-3.5" />
+                <span>Verified Listing</span>
+              </div>
+              <h2 className="mt-1.5 font-serif-display text-xl font-semibold tracking-tight text-[#231B15] sm:text-2xl">
+                Offer a skill
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[#5E5044]">
+                Your demo verification is approved. Listings are reviewed briefly before going live.
+              </p>
+            </div>
             <form onSubmit={handleAddSkill} className="mt-5 space-y-4">
               <div>
                 <label className="block text-xs font-medium text-[#5E5044]">Skill Title</label>
@@ -809,20 +833,37 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
       {/* Propose Swap Modal */}
       {swapTarget && (() => {
         const modal = (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end justify-center bg-[#231B15]/50 sm:items-center sm:p-4">
-          <div className="lg-modal relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[24px] p-6 sm:max-h-[90vh] sm:rounded-[24px]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Propose free swap"
+            onClick={() => setSwapTarget(null)}
+            className="ss-modal-overlay"
+          >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="lg-modal ss-modal-card max-w-md rounded-[24px] p-5 sm:p-6"
+          >
             <button
               type="button"
               onClick={() => setSwapTarget(null)}
               aria-label="Close swap dialog"
-              className="absolute right-4 top-4 rounded-full p-2 text-[#5E5044] hover:bg-[#F3EDE2]"
+              className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]"
             >
               <X className="h-4 w-4" />
             </button>
-            <h2 className="text-xl font-semibold tracking-tight text-[#231B15]">Propose free swap</h2>
-            <p className="mt-1 text-xs text-[#5E5044]">
-              Requesting <span className="font-medium text-[#231B15]">{swapTarget.skill}</span> from {swapTarget.name}.
-            </p>
+            <div className="pr-10">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--brand-mint-ink)]">
+                <Repeat className="h-3.5 w-3.5" />
+                <span>Direct Skill Exchange</span>
+              </div>
+              <h2 className="mt-1.5 font-serif-display text-xl font-semibold tracking-tight text-[#231B15] sm:text-2xl">
+                Propose free swap
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[#5E5044]">
+                Requesting <span className="font-semibold text-[#231B15]">{swapTarget.skill}</span> from {swapTarget.name}.
+              </p>
+            </div>
             <form onSubmit={handleSendSwap} className="mt-5 space-y-4">
               <div>
                 <label className="block text-xs font-medium text-[#5E5044]">Skill You Offer in Exchange</label>
@@ -874,17 +915,27 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
       {/* Rating Modal */}
       {ratingTarget && (() => {
         const modal = (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end justify-center bg-[#231B15]/50 sm:items-center sm:p-4">
-            <div className="lg-modal relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[24px] p-6 sm:max-h-[90vh] sm:rounded-[24px]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Ratings for ${ratingTarget.targetLabel}`}
+            onClick={() => setRatingTarget(null)}
+            className="ss-modal-overlay"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="lg-modal ss-modal-card max-w-md rounded-[24px] p-5 sm:p-6"
+            >
               <button
                 type="button"
                 onClick={() => setRatingTarget(null)}
                 aria-label="Close rating dialog"
-                className="absolute right-4 top-4 rounded-full p-2 text-[#5E5044] hover:bg-[#F3EDE2]"
+                className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]"
               >
                 <X className="h-4 w-4" />
               </button>
-              <RateTargetPanel
+              <div className="pr-8">
+                <RateTargetPanel
                 targetType={ratingTarget.targetType}
                 targetId={ratingTarget.targetId}
                 targetOwnerId={ratingTarget.targetOwnerId}
@@ -897,6 +948,7 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                   });
                 }}
               />
+              </div>
             </div>
           </div>
         );

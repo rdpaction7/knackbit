@@ -321,9 +321,13 @@ export function CertificatePreviewModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Certificate preview: ${certificate.courseTitle}`}
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-[#231B15]/60 sm:items-center sm:p-4 lg:p-6"
+      onClick={onClose}
+      className="ss-modal-overlay"
     >
-      <div className="lg-modal relative flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-[28px] sm:max-h-[92vh] sm:rounded-[28px]">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="lg-modal ss-modal-frame max-w-4xl rounded-[24px]"
+      >
         <div className="flex items-center justify-between gap-3 border-b border-[#E2D8C8] bg-[#FAF7F2] px-4 py-3.5 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             {certificate.revoked ? (

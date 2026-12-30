@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
+import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 
 interface AuthModalProps {
   open: boolean;
@@ -20,6 +22,8 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
   const [displayName, setDisplayName] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useBodyScrollLock(open, onClose);
 
   if (!open) return null;
 
@@ -71,19 +75,23 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
 
 
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-[#231B15]/50 sm:items-center sm:p-4"
+      onClick={onClose}
+      className="ss-modal-overlay"
     >
-      <div className="lg-modal relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[28px] p-6 sm:max-h-[90vh] sm:rounded-[28px] sm:p-8">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="lg-modal ss-modal-card max-w-md rounded-[24px] p-6 sm:p-8"
+      >
         <button
           type="button"
           onClick={onClose}
           aria-label="Close authentication modal"
-          className="absolute right-4 top-4 rounded-full p-2 text-[#5E5044] hover:bg-[#F3EDE2] hover:text-[#231B15]"
+          className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-[#5E5044] hover:bg-[#F3EDE2] hover:text-[#231B15]"
         >
           <X className="h-4 w-4" />
         </button>
@@ -252,4 +260,6 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

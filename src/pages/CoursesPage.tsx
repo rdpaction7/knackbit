@@ -1461,9 +1461,13 @@ function CourseCreatorModal({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-[#231B15]/55 sm:items-center sm:p-6"
+      onClick={onClose}
+      className="ss-modal-overlay"
     >
-      <div className="lg-modal relative max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-t-[28px] p-5 sm:max-h-[90vh] sm:rounded-[28px] sm:p-8">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="lg-modal ss-modal-card max-w-3xl rounded-[24px] p-5 sm:p-8"
+      >
         <button
           type="button"
           onClick={onClose}
