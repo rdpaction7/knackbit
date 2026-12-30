@@ -25,8 +25,6 @@ import { RateTargetPanel, StarRatingBadge } from '@/src/components/ratings/StarR
 import { ScheduledLessonsPanel } from '@/src/components/messages/ScheduledLessonsPanel';
 import {
   buildRatingSummaryMap,
-  computeRemainingSwapSeconds,
-  formatSwapQuotaDuration,
   makeRatingTargetKey,
 } from '@/src/lib/ratingsAndQuota';
 import {
@@ -40,7 +38,6 @@ import {
   subscribeToConversations,
   subscribeToMessages,
   subscribeToMySkillVerification,
-  subscribeToTodayVideoQuota,
   toggleBlockConversation,
 } from '@/src/services/firestoreService';
 import type {
@@ -50,7 +47,6 @@ import type {
   ScheduledVideoLesson,
   SkillDemoVerification,
   VerifiedMember,
-  VideoSwapQuota,
 } from '@/src/types';
 
 interface MessagesPageProps {
@@ -69,7 +65,6 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
   const [badgesMap, setBadgesMap] = useState<Map<string, VerifiedMember>>(new Map());
   const [ratingSummaries, setRatingSummaries] = useState<Map<string, RatingSummary>>(new Map());
   const [myVerification, setMyVerification] = useState<SkillDemoVerification | null>(null);
-  const [todayQuota, setTodayQuota] = useState<VideoSwapQuota | null>(null);
 
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState('');
@@ -94,7 +89,6 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
     if (!user || isDemo) {
       setConversations([]);
       setMyVerification(null);
-      setTodayQuota(null);
       setLoadingThreads(false);
       return;
     }
@@ -111,7 +105,6 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
       () => setLoadingThreads(false)
     );
     const unsubVerif = subscribeToMySkillVerification(user.uid, setMyVerification);
-    const unsubQuota = subscribeToTodayVideoQuota(user.uid, setTodayQuota);
     void Promise.all([listVerifiedMemberBadges(), listPublicRatings()]).then(([badges, ratings]) => {
       setBadgesMap(badges);
       setRatingSummaries(buildRatingSummaryMap(ratings));
@@ -120,7 +113,6 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
     return () => {
       unsubConvs();
       unsubVerif();
-      unsubQuota();
     };
   }, [user?.uid, isDemo]);
 
@@ -191,7 +183,6 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
   const partnerRatingSummary = activeOther
     ? ratingSummaries.get(makeRatingTargetKey('user', activeOther.uid)) || null
     : null;
-  const remainingSwapSec = computeRemainingSwapSeconds(todayQuota);
 
   const filteredConvs = conversations.filter((c) => {
     const other = getOtherInfo(c);
@@ -266,9 +257,6 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
               <h1 className="text-xl font-semibold tracking-[-0.03em] text-[var(--text-espresso)] sm:text-2xl">
                 Messages
               </h1>
-              <span className="font-mono-tabular shrink-0 text-[11px] font-medium text-[var(--text-muted)]">
-                {formatSwapQuotaDuration(remainingSwapSec)} left
-              </span>
             </div>
             <div className="relative mt-3.5">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
@@ -372,7 +360,7 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                     <p className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-[var(--text-muted)]">
                       {bothVerified ? (
                         <span className="truncate font-medium text-[var(--brand-mint-ink)]">
-                          Verified swap pair · Upload &amp; schedule 1–2h/day lessons
+                          Verified swap pair · Upload &amp; schedule one-time lessons
                         </span>
                       ) : (
                         <>
@@ -706,7 +694,6 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
           selfVerified={selfVerified}
           partnerVerified={partnerVerified}
           blocked={Boolean(activeConv.blockedBy)}
-          quota={todayQuota}
           lessons={scheduledLessons}
           onOpenVerification={() => {
             setShowLessonsPanel(false);

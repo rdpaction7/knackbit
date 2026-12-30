@@ -97,14 +97,19 @@ function getVideoServerUrl(endpointPath: string): string {
   return endpointPath;
 }
 
-export function getUploadSizeLimitInfo(): { maxBytes: number; maxMb: number; isCustomServer: boolean } {
+export function getUploadSizeLimitInfo(): {
+  maxBytes: number;
+  maxMb: number;
+  maxLabel: string;
+  isCustomServer: boolean;
+} {
   const cfg = getPrivateCourseConfig();
   const skillCfg = getSkillSwapConfig();
   const isCustomServer =
     (isConfiguredValue(cfg.vercelApiBaseUrl) && /^https?:\/\//i.test(cfg.vercelApiBaseUrl.trim())) ||
     (isConfiguredValue(skillCfg.renderServerUrl) && /^https?:\/\//i.test(skillCfg.renderServerUrl.trim()));
 
-  return { maxBytes: 100 * 1024 * 1024, maxMb: 100, isCustomServer };
+  return { maxBytes: 5 * 1024 * 1024 * 1024, maxMb: 5120, maxLabel: '5 GB', isCustomServer };
 }
 
 export interface UploadProgressInfo {

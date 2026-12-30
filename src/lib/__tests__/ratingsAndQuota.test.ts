@@ -12,7 +12,7 @@ import {
   summarizeRatings,
 } from '../ratingsAndQuota.ts';
 
-test('clampDailyVideoLimitSeconds enforces 1h–2h daily bounds', () => {
+test('clampDailyVideoLimitSeconds enforces minimum floor up to 24h', () => {
   assert.equal(clampDailyVideoLimitSeconds(0), MIN_DAILY_VIDEO_SWAP_SECONDS);
   assert.equal(clampDailyVideoLimitSeconds(1800), MIN_DAILY_VIDEO_SWAP_SECONDS);
   assert.equal(clampDailyVideoLimitSeconds(3600), 3600);
@@ -34,7 +34,7 @@ test('computeRemainingSwapSeconds returns clamped remaining time', () => {
   );
   assert.equal(
     computeRemainingSwapSeconds({ dailyLimitSeconds: 99999, secondsUsed: 3600 }),
-    3600
+    82800
   );
 });
 

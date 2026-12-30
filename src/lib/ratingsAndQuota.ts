@@ -1,13 +1,14 @@
 import type { Rating, RatingSummary, RatingTargetType, VideoSwapQuota } from '@/src/types';
 
-export const MIN_DAILY_VIDEO_SWAP_SECONDS = 3600; // 1 hour / day
-export const MAX_DAILY_VIDEO_SWAP_SECONDS = 7200; // 2 hours / day
-export const DEFAULT_DAILY_VIDEO_SWAP_SECONDS = 3600;
+export const MIN_DAILY_VIDEO_SWAP_SECONDS = 3600;
+export const MAX_DAILY_VIDEO_SWAP_SECONDS = 86400; // 24 hours / day (no 1-2h restriction)
+export const DEFAULT_DAILY_VIDEO_SWAP_SECONDS = 86400;
 
 export const DAILY_VIDEO_SWAP_PRESETS = [
   { seconds: 3600, label: '1h / day' },
   { seconds: 5400, label: '1.5h / day' },
   { seconds: 7200, label: '2h / day' },
+  { seconds: 86400, label: 'Unlimited' },
 ] as const;
 
 export function getTodayUtcDateKey(now = new Date()): string {

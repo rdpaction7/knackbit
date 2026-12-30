@@ -28,16 +28,10 @@ import {
   createScheduledVideoLesson,
   markScheduledVideoLessonPlayed,
   respondToScheduledVideoLesson,
-  updateDailyVideoSwapLimit,
   updateScheduledVideoLessonStatus,
 } from '@/src/services/firestoreService';
-import {
-  computeRemainingSwapSeconds,
-  DAILY_VIDEO_SWAP_PRESETS,
-  formatSwapQuotaDuration,
-  getTodayUtcDateKey,
-} from '@/src/lib/ratingsAndQuota';
-import type { ScheduledVideoLesson, VideoSwapQuota } from '@/src/types';
+import { getTodayUtcDateKey } from '@/src/lib/ratingsAndQuota';
+import type { ScheduledVideoLesson } from '@/src/types';
 
 interface ScheduledLessonsPanelProps {
   open: boolean;
@@ -50,7 +44,6 @@ interface ScheduledLessonsPanelProps {
   selfVerified: boolean;
   partnerVerified: boolean;
   blocked: boolean;
-  quota: VideoSwapQuota | null;
   lessons: ScheduledVideoLesson[];
   onOpenVerification?: () => void;
   onClose: () => void;
@@ -100,7 +93,6 @@ export function ScheduledLessonsPanel({
   selfVerified,
   partnerVerified,
   blocked,
-  quota,
   lessons,
   onOpenVerification,
   onClose,
@@ -126,7 +118,6 @@ export function ScheduledLessonsPanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [saving, setSaving] = useState(false);
-  const [updatingLimit, setUpdatingLimit] = useState(false);
   const [busyLessonId, setBusyLessonId] = useState<string | null>(null);
   const [activePlaybackLessonId, setActivePlaybackLessonId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -151,17 +142,12 @@ export function ScheduledLessonsPanel({
   );
 
   const windowError = useMemo(() => {
-    if (computedDurationMinutes < 15 || computedDurationMinutes > 120) {
-      return 'End time must be 15 to 120 minutes after start time.';
+    if (computedDurationMinutes < 1 || computedDurationMinutes > 1440) {
+      return 'End time must be 1 minute to 24 hours after start time.';
     }
     return '';
   }, [computedDurationMinutes]);
 
-  const remainingSeconds = computeRemainingSwapSeconds(quota);
-  const dailyLimitSeconds = quota?.dailyLimitSeconds ?? 3600;
-  const usedSeconds = quota?.secondsUsed ?? 0;
-  const usedPct = Math.min(100, Math.round((usedSeconds / Math.max(1, dailyLimitSeconds)) * 100));
-  const quotaNearFull = usedPct >= 85;
   const upcomingCount = lessons.filter(
     (l) => l.status === 'scheduled' || l.status === 'pending_acceptance'
   ).length;
@@ -189,7 +175,7 @@ export function ScheduledLessonsPanel({
 
   const handleStartTimeChange = (nextStart: string) => {
     const prevDur =
-      computedDurationMinutes >= 15 && computedDurationMinutes <= 120 ? computedDurationMinutes : 60;
+      computedDurationMinutes >= 1 && computedDurationMinutes <= 1440 ? computedDurationMinutes : 60;
     setStartTime(nextStart);
     const parsed = parseTimeMinutes(nextStart);
     if (parsed !== null) {
@@ -202,7 +188,7 @@ export function ScheduledLessonsPanel({
     e.target.value = '';
     if (!file) return;
     if (file.size > sizeInfo.maxBytes) {
-      showToast(`Lesson video must be under ${sizeInfo.maxMb} MB.`, 'error');
+      showToast(`Lesson video must be under ${sizeInfo.maxLabel}.`, 'error');
       return;
     }
     setUploadingVideo(true);
@@ -228,21 +214,6 @@ export function ScheduledLessonsPanel({
     }
   };
 
-  const handleLimitChange = async (seconds: number) => {
-    setUpdatingLimit(true);
-    try {
-      await updateDailyVideoSwapLimit(myUid, seconds);
-      showToast(
-        `Daily video swap allowance set to ${Math.round((seconds / 3600) * 10) / 10}h/day.`,
-        'success'
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not update daily allowance.', 'error');
-    } finally {
-      setUpdatingLimit(false);
-    }
-  };
-
   const handleSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bothVerified || blocked || saving || uploadingVideo) return;
@@ -252,13 +223,6 @@ export function ScheduledLessonsPanel({
     }
     if (!uploadedVideo) {
       showToast('Please upload your lesson video before sending the invite.', 'error');
-      return;
-    }
-    if (scheduledDate === getTodayUtcDateKey() && computedDurationMinutes * 60 > remainingSeconds) {
-      showToast(
-        `You only have ${formatSwapQuotaDuration(remainingSeconds)} left today. Raise your allowance up to 2h/day or pick a shorter slot.`,
-        'error'
-      );
       return;
     }
     setSaving(true);
@@ -328,7 +292,7 @@ export function ScheduledLessonsPanel({
       }
       showToast(
         nextStatus === 'completed'
-          ? `Lesson completed (${lesson.durationMinutes} min logged to daily quota).`
+          ? `Lesson marked completed (${lesson.durationMinutes} min).`
           : 'Lesson cancelled.',
         nextStatus === 'completed' ? 'success' : 'info'
       );
@@ -365,7 +329,7 @@ export function ScheduledLessonsPanel({
                 Scheduled Video Lessons
               </h2>
               <p className="font-mono-tabular truncate text-[11px] text-[var(--text-muted)]">
-                {upcomingCount} active · {formatSwapQuotaDuration(remainingSeconds)} left today
+                {upcomingCount} active · Runs once
               </p>
             </div>
           </div>
@@ -394,58 +358,6 @@ export function ScheduledLessonsPanel({
 
         {/* Scrollable Modal Body */}
         <div className="min-w-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 text-xs sm:px-6">
-          {/* Daily 1-2h Quota Card */}
-          <div className="min-w-0 rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-3.5">
-            <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="text-xs font-semibold text-[var(--text-espresso)]">
-                    Daily Video Swap Allowance
-                  </span>
-                  <span className="font-mono-tabular text-[11px] text-[var(--text-umber)]">
-                    <strong className="text-[var(--text-espresso)]">
-                      {formatSwapQuotaDuration(usedSeconds)}
-                    </strong>
-                    {' / '}
-                    {formatSwapQuotaDuration(dailyLimitSeconds)} used
-                  </span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--lg-border)]">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      quotaNearFull ? 'bg-[#FF5A36]' : 'bg-[#00D68F]'
-                    }`}
-                    style={{ width: `${usedPct}%` }}
-                  />
-                </div>
-              </div>
-
-              <div
-                className="ss-segmented-track shrink-0 self-start sm:self-center"
-                role="group"
-                aria-label="Set daily video swap limit"
-              >
-                {DAILY_VIDEO_SWAP_PRESETS.map((preset) => {
-                  const active = dailyLimitSeconds === preset.seconds;
-                  return (
-                    <button
-                      key={preset.seconds}
-                      type="button"
-                      disabled={updatingLimit}
-                      aria-pressed={active}
-                      onClick={() => void handleLimitChange(preset.seconds)}
-                      className={`ss-segmented-item font-mono-tabular disabled:opacity-50 ${
-                        active ? 'ss-segmented-item-active' : ''
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
           {!bothVerified ? (
             <div className="rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface)] p-4">
               <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -592,7 +504,7 @@ export function ScheduledLessonsPanel({
                     {/* Private Lesson Video Upload (replaces external links) */}
                     <div className="min-w-0 sm:col-span-2">
                       <label className="mb-1.5 block text-[11px] font-medium text-[var(--text-umber)]">
-                        Lesson Video File (MP4 / WebM / MOV, max {sizeInfo.maxMb} MB)
+                        Lesson Video File (MP4 / WebM / MOV, max {sizeInfo.maxLabel})
                       </label>
                       <input
                         ref={fileInputRef}

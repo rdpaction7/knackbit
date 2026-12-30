@@ -533,7 +533,7 @@
     },
     "VideoSwapQuota": {
       "title": "VideoSwapQuota",
-      "description": "Per-user daily (1 to 2 hours/day) message video swap usage quota tracker.",
+      "description": "Per-user daily video swap usage tracker.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -566,7 +566,7 @@
     },
     "ScheduledVideoLesson": {
       "title": "ScheduledVideoLesson",
-      "description": "Verified-only scheduled video lesson inside a direct message conversation tracked against the daily 1-2h swap quota.",
+      "description": "Verified-only scheduled one-time video lesson inside a direct message conversation.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -742,7 +742,7 @@
     },
     "/scheduledVideoLessons/{lessonId}": {
       "schema": { "$ref": "#/entities/ScheduledVideoLesson" },
-      "description": "Scheduled 1-2h/day video lessons between verified swap partners inside a DM thread."
+      "description": "Scheduled one-time video lessons between verified swap partners inside a DM thread."
     },
     "/platformSettings/{settingId}": {
       "schema": { "$ref": "#/entities/VideoServerSetting" },

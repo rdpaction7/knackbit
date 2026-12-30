@@ -5237,7 +5237,7 @@ export function computeScheduledLessonWindowMs(
   const [hh, mm] = startTime.split(':').map((n) => Number(n));
   const startDt = new Date(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0, 0);
   const startsAtMs = startDt.getTime();
-  const safeDur = Math.max(15, Math.min(120, Math.round(Number(durationMinutes || 60))));
+  const safeDur = Math.max(1, Math.min(1440, Math.round(Number(durationMinutes || 60))));
   const endsAtMs = startsAtMs + safeDur * 60_000;
   const endDt = new Date(endsAtMs);
   const endTimeLabel = `${String(endDt.getHours()).padStart(2, '0')}:${String(endDt.getMinutes()).padStart(2, '0')}`;
@@ -5270,7 +5270,7 @@ export async function createScheduledVideoLesson(params: {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(params.startTime)) {
     throw new Error('Please choose a valid start time.');
   }
-  const durationMinutes = Math.max(15, Math.min(120, Math.round(Number(params.durationMinutes || 60))));
+  const durationMinutes = Math.max(1, Math.min(1440, Math.round(Number(params.durationMinutes || 60))));
   const cleanVideoUrl = clampStr(params.videoUrl || '', 1000);
   const cleanVideoKey = clampStr(params.videoKey || '', 300);
   const cleanVideoFilename = clampStr(params.videoFilename || 'lesson.mp4', 255);
@@ -5456,7 +5456,7 @@ export async function updateScheduledVideoLessonStatus(params: {
     if (params.lesson.status !== 'completed' && params.nextStatus === 'completed') {
       await recordSwapVideoUsage(
         params.actorUid,
-        Math.max(15, Math.min(120, Math.round(params.lesson.durationMinutes))) * 60,
+        Math.max(1, Math.min(1440, Math.round(params.lesson.durationMinutes))) * 60,
         1
       );
     }

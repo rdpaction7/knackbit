@@ -386,7 +386,7 @@ export function CourseFilesManager({
           </div>
           <p className="mt-1 text-xs leading-relaxed text-[var(--text-umber)]">
             {mode === 'creator'
-              ? `ZIPs, PDFs, audio, or videos (${sizeLimitInfo.maxMb} MB max). Protected behind enrollment verification.`
+              ? `ZIPs, PDFs, audio, or videos (${sizeLimitInfo.maxLabel} max). Protected behind enrollment verification.`
               : effectiveCanDownload
               ? 'Preview or download protected course ZIPs, PDFs, and videos.'
               : 'Purchase or enroll in this course to unlock private downloads.'}

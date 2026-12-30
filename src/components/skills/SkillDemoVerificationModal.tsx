@@ -234,7 +234,7 @@ export function SkillDemoVerificationModal({
                 Demo video
               </label>
               <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                Max {uploadLimit.maxMb} MB · MP4 / WebM / MOV
+                Max {uploadLimit.maxLabel} · MP4 / WebM / MOV
               </span>
             </div>
 
