@@ -7,7 +7,9 @@ import {
   Plus,
   Repeat,
   Search,
+  Shield,
   ShieldAlert,
+  Star,
   Trash2,
   Video,
   X,
@@ -17,6 +19,13 @@ import { navigateSpaLink } from '@/src/lib/appRoutes';
 import { useToast } from '@/src/components/ui/Toast';
 import { SkillDemoVerificationModal } from '@/src/components/skills/SkillDemoVerificationModal';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
+import {
+  MemberNameBadges,
+  MemberRoleBioTags,
+  resolveMemberBadgeState,
+} from '@/src/components/ui/MemberBadges';
+import { RateTargetPanel, StarRatingBadge } from '@/src/components/ratings/StarRating';
+import { buildRatingSummaryMap, makeRatingTargetKey } from '@/src/lib/ratingsAndQuota';
 import {
   DEFAULT_CATEGORIES,
   SHOWCASE_PROFILES,
@@ -30,14 +39,20 @@ import {
   listApprovedSkills,
   listCategories,
   listPublicProfiles,
+  listPublicRatings,
+  listVerifiedMemberBadges,
+  setMemberRoleBadge,
   subscribeToMySkillVerification,
 } from '@/src/services/firestoreService';
 import type {
   PublicProfile,
+  RatingSummary,
+  RatingTargetType,
   SkillCategory,
   SkillDemoVerification,
   SkillLevel,
   SkillListing,
+  VerifiedMember,
 } from '@/src/types';
 
 interface DiscoverPageProps {
@@ -52,6 +67,8 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
   const [skills, setSkills] = useState<SkillListing[]>([]);
   const [profiles, setProfiles] = useState<PublicProfile[]>([]);
   const [categories, setCategories] = useState<SkillCategory[]>([]);
+  const [badgesMap, setBadgesMap] = useState<Map<string, VerifiedMember>>(new Map());
+  const [ratingSummaries, setRatingSummaries] = useState<Map<string, RatingSummary>>(new Map());
   const [myVerification, setMyVerification] = useState<SkillDemoVerification | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -73,17 +90,29 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
   const [swapNote, setSwapNote] = useState('');
   const [submittingSwap, setSubmittingSwap] = useState(false);
 
+  // Rating Modal
+  const [ratingTarget, setRatingTarget] = useState<{
+    targetType: RatingTargetType;
+    targetId: string;
+    targetOwnerId: string;
+    targetLabel: string;
+  } | null>(null);
+
   const loadData = async () => {
     setLoading(true);
     try {
-      const [sList, pList, cList] = await Promise.all([
+      const [sList, pList, cList, badges, ratings] = await Promise.all([
         listApprovedSkills(user?.uid),
         listPublicProfiles(),
         listCategories(),
+        listVerifiedMemberBadges(),
+        listPublicRatings(),
       ]);
       setSkills(sList);
       setProfiles(pList);
       setCategories(cList);
+      setBadgesMap(badges);
+      setRatingSummaries(buildRatingSummaryMap(ratings));
     } catch {
       setSkills([]);
       setProfiles([]);
@@ -442,23 +471,29 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
           <div className="mt-10 grid grid-cols-1 gap-x-10 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
             {filteredSkills.map((skill) => {
               const isOwn = user?.uid === skill.ownerId;
+              const isShowcase = skill.ownerId.startsWith('showcase-') || skill.id.startsWith('showcase-');
+              const ownerBadge = resolveMemberBadgeState(badgesMap.get(skill.ownerId));
+              const skillRating = ratingSummaries.get(makeRatingTargetKey('skill', skill.id)) || null;
               return (
                 <article
                   key={skill.id}
                   className="flex flex-col justify-between border-t border-[#E2D8C8] pt-6"
                 >
                   <div>
-                    <p className="text-xs text-[#847566]">
-                      <span>{skill.category}</span>
-                      <span aria-hidden="true"> · </span>
-                      <span>{skill.level}</span>
-                      {skill.status !== 'approved' && (
-                        <>
-                          <span aria-hidden="true"> · </span>
-                          <span className="font-medium text-[#8C6239]">{skill.status}</span>
-                        </>
-                      )}
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#847566]">
+                      <p>
+                        <span>{skill.category}</span>
+                        <span aria-hidden="true"> · </span>
+                        <span>{skill.level}</span>
+                        {skill.status !== 'approved' && (
+                          <>
+                            <span aria-hidden="true"> · </span>
+                            <span className="font-medium text-[#8C6239]">{skill.status}</span>
+                          </>
+                        )}
+                      </p>
+                      <StarRatingBadge summary={skillRating} />
+                    </div>
                     <h2 className="mt-2 text-lg font-semibold leading-snug tracking-tight text-[#231B15]">
                       {skill.title}
                     </h2>
@@ -476,9 +511,13 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                         interactive={false}
                       />
                       <span className="truncate">{skill.ownerName}</span>
+                      <MemberNameBadges
+                        roleBadge={ownerBadge.roleBadge}
+                        isVerified={ownerBadge.isVerified}
+                      />
                     </span>
 
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       {isOwn ? (
                         <button
                           type="button"
@@ -494,6 +533,23 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                         </button>
                       ) : (
                         <>
+                          {!isShowcase && (
+                            <button
+                              type="button"
+                              aria-label={`Rate ${skill.title}`}
+                              onClick={() =>
+                                setRatingTarget({
+                                  targetType: 'skill',
+                                  targetId: skill.id,
+                                  targetOwnerId: skill.ownerId,
+                                  targetLabel: skill.title,
+                                })
+                              }
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#E2D8C8] text-amber-400 transition-colors hover:bg-[#F3EDE2]"
+                            >
+                              <Star className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleMessageUser(skill.ownerId, skill.ownerName)}
@@ -523,62 +579,129 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
         )
       ) : (
         <div className="mt-6 divide-y divide-[#E2D8C8] border-b border-[#E2D8C8]">
-          {filteredProfiles.map((member) => (
-            <article
-              key={member.uid}
-              className="grid grid-cols-1 items-center gap-5 py-7 md:grid-cols-12"
-            >
-              <div className="flex items-center gap-4 md:col-span-4">
-                <MemberAvatar
-                  name={member.displayName}
-                  seed={member.uid}
-                  src={member.avatarUrl}
-                  size={52}
-                  className="border border-[#E2D8C8]"
-                />
-                <div className="min-w-0">
-                  <h2 className="truncate text-base font-semibold tracking-tight text-[#231B15]">
-                    {member.displayName}
-                  </h2>
-                  <p className="truncate text-xs text-[#847566]">
-                    @{member.username}
-                    {member.location ? ` · ${member.location}` : ''}
-                  </p>
+          {filteredProfiles.map((member) => {
+            const isShowcaseMember = member.uid.startsWith('showcase-');
+            const badge = resolveMemberBadgeState(badgesMap.get(member.uid));
+            const memberRating = ratingSummaries.get(makeRatingTargetKey('user', member.uid)) || null;
+            const canToggleMod =
+              isAdmin &&
+              !isShowcaseMember &&
+              badge.roleBadge !== 'owner' &&
+              badge.roleBadge !== 'admin' &&
+              member.uid !== user?.uid;
+            return (
+              <article
+                key={member.uid}
+                className="grid grid-cols-1 items-center gap-5 py-7 md:grid-cols-12"
+              >
+                <div className="flex items-start gap-4 md:col-span-5">
+                  <MemberAvatar
+                    name={member.displayName}
+                    seed={member.uid}
+                    src={member.avatarUrl}
+                    size={52}
+                    className="shrink-0 border border-[#E2D8C8]"
+                  />
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h2 className="truncate text-base font-semibold tracking-tight text-[#231B15]">
+                        {member.displayName}
+                      </h2>
+                      <MemberNameBadges
+                        roleBadge={badge.roleBadge}
+                        isVerified={badge.isVerified}
+                      />
+                      <StarRatingBadge summary={memberRating} />
+                    </div>
+                    <p className="truncate text-xs text-[#847566]">
+                      @{member.username}
+                      {member.location ? ` · ${member.location}` : ''}
+                    </p>
+                    <MemberRoleBioTags
+                      roleBadge={badge.roleBadge}
+                      isVerified={badge.isVerified}
+                      className="pt-0.5"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 md:col-span-6">
-                <div>
-                  <span className="font-semibold text-[var(--brand-mint-ink)]">Teaches</span>
-                  <p className="mt-0.5 text-sm font-medium text-[#231B15]">
-                    {member.skillsOffered.length > 0 ? member.skillsOffered.slice(0, 3).join(', ') : 'Exploring offerings'}
-                  </p>
+                <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 md:col-span-4">
+                  <div>
+                    <span className="font-semibold text-[var(--brand-mint-ink)]">Teaches</span>
+                    <p className="mt-0.5 text-sm font-medium text-[#231B15]">
+                      {member.skillsOffered.length > 0 ? member.skillsOffered.slice(0, 3).join(', ') : 'Exploring offerings'}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-[var(--brand-coral-ink)]">Wants</span>
+                    <p className="mt-0.5 text-sm font-medium text-[#5E5044]">
+                      {member.skillsWanted.length > 0 ? member.skillsWanted.slice(0, 3).join(', ') : 'Open to ideas'}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <span className="font-semibold text-[var(--brand-coral-ink)]">Wants</span>
-                  <p className="mt-0.5 text-sm font-medium text-[#5E5044]">
-                    {member.skillsWanted.length > 0 ? member.skillsWanted.slice(0, 3).join(', ') : 'Open to ideas'}
-                  </p>
-                </div>
-              </div>
 
-              <div className="flex items-center justify-between gap-3 md:col-span-2 md:justify-end">
-                <span className="font-mono-tabular text-xs text-[#847566] md:hidden">
-                  {member.league} · {member.swapsCompleted} swaps
-                </span>
-                {user?.uid !== member.uid && (
-                  <button
-                    type="button"
-                    onClick={() => handleMessageUser(member.uid, member.displayName)}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
-                  >
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    Message
-                  </button>
-                )}
-              </div>
-            </article>
-          ))}
+                <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-3 md:justify-end">
+                  <span className="font-mono-tabular text-xs text-[#847566] md:hidden">
+                    {member.league} · {member.swapsCompleted} swaps
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {canToggleMod && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const nextRole = badge.roleBadge === 'moderator' ? 'member' : 'moderator';
+                          try {
+                            await setMemberRoleBadge(member.uid, nextRole);
+                            showToast(
+                              nextRole === 'moderator'
+                                ? `${member.displayName} assigned Moderator badge.`
+                                : `${member.displayName} Moderator badge removed.`,
+                              'success'
+                            );
+                            await loadData();
+                          } catch (err) {
+                            showToast(err instanceof Error ? err.message : 'Unable to update role badge.', 'error');
+                          }
+                        }}
+                        title={badge.roleBadge === 'moderator' ? 'Remove Moderator badge' : 'Grant Moderator badge'}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2D8C8] px-3 py-1.5 text-xs font-medium text-indigo-300 transition-colors hover:bg-[#F3EDE2]"
+                      >
+                        <Shield className="h-3.5 w-3.5" />
+                        {badge.roleBadge === 'moderator' ? 'Unmod' : 'Mod'}
+                      </button>
+                    )}
+                    {user?.uid !== member.uid && !isShowcaseMember && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRatingTarget({
+                            targetType: 'user',
+                            targetId: member.uid,
+                            targetOwnerId: member.uid,
+                            targetLabel: member.displayName,
+                          })
+                        }
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2D8C8] px-3 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
+                      >
+                        <Star className="h-3.5 w-3.5 text-amber-400" />
+                        Rate
+                      </button>
+                    )}
+                    {user?.uid !== member.uid && (
+                      <button
+                        type="button"
+                        onClick={() => handleMessageUser(member.uid, member.displayName)}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        Message
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -744,6 +867,38 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
             </form>
           </div>
         </div>
+        );
+        return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
+      })()}
+
+      {/* Rating Modal */}
+      {ratingTarget && (() => {
+        const modal = (
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end justify-center bg-[#231B15]/50 sm:items-center sm:p-4">
+            <div className="lg-modal relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[24px] p-6 sm:max-h-[90vh] sm:rounded-[24px]">
+              <button
+                type="button"
+                onClick={() => setRatingTarget(null)}
+                aria-label="Close rating dialog"
+                className="absolute right-4 top-4 rounded-full p-2 text-[#5E5044] hover:bg-[#F3EDE2]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              <RateTargetPanel
+                targetType={ratingTarget.targetType}
+                targetId={ratingTarget.targetId}
+                targetOwnerId={ratingTarget.targetOwnerId}
+                targetLabel={ratingTarget.targetLabel}
+                onUpdated={(summary) => {
+                  setRatingSummaries((prev) => {
+                    const next = new Map(prev);
+                    next.set(makeRatingTargetKey(ratingTarget.targetType, ratingTarget.targetId), summary);
+                    return next;
+                  });
+                }}
+              />
+            </div>
+          </div>
         );
         return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
       })()}

@@ -637,8 +637,9 @@ async function runParallelMultipartUpload(params: {
  * Never falls back to legacy Releases storage for videos.
  */
 async function uploadVideoToServer(params: {
-  purpose: 'skill_demo' | 'course_file';
+  purpose: 'skill_demo' | 'course_file' | 'swap_video';
   courseId?: string;
+  conversationId?: string;
   file: Blob;
   filename: string;
   onProgress?: (pct: number) => void;
@@ -659,6 +660,7 @@ async function uploadVideoToServer(params: {
           action: 'init',
           purpose: params.purpose,
           courseId: params.courseId || undefined,
+          conversationId: params.conversationId || undefined,
           filename: params.filename,
           contentType,
           size: params.file.size,
@@ -711,6 +713,7 @@ async function uploadVideoToServer(params: {
     body: JSON.stringify({
       purpose: params.purpose,
       courseId: params.courseId || undefined,
+      conversationId: params.conversationId || undefined,
       filename: params.filename,
       contentType,
       size: params.file.size,
@@ -1010,6 +1013,43 @@ export async function uploadSkillDemoVideo(
   const videoResult = await uploadVideoToServer({
     purpose: 'skill_demo',
     courseId: `skill_demo_${uid}`,
+    file,
+    filename,
+    onProgress,
+    onProgressDetail,
+  });
+  const nowIso = new Date().toISOString();
+  return {
+    id: Date.now(),
+    name: videoResult.key,
+    displayName: videoResult.filename,
+    size: videoResult.size,
+    contentType: videoResult.contentType,
+    kind: 'video',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    releaseTag: 'server',
+    url: videoResult.accessUrl,
+  };
+}
+
+export async function uploadMessageSwapVideo(
+  conversationId: string,
+  file: File,
+  onProgress?: (pct: number) => void,
+  onProgressDetail?: (info: UploadProgressInfo) => void
+): Promise<CoursePrivateFileSummary> {
+  if (!/\.(mp4|webm|mov|m4v|mkv)$/i.test(file.name || '')) {
+    throw new CourseFilesApiError(
+      400,
+      'Swap video must be an MP4, WebM, MOV, M4V, or MKV file.',
+      'INVALID_VIDEO_TYPE'
+    );
+  }
+  const filename = file.name || `swap_video_${Date.now()}.mp4`;
+  const videoResult = await uploadVideoToServer({
+    purpose: 'swap_video',
+    conversationId,
     file,
     filename,
     onProgress,

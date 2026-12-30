@@ -30,6 +30,11 @@ import {
   type SuspendedUsersSyncResult,
 } from '@/src/services/suspendedUsersService';
 import { uploadCertificateImageToSkillswpa } from '@/src/services/courseFilesService';
+import {
+  clampDailyVideoLimitSeconds,
+  DEFAULT_DAILY_VIDEO_SWAP_SECONDS,
+  getTodayUtcDateKey,
+} from '@/src/lib/ratingsAndQuota';
 import type {
   AdminAuditLog,
   AnnouncementDraft,
@@ -54,10 +59,15 @@ import type {
   Enrollment,
   LessonAsset,
   LessonContentType,
+  MemberRoleBadge,
   ModerationStatus,
   PlatformBroadcast,
   PublicProfile,
+  Rating,
+  RatingTargetType,
   Report,
+  ScheduledVideoLesson,
+  ScheduledVideoLessonStatus,
   SkillCategory,
   SkillDemoVerification,
   SkillLevel,
@@ -67,6 +77,8 @@ import type {
   SwapRequest,
   SwapStatus,
   UserAccount,
+  VerifiedMember,
+  VideoSwapQuota,
   Wallet,
 } from '@/src/types';
 import {
@@ -4520,15 +4532,27 @@ export async function adminReviewSkillVerification(
   const firestore = requireDb();
   const cleanNote = clampStr(reviewNote, 300);
   try {
-    await updateDoc(doc(firestore, 'skillVerifications', targetUid), {
+    const batch = writeBatch(firestore);
+    batch.update(doc(firestore, 'skillVerifications', targetUid), {
       status: decision,
       reviewNote: cleanNote,
       reviewedBy: clampStr(adminUid, 128),
       updatedAt: serverTimestamp(),
     });
 
+    const existingBadgeSnap = await getDoc(doc(firestore, 'verifiedMembers', targetUid)).catch(() => null);
+    const existingRoleBadge = existingBadgeSnap?.exists()
+      ? (existingBadgeSnap.data() as VerifiedMember).roleBadge
+      : undefined;
+    batch.set(doc(firestore, 'verifiedMembers', targetUid), {
+      uid: targetUid,
+      verified: decision === 'approved',
+      ...(existingRoleBadge ? { roleBadge: existingRoleBadge } : {}),
+      updatedAt: serverTimestamp(),
+    });
+
     const notifId = makeId('notif');
-    await setDoc(doc(firestore, 'notifications', notifId), {
+    batch.set(doc(firestore, 'notifications', notifId), {
       id: notifId,
       userId: targetUid,
       type: 'system',
@@ -4538,14 +4562,603 @@ export async function adminReviewSkillVerification(
           : 'Skill Demo Needs Revision',
       body:
         decision === 'approved'
-          ? 'Your skill demo video was approved by moderators. You can now publish skills on Discover.'
-          : cleanNote || 'Moderators asked for a clearer demo video before unlocking skill listings.',
+          ? 'Your skill demo video was approved by moderators. You can now swap videos in Messages and publish skills.'
+          : cleanNote || 'Moderators asked for a clearer demo video before unlocking verification.',
       read: false,
       relatedId: targetUid,
       createdAt: serverTimestamp(),
     });
+
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `skillVerifications/${targetUid}`);
   }
 }
+
+// -----------------------------------------------------------------------------
+// Public Verification Badges (Non-PII) for Verified-Only Message Swapping
+// -----------------------------------------------------------------------------
+
+export async function getVerifiedMemberStatus(uid: string): Promise<boolean> {
+  if (!uid || !db) return false;
+  try {
+    const snap = await getDoc(doc(db, 'verifiedMembers', uid));
+    if (snap.exists()) {
+      return Boolean((snap.data() as VerifiedMember).verified);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function listVerifiedMemberBadges(): Promise<Map<string, VerifiedMember>> {
+  if (!db) return new Map();
+  try {
+    const snap = await getDocs(query(collection(db, 'verifiedMembers'), limit(100)));
+    const out = new Map<string, VerifiedMember>();
+    for (const d of snap.docs) {
+      const data = d.data() as VerifiedMember;
+      if (data.uid) out.set(data.uid, data);
+    }
+    return out;
+  } catch {
+    return new Map();
+  }
+}
+
+export async function listVerifiedMemberIds(): Promise<Set<string>> {
+  const badges = await listVerifiedMemberBadges();
+  const out = new Set<string>();
+  for (const [uid, badge] of badges.entries()) {
+    if (badge.verified) out.add(uid);
+  }
+  return out;
+}
+
+export async function syncMyVerifiedBadge(
+  uid: string,
+  hasPrivilegedRole = false,
+  roles?: { isOwner?: boolean; isAdmin?: boolean }
+): Promise<boolean> {
+  if (!uid || !db) return false;
+  try {
+    let shouldBeVerified = hasPrivilegedRole;
+    if (!shouldBeVerified) {
+      const demo = await getMySkillVerification(uid);
+      if (demo?.status === 'approved') {
+        shouldBeVerified = true;
+      }
+    }
+
+    const ref = doc(db, 'verifiedMembers', uid);
+    const existingSnap = await getDoc(ref);
+    const existingData = existingSnap.exists() ? (existingSnap.data() as VerifiedMember) : null;
+    const currentFlag = existingData ? Boolean(existingData.verified) : null;
+    const currentRole: MemberRoleBadge | undefined = existingData?.roleBadge;
+
+    const desiredRole: MemberRoleBadge = roles?.isOwner
+      ? 'owner'
+      : roles?.isAdmin
+      ? 'admin'
+      : currentRole === 'moderator'
+      ? 'moderator'
+      : 'member';
+
+    if (currentFlag === shouldBeVerified && currentRole === desiredRole) {
+      return shouldBeVerified;
+    }
+
+    if (!shouldBeVerified && currentFlag === null && desiredRole === 'member') {
+      return false;
+    }
+
+    await setDoc(ref, {
+      uid,
+      verified: shouldBeVerified,
+      roleBadge: desiredRole,
+      updatedAt: serverTimestamp(),
+    });
+    return shouldBeVerified;
+  } catch {
+    return hasPrivilegedRole;
+  }
+}
+
+export async function setMemberRoleBadge(
+  targetUid: string,
+  roleBadge: 'moderator' | 'member'
+): Promise<void> {
+  const firestore = requireDb();
+  const ref = doc(firestore, 'verifiedMembers', targetUid);
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        roleBadge,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        uid: targetUid,
+        verified: false,
+        roleBadge,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `verifiedMembers/${targetUid}`);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Message Video Swap System (1-2 hrs/day Quota + Verified-Only Exchange)
+// -----------------------------------------------------------------------------
+
+export function buildVideoQuotaDocId(uid: string, dateKey = getTodayUtcDateKey()): string {
+  return `${uid}_${dateKey}`;
+}
+
+export async function getOrInitTodayVideoQuota(uid: string): Promise<VideoSwapQuota> {
+  const firestore = requireDb();
+  const dateKey = getTodayUtcDateKey();
+  const quotaId = buildVideoQuotaDocId(uid, dateKey);
+  const ref = doc(firestore, 'videoSwapQuotas', quotaId);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return snap.data() as VideoSwapQuota;
+    }
+    const fresh: VideoSwapQuota = {
+      id: quotaId,
+      userId: uid,
+      dateKey,
+      dailyLimitSeconds: DEFAULT_DAILY_VIDEO_SWAP_SECONDS,
+      secondsUsed: 0,
+      videosSwappedCount: 0,
+      updatedAt: null,
+    };
+    await setDoc(ref, {
+      ...fresh,
+      updatedAt: serverTimestamp(),
+    });
+    return fresh;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `videoSwapQuotas/${quotaId}`);
+  }
+}
+
+export function subscribeToTodayVideoQuota(
+  uid: string,
+  onUpdate: (quota: VideoSwapQuota) => void
+): Unsubscribe {
+  const dateKey = getTodayUtcDateKey();
+  const quotaId = buildVideoQuotaDocId(uid, dateKey);
+  const fallback: VideoSwapQuota = {
+    id: quotaId,
+    userId: uid,
+    dateKey,
+    dailyLimitSeconds: DEFAULT_DAILY_VIDEO_SWAP_SECONDS,
+    secondsUsed: 0,
+    videosSwappedCount: 0,
+    updatedAt: null,
+  };
+  if (!db) {
+    onUpdate(fallback);
+    return () => {};
+  }
+  const ref = doc(db, 'videoSwapQuotas', quotaId);
+  void getOrInitTodayVideoQuota(uid).catch(() => {});
+  return onSnapshot(
+    ref,
+    (snap) => {
+      onUpdate(snap.exists() ? (snap.data() as VideoSwapQuota) : fallback);
+    },
+    () => {
+      onUpdate(fallback);
+    }
+  );
+}
+
+export async function updateDailyVideoSwapLimit(
+  uid: string,
+  limitSeconds: number
+): Promise<void> {
+  const firestore = requireDb();
+  const dateKey = getTodayUtcDateKey();
+  const quotaId = buildVideoQuotaDocId(uid, dateKey);
+  const ref = doc(firestore, 'videoSwapQuotas', quotaId);
+  const clampedLimit = clampDailyVideoLimitSeconds(limitSeconds);
+  try {
+    await runTransaction(firestore, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        tx.set(ref, {
+          id: quotaId,
+          userId: uid,
+          dateKey,
+          dailyLimitSeconds: clampedLimit,
+          secondsUsed: 0,
+          videosSwappedCount: 0,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+      const existing = snap.data() as VideoSwapQuota;
+      const safeLimit = Math.max(clampedLimit, Math.round(Number(existing.secondsUsed || 0)));
+      tx.update(ref, {
+        dailyLimitSeconds: clampDailyVideoLimitSeconds(safeLimit),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `videoSwapQuotas/${quotaId}`);
+  }
+}
+
+export async function recordSwapVideoUsage(
+  uid: string,
+  deltaSeconds: number,
+  incrementVideosCount = 0
+): Promise<VideoSwapQuota | null> {
+  if (!db || !uid) return null;
+  const firestore = db;
+  const dateKey = getTodayUtcDateKey();
+  const quotaId = buildVideoQuotaDocId(uid, dateKey);
+  const ref = doc(firestore, 'videoSwapQuotas', quotaId);
+  const safeDelta = Math.max(0, Math.round(deltaSeconds));
+  const safeVideoInc = Math.max(0, Math.round(incrementVideosCount));
+  if (safeDelta === 0 && safeVideoInc === 0) return null;
+
+  try {
+    return await runTransaction(firestore, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        const initial: VideoSwapQuota = {
+          id: quotaId,
+          userId: uid,
+          dateKey,
+          dailyLimitSeconds: DEFAULT_DAILY_VIDEO_SWAP_SECONDS,
+          secondsUsed: Math.min(DEFAULT_DAILY_VIDEO_SWAP_SECONDS, safeDelta),
+          videosSwappedCount: safeVideoInc,
+          updatedAt: null,
+        };
+        tx.set(ref, { ...initial, updatedAt: serverTimestamp() });
+        return initial;
+      }
+      const current = snap.data() as VideoSwapQuota;
+      const limitSec = clampDailyVideoLimitSeconds(current.dailyLimitSeconds);
+      const nextUsed = Math.min(limitSec, Math.max(0, Math.round(current.secondsUsed)) + safeDelta);
+      const nextCount = Math.min(500, Math.max(0, Math.round(current.videosSwappedCount)) + safeVideoInc);
+      tx.update(ref, {
+        secondsUsed: nextUsed,
+        videosSwappedCount: nextCount,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        ...current,
+        dailyLimitSeconds: limitSec,
+        secondsUsed: nextUsed,
+        videosSwappedCount: nextCount,
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function sendVideoSwapMessage(params: {
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  recipientId: string;
+  swapTopic: string;
+  caption?: string;
+  videoUrl: string;
+  videoKey: string;
+  videoFilename: string;
+  videoDurationSec?: number;
+}): Promise<void> {
+  const firestore = requireDb();
+  const msgId = makeId('msg');
+  const cleanTopic = clampStr(params.swapTopic || 'Skill Swap Video', 120) || 'Skill Swap Video';
+  const cleanCaption = clampStr(params.caption || '', 1800);
+  const displayText = cleanCaption
+    ? `[Video Swap: ${cleanTopic}] ${cleanCaption}`
+    : `[Video Swap: ${cleanTopic}] ${clampStr(params.videoFilename, 120)}`;
+  const cleanText = clampStr(displayText, 2000);
+  const durationSec = Math.max(0, Math.min(7200, Math.round(Number(params.videoDurationSec || 0))));
+
+  try {
+    const batch = writeBatch(firestore);
+    batch.set(doc(firestore, 'conversations', params.conversationId, 'messages', msgId), {
+      id: msgId,
+      conversationId: params.conversationId,
+      senderId: params.senderId,
+      text: cleanText,
+      kind: 'video_swap',
+      videoUrl: clampStr(params.videoUrl, 1000),
+      videoKey: clampStr(params.videoKey, 300),
+      videoFilename: clampStr(params.videoFilename, 255),
+      videoDurationSec: durationSec,
+      swapTopic: cleanTopic,
+      createdAt: serverTimestamp(),
+    });
+    batch.update(doc(firestore, 'conversations', params.conversationId), {
+      lastMessage: cleanText.slice(0, 500),
+      lastSenderId: params.senderId,
+      updatedAt: serverTimestamp(),
+    });
+    const notifId = makeId('notif');
+    batch.set(doc(firestore, 'notifications', notifId), {
+      id: notifId,
+      userId: params.recipientId,
+      type: 'message',
+      title: `Video swap from ${clampStr(params.senderName, 40)}`,
+      body: cleanText.slice(0, 120),
+      read: false,
+      relatedId: params.conversationId,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    await recordSwapVideoUsage(params.senderId, 0, 1);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `conversations/${params.conversationId}/messages/${msgId}`);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Community Rating System (Courses, Skills, Members, Swap Partners)
+// -----------------------------------------------------------------------------
+
+export async function listPublicRatings(maxItems = 100): Promise<Rating[]> {
+  if (!db) return [];
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'ratings'), limit(Math.min(100, Math.max(1, maxItems))))
+    );
+    return snap.docs.map((d) => d.data() as Rating);
+  } catch {
+    return [];
+  }
+}
+
+export async function listRatingsForTarget(
+  targetType: RatingTargetType,
+  targetId: string
+): Promise<Rating[]> {
+  if (!db || !targetId) return [];
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'ratings'), where('targetId', '==', targetId), limit(100))
+    );
+    return snap.docs
+      .map((d) => d.data() as Rating)
+      .filter((r) => r.targetType === targetType)
+      .sort((a, b) => {
+        const aTime =
+          a.updatedAt && typeof (a.updatedAt as { toMillis?: () => number }).toMillis === 'function'
+            ? (a.updatedAt as { toMillis: () => number }).toMillis()
+            : 0;
+        const bTime =
+          b.updatedAt && typeof (b.updatedAt as { toMillis?: () => number }).toMillis === 'function'
+            ? (b.updatedAt as { toMillis: () => number }).toMillis()
+            : 0;
+        return bTime - aTime;
+      });
+  } catch {
+    return [];
+  }
+}
+
+export async function submitRating(params: {
+  targetType: RatingTargetType;
+  targetId: string;
+  targetOwnerId: string;
+  raterId: string;
+  raterName: string;
+  score: number;
+  comment?: string;
+}): Promise<Rating> {
+  const firestore = requireDb();
+  if (params.targetOwnerId === params.raterId) {
+    throw new Error('You cannot rate your own course, skill, or profile.');
+  }
+  const safeScore = Math.max(1, Math.min(5, Math.round(params.score)));
+  const cleanComment = clampStr(params.comment || '', 500);
+  const cleanRaterName = clampStr(params.raterName || 'Member', 80) || 'Member';
+  const ratingId = `${params.targetType}_${params.targetId}_${params.raterId}`;
+  const ref = doc(firestore, 'ratings', ratingId);
+
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, {
+        raterName: cleanRaterName,
+        score: safeScore,
+        comment: cleanComment,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        ...(existing.data() as Rating),
+        raterName: cleanRaterName,
+        score: safeScore,
+        comment: cleanComment,
+      };
+    }
+
+    const record: Rating = {
+      id: ratingId,
+      targetType: params.targetType,
+      targetId: params.targetId,
+      targetOwnerId: params.targetOwnerId,
+      raterId: params.raterId,
+      raterName: cleanRaterName,
+      score: safeScore,
+      comment: cleanComment,
+      createdAt: null,
+      updatedAt: null,
+    };
+    await setDoc(ref, {
+      ...record,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return record;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `ratings/${ratingId}`);
+  }
+}
+
+export async function deleteRating(ratingId: string): Promise<void> {
+  const firestore = requireDb();
+  try {
+    await deleteDoc(doc(firestore, 'ratings', ratingId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `ratings/${ratingId}`);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Verified-Only Scheduled Video Lessons in Messages (1-2 hrs/day Quota)
+// -----------------------------------------------------------------------------
+
+export function subscribeToConversationScheduledLessons(
+  userId: string,
+  conversationId: string,
+  onData: (lessons: ScheduledVideoLesson[]) => void
+): Unsubscribe {
+  if (!db || !userId || !conversationId) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'scheduledVideoLessons'),
+    where('participantIds', 'array-contains', userId),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const filtered = snap.docs
+        .map((d) => d.data() as ScheduledVideoLesson)
+        .filter((l) => l.conversationId === conversationId)
+        .sort((a, b) => `${a.scheduledDate} ${a.startTime}`.localeCompare(`${b.scheduledDate} ${b.startTime}`));
+      onData(filtered);
+    },
+    () => {
+      onData([]);
+    }
+  );
+}
+
+export async function createScheduledVideoLesson(params: {
+  conversationId: string;
+  proposedBy: string;
+  proposedByName: string;
+  partnerId: string;
+  partnerName: string;
+  topic: string;
+  notes?: string;
+  scheduledDate: string;
+  startTime: string;
+  durationMinutes: number;
+  videoLink?: string;
+}): Promise<string> {
+  const firestore = requireDb();
+  const cleanTopic = clampStr(params.topic, 120);
+  if (cleanTopic.length < 2) {
+    throw new Error('Lesson topic must be at least 2 characters.');
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(params.scheduledDate)) {
+    throw new Error('Please choose a valid lesson date.');
+  }
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(params.startTime)) {
+    throw new Error('Please choose a valid start time.');
+  }
+  const durationMinutes = Math.max(15, Math.min(120, Math.round(Number(params.durationMinutes || 60))));
+  const cleanLink = clampStr(params.videoLink || '', 500);
+  if (cleanLink && !/^https:\/\/.+/i.test(cleanLink)) {
+    throw new Error('Optional meeting/video link must start with https://');
+  }
+  const cleanNotes = clampStr(params.notes || '', 500);
+  const lessonId = makeId('lesson');
+  const msgId = makeId('msg');
+  const notifId = makeId('notif');
+  const summaryText = `Scheduled video lesson: "${cleanTopic}" on ${params.scheduledDate} at ${params.startTime} (${durationMinutes} min)${cleanLink ? ` · Link attached` : ''}`;
+
+  try {
+    const batch = writeBatch(firestore);
+    batch.set(doc(firestore, 'scheduledVideoLessons', lessonId), {
+      id: lessonId,
+      conversationId: params.conversationId,
+      proposedBy: params.proposedBy,
+      proposedByName: clampStr(params.proposedByName, 80) || 'Member',
+      partnerId: params.partnerId,
+      partnerName: clampStr(params.partnerName, 80) || 'Member',
+      participantIds: [params.proposedBy, params.partnerId],
+      topic: cleanTopic,
+      notes: cleanNotes,
+      scheduledDate: params.scheduledDate,
+      startTime: params.startTime,
+      durationMinutes,
+      videoLink: cleanLink,
+      status: 'scheduled',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(firestore, 'conversations', params.conversationId, 'messages', msgId), {
+      id: msgId,
+      conversationId: params.conversationId,
+      senderId: params.proposedBy,
+      text: clampStr(summaryText, 2000),
+      createdAt: serverTimestamp(),
+    });
+    batch.update(doc(firestore, 'conversations', params.conversationId), {
+      lastMessage: clampStr(summaryText, 500),
+      lastSenderId: params.proposedBy,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(firestore, 'notifications', notifId), {
+      id: notifId,
+      userId: params.partnerId,
+      type: 'message',
+      title: `Video lesson scheduled by ${clampStr(params.proposedByName, 40)}`,
+      body: clampStr(summaryText, 120),
+      read: false,
+      relatedId: params.conversationId,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return lessonId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `scheduledVideoLessons/${lessonId}`);
+  }
+}
+
+export async function updateScheduledVideoLessonStatus(params: {
+  lesson: ScheduledVideoLesson;
+  actorUid: string;
+  nextStatus: ScheduledVideoLessonStatus;
+}): Promise<void> {
+  const firestore = requireDb();
+  const ref = doc(firestore, 'scheduledVideoLessons', params.lesson.id);
+  try {
+    await updateDoc(ref, {
+      status: params.nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+    if (params.lesson.status !== 'completed' && params.nextStatus === 'completed') {
+      await recordSwapVideoUsage(
+        params.actorUid,
+        Math.max(15, Math.min(120, Math.round(params.lesson.durationMinutes))) * 60,
+        1
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `scheduledVideoLessons/${params.lesson.id}`);
+  }
+}
+
+
 

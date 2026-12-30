@@ -124,13 +124,19 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Message inside a participant-scoped conversation.",
+      "description": "Text or verified-only video swap message inside a participant-scoped conversation.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "kind": { "type": "string", "enum": ["text", "video_swap"] },
+        "videoUrl": { "type": "string", "maxLength": 1000 },
+        "videoKey": { "type": "string", "maxLength": 300 },
+        "videoFilename": { "type": "string", "maxLength": 255 },
+        "videoDurationSec": { "type": "number" },
+        "swapTopic": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "conversationId", "senderId", "text", "createdAt"]
@@ -511,6 +517,80 @@
         "videoUrl", "videoFilename", "videoAssetId", "releaseTag",
         "status", "reviewNote", "reviewedBy", "createdAt", "updatedAt"
       ]
+    },
+    "VerifiedMember": {
+      "title": "VerifiedMember",
+      "description": "Non-PII public verification status and role badge record synced strictly from approved skill demos or admin roles.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "verified": { "type": "boolean" },
+        "roleBadge": { "type": "string", "enum": ["member", "moderator", "admin", "owner"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "verified", "updatedAt"]
+    },
+    "VideoSwapQuota": {
+      "title": "VideoSwapQuota",
+      "description": "Per-user daily (1 to 2 hours/day) message video swap usage quota tracker.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "dailyLimitSeconds": { "type": "number" },
+        "secondsUsed": { "type": "number" },
+        "videosSwappedCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "dateKey", "dailyLimitSeconds", "secondsUsed", "videosSwappedCount", "updatedAt"]
+    },
+    "Rating": {
+      "title": "Rating",
+      "description": "1-to-5 star rating and review for courses, skills, members, or completed swaps.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["course", "skill", "user", "swap"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "raterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "raterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "score": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetType", "targetId", "targetOwnerId", "raterId", "raterName", "score", "comment", "createdAt", "updatedAt"]
+    },
+    "ScheduledVideoLesson": {
+      "title": "ScheduledVideoLesson",
+      "description": "Verified-only scheduled video lesson inside a direct message conversation tracked against the daily 1-2h swap quota.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "proposedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "proposedByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "partnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "participantIds": { "type": "array" },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "scheduledDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "startTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^[0-9]{2}:[0-9]{2}$" },
+        "durationMinutes": { "type": "number" },
+        "videoLink": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["scheduled", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "conversationId", "proposedBy", "proposedByName",
+        "partnerId", "partnerName", "participantIds", "topic", "notes",
+        "scheduledDate", "startTime", "durationMinutes", "videoLink",
+        "status", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -625,6 +705,22 @@
     "/certificates/{certificateId}": {
       "schema": { "$ref": "#/entities/Certificate" },
       "description": "Publicly verifiable course completion certificates without PII."
+    },
+    "/verifiedMembers/{userId}": {
+      "schema": { "$ref": "#/entities/VerifiedMember" },
+      "description": "Public verification flag per member derived from skillVerifications or admin role."
+    },
+    "/videoSwapQuotas/{quotaId}": {
+      "schema": { "$ref": "#/entities/VideoSwapQuota" },
+      "description": "Per-user UTC daily 1-2 hour message video swap time allowance tracking."
+    },
+    "/ratings/{ratingId}": {
+      "schema": { "$ref": "#/entities/Rating" },
+      "description": "User ratings and reviews for courses, skills, members, and swap partners."
+    },
+    "/scheduledVideoLessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/ScheduledVideoLesson" },
+      "description": "Scheduled 1-2h/day video lessons between verified swap partners inside a DM thread."
     }
   }
 }

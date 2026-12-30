@@ -30,6 +30,7 @@ import { ProtectedVideoPlayer } from '@/src/components/ui/ProtectedVideoPlayer';
 import { ConfirmDialog } from '@/src/components/ui/ConfirmDialog';
 import { CourseFilesManager } from '@/src/components/courses/CourseFilesManager';
 import { CertificatePreviewModal } from '@/src/components/certificates/CertificatePreviewCard';
+import { RateTargetPanel } from '@/src/components/ratings/StarRating';
 import { useToast } from '@/src/components/ui/Toast';
 import { GENERATED_IMAGES } from '@/src/lib/constants';
 import { EMBEDDED_COURSE_LESSONS, isEmbeddedCourseId } from '@/src/lib/embeddedCourses';
@@ -1399,6 +1400,19 @@ export function CourseClassroomModal({
                       Mark all {lessons.length} lesson{lessons.length === 1 ? '' : 's'} complete to automatically generate your PDF certificate.
                     </p>
                   )}
+                </div>
+              )}
+
+              {/* Course Ratings & Reviews */}
+              {course.status === 'approved' && !previewBanner && !isEmbeddedCourseId(course.id) && (
+                <div className="rounded-xl border border-[#E2D8C8] bg-[#FFFDF9] p-3.5">
+                  <RateTargetPanel
+                    targetType="course"
+                    targetId={course.id}
+                    targetOwnerId={course.creatorId}
+                    targetLabel={course.title}
+                    compact
+                  />
                 </div>
               )}
 

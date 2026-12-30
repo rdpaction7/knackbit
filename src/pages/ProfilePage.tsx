@@ -27,19 +27,28 @@ import {
   encodeWinkfoldAvatar,
   parseMemberAvatarUrl,
 } from '@/src/components/ui/MemberAvatar';
+import {
+  MemberNameBadges,
+  MemberRoleBioTags,
+  resolveMemberBadgeState,
+} from '@/src/components/ui/MemberBadges';
+import { StarRatingBadge } from '@/src/components/ratings/StarRating';
+import { summarizeRatings } from '@/src/lib/ratingsAndQuota';
 import { formatCertificateDate } from '@/src/lib/certificates';
 import { downloadCertificatePdf } from '@/src/lib/certificatePdf';
 import { formatFirestoreErrorMessage } from '@/src/lib/firebase';
 import { uploadPublicImageToSkillswpa } from '@/src/services/courseFilesService';
 import {
+  listRatingsForTarget,
   listUserCertificates,
   listUserCourseProgress,
+  listVerifiedMemberBadges,
   markNotificationRead,
   subscribeToMySkillVerification,
   updateOwnProfile,
 } from '@/src/services/firestoreService';
 import type { AppPage } from '@/src/components/layout/TopNav';
-import type { Certificate, CourseProgress, SkillDemoVerification } from '@/src/types';
+import type { Certificate, CourseProgress, RatingSummary, SkillDemoVerification, VerifiedMember } from '@/src/types';
 
 interface ProfilePageProps {
   onNavigate: (page: AppPage) => void;
@@ -64,6 +73,8 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
   const [saving, setSaving] = useState(false);
 
   const [myVerification, setMyVerification] = useState<SkillDemoVerification | null>(null);
+  const [myVerifiedBadge, setMyVerifiedBadge] = useState<VerifiedMember | null>(null);
+  const [myRatingSummary, setMyRatingSummary] = useState<RatingSummary | null>(null);
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [showDemoVideoPreview, setShowDemoVideoPreview] = useState(false);
 
@@ -99,11 +110,15 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
     Promise.all([
       listUserCertificates(user.uid).catch(() => []),
       listUserCourseProgress(user.uid).catch(() => []),
+      listVerifiedMemberBadges().catch(() => new Map<string, VerifiedMember>()),
+      listRatingsForTarget('user', user.uid).catch(() => []),
     ])
-      .then(([certs, progressRows]) => {
+      .then(([certs, progressRows, badges, myRatings]) => {
         if (cancelled) return;
         setCertificates(certs);
         setCourseProgressList(progressRows);
+        setMyVerifiedBadge(badges.get(user.uid) || null);
+        setMyRatingSummary(summarizeRatings(myRatings));
       })
       .finally(() => {
         if (!cancelled) setLoadingCerts(false);
@@ -211,17 +226,41 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
                 size={76}
                 className="ring-1 ring-[#E2D8C8]"
               />
-              <h1 className="mt-5 text-3xl font-semibold tracking-[-0.03em] text-[#231B15]">
-                {profile?.displayName || user.displayName || 'Member'}
+              <h1 className="mt-5 flex flex-wrap items-center gap-2 text-3xl font-semibold tracking-[-0.03em] text-[#231B15]">
+                <span>{profile?.displayName || user.displayName || 'Member'}</span>
+                {(() => {
+                  const badge = resolveMemberBadgeState(myVerifiedBadge, {
+                    isOwner,
+                    isAdmin,
+                    isVerified: myVerification?.status === 'approved',
+                  });
+                  return (
+                    <MemberNameBadges
+                      roleBadge={badge.roleBadge}
+                      isVerified={badge.isVerified}
+                      size="md"
+                    />
+                  );
+                })()}
               </h1>
               <p className="mt-1 text-sm text-[#847566]">@{profile?.username || 'member'}</p>
 
-              {myVerification?.status === 'approved' && (
-                <p className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-[#4E5D42]">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Verified SkillSwapper
-                </p>
-              )}
+              {(() => {
+                const badge = resolveMemberBadgeState(myVerifiedBadge, {
+                  isOwner,
+                  isAdmin,
+                  isVerified: myVerification?.status === 'approved',
+                });
+                return (
+                  <MemberRoleBioTags
+                    roleBadge={badge.roleBadge}
+                    isVerified={badge.isVerified}
+                    className="mt-3"
+                  />
+                );
+              })()}
+
+              <StarRatingBadge summary={myRatingSummary} className="mt-2.5" />
             </div>
 
             <div className="mt-8 grid grid-cols-2 gap-6 border-y border-[#E2D8C8] py-5">

@@ -20,6 +20,12 @@ import { navigateSpaLink } from '@/src/lib/appRoutes';
 import { useToast } from '@/src/components/ui/Toast';
 import { ConfirmDialog } from '@/src/components/ui/ConfirmDialog';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
+import {
+  MemberNameBadges,
+  resolveMemberBadgeState,
+} from '@/src/components/ui/MemberBadges';
+import { StarRatingBadge } from '@/src/components/ratings/StarRating';
+import { buildRatingSummaryMap, makeRatingTargetKey } from '@/src/lib/ratingsAndQuota';
 import { ProtectedVideoPlayer } from '@/src/components/ui/ProtectedVideoPlayer';
 import {
   CourseClassroomModal,
@@ -51,7 +57,9 @@ import {
   listCategories,
   listCourseLessons,
   listCreatorCourseChangeRequests,
+  listPublicRatings,
   listUserEnrollments,
+  listVerifiedMemberBadges,
   makeId,
   recordUniqueCourseView,
   submitCourseChangeRequest,
@@ -66,7 +74,9 @@ import type {
   Enrollment,
   LessonAsset,
   LessonContentType,
+  RatingSummary,
   SkillCategory,
+  VerifiedMember,
 } from '@/src/types';
 
 interface CoursesPageProps {
@@ -101,6 +111,8 @@ export function CoursesPage({
   const [courses, setCourses] = useState<Course[]>([]);
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [categories, setCategories] = useState<SkillCategory[]>([]);
+  const [badgesMap, setBadgesMap] = useState<Map<string, VerifiedMember>>(new Map());
+  const [ratingSummaries, setRatingSummaries] = useState<Map<string, RatingSummary>>(new Map());
   const [changeRequestsMap, setChangeRequestsMap] = useState<Record<string, CourseChangeRequest>>({});
   const [loading, setLoading] = useState(true);
 
@@ -157,15 +169,19 @@ export function CoursesPage({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [cList, catList, eList, crList] = await Promise.all([
+      const [cList, catList, eList, crList, badges, ratings] = await Promise.all([
         listApprovedCourses(user?.uid),
         listCategories(),
         user ? listUserEnrollments(user.uid) : Promise.resolve([]),
         user ? listCreatorCourseChangeRequests(user.uid) : Promise.resolve([]),
+        listVerifiedMemberBadges(),
+        listPublicRatings(),
       ]);
       setCourses(cList);
       setCategories(catList);
       setEnrollments(eList);
+      setBadgesMap(badges);
+      setRatingSummaries(buildRatingSummaryMap(ratings));
       const map: Record<string, CourseChangeRequest> = {};
       crList.forEach((cr) => {
         map[cr.courseId] = cr;
@@ -647,9 +663,23 @@ export function CoursesPage({
                             interactive={false}
                           />
                           <div className="min-w-0">
-                            <p className="truncate text-xs font-medium text-[#231B15]">{course.creatorName}</p>
-                            <p className="font-mono-tabular truncate text-[11px] text-[#847566]">
-                              {course.enrollmentsCount} enrolled
+                            <p className="flex items-center gap-1 text-xs font-medium text-[#231B15]">
+                              <span className="truncate">{course.creatorName}</span>
+                              {(() => {
+                                const badge = resolveMemberBadgeState(badgesMap.get(course.creatorId));
+                                return (
+                                  <MemberNameBadges
+                                    roleBadge={badge.roleBadge}
+                                    isVerified={badge.isVerified}
+                                  />
+                                );
+                              })()}
+                            </p>
+                            <p className="font-mono-tabular flex flex-wrap items-center gap-1.5 truncate text-[11px] text-[#847566]">
+                              <span>{course.enrollmentsCount} enrolled</span>
+                              <StarRatingBadge
+                                summary={ratingSummaries.get(makeRatingTargetKey('course', course.id)) || null}
+                              />
                             </p>
                           </div>
                         </div>

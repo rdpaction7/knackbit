@@ -12,7 +12,7 @@ export { handleOptions };
 
 const OWNER_EMAIL = 'tanishqlalwani202@gmail.com';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
-const SAFE_OBJECT_KEY_RE = /^(skill-demos|courses)\/[a-zA-Z0-9._/-]{1,260}$/;
+const SAFE_OBJECT_KEY_RE = /^(skill-demos|courses|swap-videos)\/[a-zA-Z0-9._/-]{1,260}$/;
 
 const ALLOWED_VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.mkv']);
 const BLOCKED_EXTENSIONS = new Set([
@@ -35,7 +35,7 @@ const MAX_SINGLE_PUT_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB single-upload limit
 const UPLOAD_EXPIRES_SECONDS = 600; // 10 minutes
 const DOWNLOAD_EXPIRES_SECONDS = 900; // 15 minutes
 
-export type TigrisUploadPurpose = 'skill_demo' | 'course_file';
+export type TigrisUploadPurpose = 'skill_demo' | 'course_file' | 'swap_video';
 
 export interface TigrisConfig {
   configured: boolean;
@@ -309,14 +309,17 @@ export function validateUploadFile(
 function buildGeneratedObjectKey(
   purpose: TigrisUploadPurpose,
   uid: string,
-  courseId: string,
+  scopeId: string,
   safeFilename: string
 ): string {
   const stamp = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   if (purpose === 'skill_demo') {
     return `skill-demos/${uid}/${stamp}_${safeFilename}`;
   }
-  return `courses/${courseId}/${stamp}_${safeFilename}`;
+  if (purpose === 'swap_video') {
+    return `swap-videos/${scopeId}/${stamp}_${safeFilename}`;
+  }
+  return `courses/${scopeId}/${stamp}_${safeFilename}`;
 }
 
 export function buildTigrisAccessPath(key: string, filename?: string): string {
@@ -328,6 +331,72 @@ async function isCallerAdmin(caller: { uid: string; email: string; emailVerified
   if (caller.emailVerified && caller.email === OWNER_EMAIL) return true;
   const adminDoc = await readFirestoreDoc(`admins/${caller.uid}`, caller.idToken);
   return Boolean(adminDoc);
+}
+
+async function isSwapMemberVerifiedOnServer(
+  uid: string,
+  caller: { uid: string; email: string; emailVerified: boolean; idToken: string }
+): Promise<boolean> {
+  if (!uid || !SAFE_ID_RE.test(uid)) return false;
+  if (uid === caller.uid && caller.emailVerified && caller.email === OWNER_EMAIL) {
+    return true;
+  }
+  const verifiedDoc = await readFirestoreDoc(`verifiedMembers/${uid}`, caller.idToken).catch(() => null);
+  if (verifiedDoc && verifiedDoc.verified === true) {
+    return true;
+  }
+  if (uid === caller.uid) {
+    if (await isCallerAdmin(caller)) return true;
+    const demoDoc = await readFirestoreDoc(`skillVerifications/${uid}`, caller.idToken).catch(() => null);
+    if (demoDoc && demoDoc.status === 'approved') {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function checkSwapVideoAccess(
+  conversationId: string,
+  caller: { uid: string; email: string; emailVerified: boolean; idToken: string }
+): Promise<void> {
+  if (!SAFE_ID_RE.test(conversationId)) {
+    throw new HttpError(400, 'Invalid conversation scope for video swap.');
+  }
+  const convDoc = await readFirestoreDoc(`conversations/${conversationId}`, caller.idToken);
+  if (!convDoc) {
+    throw new HttpError(404, 'Conversation not found.');
+  }
+  const participantA = typeof convDoc.participantA === 'string' ? convDoc.participantA : '';
+  const participantB = typeof convDoc.participantB === 'string' ? convDoc.participantB : '';
+  const participantIds = Array.isArray(convDoc.participantIds) ? convDoc.participantIds : [];
+  const isParticipant =
+    caller.uid === participantA ||
+    caller.uid === participantB ||
+    participantIds.includes(caller.uid);
+
+  const callerAdmin = await isCallerAdmin(caller);
+  if (!isParticipant && !callerAdmin) {
+    throw new HttpError(403, 'You are not a participant in this conversation.');
+  }
+
+  if (typeof convDoc.blockedBy === 'string' && convDoc.blockedBy.trim() !== '') {
+    throw new HttpError(403, 'Video swaps are disabled while this conversation is blocked.');
+  }
+
+  if (callerAdmin && !isParticipant) {
+    return;
+  }
+
+  const [aVerified, bVerified] = await Promise.all([
+    isSwapMemberVerifiedOnServer(participantA, caller),
+    isSwapMemberVerifiedOnServer(participantB, caller),
+  ]);
+  if (!aVerified || !bVerified) {
+    throw new HttpError(
+      403,
+      'Video swaps in Messages are only allowed when both people are verified members.'
+    );
+  }
 }
 
 async function assertKeyReadAccess(
@@ -345,6 +414,11 @@ async function assertKeyReadAccess(
     if (caller.uid === scopeId) return;
     if (await isCallerAdmin(caller)) return;
     throw new HttpError(403, 'You are not authorized to view this private skill demo.');
+  }
+
+  if (namespace === 'swap-videos') {
+    await checkSwapVideoAccess(scopeId, caller);
+    return;
   }
 
   if (namespace === 'courses') {
@@ -376,6 +450,11 @@ async function assertKeyManageAccess(
     if (caller.uid === scopeId) return;
     if (await isCallerAdmin(caller)) return;
     throw new HttpError(403, 'You can only manage your own files.');
+  }
+
+  if (namespace === 'swap-videos') {
+    await checkSwapVideoAccess(scopeId, caller);
+    return;
   }
 
   if (namespace === 'courses') {
@@ -445,6 +524,7 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
     const body = (await req.json().catch(() => null)) as {
       purpose?: unknown;
       courseId?: unknown;
+      conversationId?: unknown;
       filename?: unknown;
       contentType?: unknown;
       size?: unknown;
@@ -455,11 +535,15 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
     }
 
     const rawPurpose = String(body.purpose || '').trim();
-    if (rawPurpose !== 'skill_demo' && rawPurpose !== 'course_file') {
+    if (rawPurpose !== 'skill_demo' && rawPurpose !== 'course_file' && rawPurpose !== 'swap_video') {
       throw new HttpError(400, 'Only video uploads are routed to the video server.');
     }
     const purpose: TigrisUploadPurpose = rawPurpose;
     const rawCourseId = typeof body.courseId === 'string' ? body.courseId.trim() : '';
+    const rawConversationId =
+      typeof body.conversationId === 'string'
+        ? body.conversationId.trim()
+        : rawCourseId;
 
     if (purpose === 'course_file') {
       if (!rawCourseId || !SAFE_ID_RE.test(rawCourseId)) {
@@ -469,6 +553,8 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
       if (access.courseExists && !access.canManage) {
         throw new HttpError(403, 'Only the course creator or an admin can upload videos for this course.');
       }
+    } else if (purpose === 'swap_video') {
+      await checkSwapVideoAccess(rawConversationId, caller);
     }
 
     const { safeFilename, mimeType } = validateUploadFile(
@@ -478,7 +564,8 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
       typeof body.contentType === 'string' ? body.contentType : undefined
     );
 
-    const key = buildGeneratedObjectKey(purpose, caller.uid, rawCourseId, safeFilename);
+    const scopeId = purpose === 'swap_video' ? rawConversationId : rawCourseId;
+    const key = buildGeneratedObjectKey(purpose, caller.uid, scopeId, safeFilename);
     await ensureB2BucketCors(config).catch(() => {});
     const uploadUrl = createTigrisPresignedUrl({
       config,
@@ -1097,11 +1184,16 @@ export async function handleTigrisMultipart(req: Request): Promise<Response> {
 
     if (action === 'init') {
       const rawPurpose = String(body.purpose || '').trim();
-      if (rawPurpose !== 'skill_demo' && rawPurpose !== 'course_file') {
+      if (rawPurpose !== 'skill_demo' && rawPurpose !== 'course_file' && rawPurpose !== 'swap_video') {
         throw new HttpError(400, 'Only video uploads are routed to the video server.');
       }
       const purpose: TigrisUploadPurpose = rawPurpose;
       const rawCourseId = typeof body.courseId === 'string' ? body.courseId.trim() : '';
+      const rawConversationId =
+        typeof body.conversationId === 'string'
+          ? body.conversationId.trim()
+          : rawCourseId;
+
       if (purpose === 'course_file') {
         if (!rawCourseId || !SAFE_ID_RE.test(rawCourseId)) {
           throw new HttpError(400, 'A valid courseId is required for course video uploads.');
@@ -1110,6 +1202,8 @@ export async function handleTigrisMultipart(req: Request): Promise<Response> {
         if (access.courseExists && !access.canManage) {
           throw new HttpError(403, 'Only the course creator or an admin can upload videos for this course.');
         }
+      } else if (purpose === 'swap_video') {
+        await checkSwapVideoAccess(rawConversationId, caller);
       }
 
       const size = Number(body.size);
@@ -1120,7 +1214,8 @@ export async function handleTigrisMultipart(req: Request): Promise<Response> {
         typeof body.contentType === 'string' ? body.contentType : undefined
       );
 
-      const key = buildGeneratedObjectKey(purpose, caller.uid, rawCourseId, safeFilename);
+      const scopeId = purpose === 'swap_video' ? rawConversationId : rawCourseId;
+      const key = buildGeneratedObjectKey(purpose, caller.uid, scopeId, safeFilename);
       await ensureB2BucketCors(config).catch(() => {});
       const initRes = await signedTigrisFetch({
         config,

@@ -1,14 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeftRight, Check, MessageSquare, X } from 'lucide-react';
+import { ArrowLeftRight, Check, MessageSquare, Star, X } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
 import {
+  MemberNameBadges,
+  resolveMemberBadgeState,
+} from '@/src/components/ui/MemberBadges';
+import { RateTargetPanel, StarRatingBadge } from '@/src/components/ratings/StarRating';
+import { buildRatingSummaryMap, makeRatingTargetKey } from '@/src/lib/ratingsAndQuota';
+import {
   getOrCreateConversation,
+  listPublicRatings,
   listUserSwaps,
+  listVerifiedMemberBadges,
   updateSwapStatus,
 } from '@/src/services/firestoreService';
-import type { SwapRequest, SwapStatus } from '@/src/types';
+import type { RatingSummary, SwapRequest, SwapStatus, VerifiedMember } from '@/src/types';
 
 interface SwapsPageProps {
   onOpenAuth: () => void;
@@ -20,6 +28,9 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
   const { showToast } = useToast();
 
   const [swaps, setSwaps] = useState<SwapRequest[]>([]);
+  const [badgesMap, setBadgesMap] = useState<Map<string, VerifiedMember>>(new Map());
+  const [ratingSummaries, setRatingSummaries] = useState<Map<string, RatingSummary>>(new Map());
+  const [ratingSwapId, setRatingSwapId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'incoming' | 'outgoing'>('all');
 
@@ -31,8 +42,14 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
     }
     setLoading(true);
     try {
-      const list = await listUserSwaps(user.uid);
+      const [list, badges, ratings] = await Promise.all([
+        listUserSwaps(user.uid),
+        listVerifiedMemberBadges(),
+        listPublicRatings(),
+      ]);
       setSwaps(list);
+      setBadgesMap(badges);
+      setRatingSummaries(buildRatingSummaryMap(ratings));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to load swap requests.', 'error');
     } finally {
@@ -159,95 +176,132 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
             const incoming = swap.toUserId === user.uid;
             const counterpartUid = incoming ? swap.fromUserId : swap.toUserId;
             const counterpart = incoming ? swap.fromUserName : swap.toUserName;
+            const badge = resolveMemberBadgeState(badgesMap.get(counterpartUid));
+            const swapRating = ratingSummaries.get(makeRatingTargetKey('swap', swap.id)) || null;
+            const isRatingOpen = ratingSwapId === swap.id;
             return (
-              <article
-                key={swap.id}
-                className="flex flex-col justify-between gap-5 py-7 md:flex-row md:items-center"
-              >
-                <div className="flex min-w-0 items-start gap-4">
-                  <MemberAvatar
-                    name={counterpart}
-                    seed={counterpartUid}
-                    size={44}
-                    interactive={false}
-                    className="mt-0.5 shrink-0 ring-1 ring-[#E2D8C8]"
-                  />
-                  <div className="min-w-0 space-y-1">
-                    <p className="text-xs text-[#847566]">
-                      <span>{incoming ? 'From' : 'To'} {counterpart}</span>
-                      <span aria-hidden="true"> · </span>
-                      <span
-                        className={`font-semibold capitalize ${
-                          swap.status === 'accepted' || swap.status === 'completed'
-                            ? 'text-[#4E5D42]'
-                            : swap.status === 'rejected' || swap.status === 'cancelled'
-                            ? 'text-[#A1452C]'
-                            : 'text-[#8C6239]'
-                        }`}
+              <article key={swap.id} className="py-7">
+                <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
+                  <div className="flex min-w-0 items-start gap-4">
+                    <MemberAvatar
+                      name={counterpart}
+                      seed={counterpartUid}
+                      size={44}
+                      interactive={false}
+                      className="mt-0.5 shrink-0 ring-1 ring-[#E2D8C8]"
+                    />
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#847566]">
+                        <span>{incoming ? 'From' : 'To'} {counterpart}</span>
+                        <MemberNameBadges
+                          roleBadge={badge.roleBadge}
+                          isVerified={badge.isVerified}
+                        />
+                        <span aria-hidden="true"> · </span>
+                        <span
+                          className={`font-semibold capitalize ${
+                            swap.status === 'accepted' || swap.status === 'completed'
+                              ? 'text-[#4E5D42]'
+                              : swap.status === 'rejected' || swap.status === 'cancelled'
+                              ? 'text-[#A1452C]'
+                              : 'text-[#8C6239]'
+                          }`}
+                        >
+                          {swap.status}
+                        </span>
+                        <StarRatingBadge summary={swapRating} />
+                      </div>
+                      <h2 className="font-brand-display text-lg font-bold tracking-[-0.02em] text-[#231B15]">
+                        <span className="text-[var(--brand-mint-ink)]">{swap.offeredSkill}</span>
+                        <span className="mx-2 font-normal text-[#847566]">↔</span>
+                        <span className="text-[var(--brand-coral-ink)]">{swap.requestedSkill}</span>
+                      </h2>
+                      {swap.note && <p className="text-sm leading-relaxed text-[#5E5044]">{swap.note}</p>}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 pl-[60px] md:pl-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenChat(swap)}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      {swap.status === 'accepted' ? 'Swap in Messages' : 'Message'}
+                    </button>
+
+                    {(swap.status === 'accepted' || swap.status === 'completed') && (
+                      <button
+                        type="button"
+                        onClick={() => setRatingSwapId(isRatingOpen ? null : swap.id)}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
                       >
-                        {swap.status}
-                      </span>
-                    </p>
-                    <h2 className="font-brand-display text-lg font-bold tracking-[-0.02em] text-[#231B15]">
-                      <span className="text-[var(--brand-mint-ink)]">{swap.offeredSkill}</span>
-                      <span className="mx-2 font-normal text-[#847566]">↔</span>
-                      <span className="text-[var(--brand-coral-ink)]">{swap.requestedSkill}</span>
-                    </h2>
-                    {swap.note && <p className="text-sm leading-relaxed text-[#5E5044]">{swap.note}</p>}
+                        <Star className="h-3.5 w-3.5 text-amber-400" />
+                        {isRatingOpen ? 'Hide Rating' : 'Rate'}
+                      </button>
+                    )}
+
+                    {incoming && swap.status === 'pending' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleAction(swap.id, 'accepted')}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[#4E5D42] px-4 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleAction(swap.id, 'rejected')}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#C86D51]/45 px-4 py-1.5 text-xs font-medium text-[#A1452C] transition-colors hover:bg-[#FDF3EF]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Decline
+                        </button>
+                      </>
+                    )}
+
+                    {!incoming && swap.status === 'pending' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleAction(swap.id, 'cancelled')}
+                        className="min-h-[36px] rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#5E5044] hover:bg-[#F3EDE2]"
+                      >
+                        Cancel
+                      </button>
+                    )}
+
+                    {swap.status === 'accepted' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleAction(swap.id, 'completed')}
+                        className="min-h-[36px] rounded-full bg-[#231B15] px-4 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                      >
+                        Mark Completed
+                      </button>
+                    )}
                   </div>
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2 pl-[60px] md:pl-0">
-                  <button
-                    type="button"
-                    onClick={() => void handleOpenChat(swap)}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
-                  >
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    Message
-                  </button>
-
-                  {incoming && swap.status === 'pending' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void handleAction(swap.id, 'accepted')}
-                        className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[#4E5D42] px-4 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        Accept
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleAction(swap.id, 'rejected')}
-                        className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#C86D51]/45 px-4 py-1.5 text-xs font-medium text-[#A1452C] transition-colors hover:bg-[#FDF3EF]"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        Decline
-                      </button>
-                    </>
-                  )}
-
-                  {!incoming && swap.status === 'pending' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleAction(swap.id, 'cancelled')}
-                      className="min-h-[36px] rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#5E5044] hover:bg-[#F3EDE2]"
-                    >
-                      Cancel
-                    </button>
-                  )}
-
-                  {swap.status === 'accepted' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleAction(swap.id, 'completed')}
-                      className="min-h-[36px] rounded-full bg-[#231B15] px-4 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
-                    >
-                      Mark Completed
-                    </button>
-                  )}
-                </div>
+                {isRatingOpen && (
+                  <div className="mt-5 rounded-xl border border-[#E2D8C8] bg-[#F3EDE2]/45 p-4 md:ml-[60px]">
+                    <RateTargetPanel
+                      targetType="swap"
+                      targetId={swap.id}
+                      targetOwnerId={counterpartUid}
+                      targetLabel={`${counterpart}'s swap`}
+                      compact
+                      onUpdated={(summary) => {
+                        setRatingSummaries((prev) => {
+                          const next = new Map(prev);
+                          next.set(makeRatingTargetKey('swap', swap.id), summary);
+                          return next;
+                        });
+                      }}
+                    />
+                  </div>
+                )}
               </article>
             );
           })}
@@ -256,3 +310,4 @@ export function SwapsPage({ onOpenAuth, onOpenConversation }: SwapsPageProps) {
     </div>
   );
 }
+

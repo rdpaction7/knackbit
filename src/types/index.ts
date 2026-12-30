@@ -92,6 +92,12 @@ export interface ChatMessage {
   conversationId: string;
   senderId: string;
   text: string;
+  kind?: 'text' | 'video_swap';
+  videoUrl?: string;
+  videoKey?: string;
+  videoFilename?: string;
+  videoDurationSec?: number;
+  swapTopic?: string;
   createdAt: unknown;
 }
 
@@ -384,3 +390,65 @@ export interface SkillDemoVerification {
   createdAt: unknown;
   updatedAt: unknown;
 }
+
+export type MemberRoleBadge = 'member' | 'moderator' | 'admin' | 'owner';
+
+export interface VerifiedMember {
+  uid: string;
+  verified: boolean;
+  roleBadge?: MemberRoleBadge;
+  updatedAt: unknown;
+}
+
+export interface VideoSwapQuota {
+  id: string;
+  userId: string;
+  dateKey: string;
+  dailyLimitSeconds: number;
+  secondsUsed: number;
+  videosSwappedCount: number;
+  updatedAt: unknown;
+}
+
+export type RatingTargetType = 'course' | 'skill' | 'user' | 'swap';
+
+export interface Rating {
+  id: string;
+  targetType: RatingTargetType;
+  targetId: string;
+  targetOwnerId: string;
+  raterId: string;
+  raterName: string;
+  score: number;
+  comment: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface RatingSummary {
+  average: number;
+  count: number;
+  breakdown: [number, number, number, number, number];
+}
+
+export type ScheduledVideoLessonStatus = 'scheduled' | 'completed' | 'cancelled';
+
+export interface ScheduledVideoLesson {
+  id: string;
+  conversationId: string;
+  proposedBy: string;
+  proposedByName: string;
+  partnerId: string;
+  partnerName: string;
+  participantIds: string[];
+  topic: string;
+  notes: string;
+  scheduledDate: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+  durationMinutes: number; // 15..120
+  videoLink: string; // '' or https://...
+  status: ScheduledVideoLessonStatus;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+

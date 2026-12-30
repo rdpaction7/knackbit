@@ -28,6 +28,7 @@ import {
   subscribeToNotifications,
   subscribeToUserAccount,
   subscribeToWallet,
+  syncMyVerifiedBadge,
 } from '@/src/services/firestoreService';
 import { checkAccountSuspendedViaSupabase } from '@/src/services/suspendedUsersService';
 import type { AppNotification, PublicProfile, StreakRecord, UserAccount, Wallet } from '@/src/types';
@@ -187,14 +188,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         // Verify Owner or Promoted Admin claim via backend + Firestore admins/{uid}
+        let hasPrivilegedRole = isOwnerAccount;
+        let resolvedOwnerFlag = isOwnerAccount;
+        let resolvedAdminFlag = isOwnerAccount;
         try {
           const status = await getAdminStatus();
-          setIsOwner(status.isOwner || isOwnerAccount);
-          setIsAdmin(status.isAdmin || status.isOwner || isOwnerAccount);
+          resolvedOwnerFlag = status.isOwner || isOwnerAccount;
+          resolvedAdminFlag = status.isAdmin || status.isOwner || isOwnerAccount;
+          hasPrivilegedRole = resolvedAdminFlag || resolvedOwnerFlag;
+          setIsOwner(resolvedOwnerFlag);
+          setIsAdmin(resolvedAdminFlag);
         } catch {
           setIsOwner(isOwnerAccount);
           setIsAdmin(isOwnerAccount);
         }
+        void syncMyVerifiedBadge(firebaseUser.uid, hasPrivilegedRole, {
+          isOwner: resolvedOwnerFlag,
+          isAdmin: resolvedAdminFlag,
+        });
       })();
 
       loadInFlightRef.current.set(firebaseUser.uid, promise);
