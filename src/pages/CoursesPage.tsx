@@ -43,7 +43,6 @@ import {
 import { EMBEDDED_COURSES, isEmbeddedCourseId } from '@/src/lib/embeddedCourses';
 import { parseCourseMetaFromDescription } from '@/src/lib/courseMeta';
 import {
-  getPrivateCourseStorageStatus,
   uploadPrivateCourseFile,
   uploadThumbnailToSkillswpa,
 } from '@/src/services/courseFilesService';
@@ -1282,19 +1281,12 @@ function CourseCreatorModal({
   const [lessons, setLessons] = useState<EditableLessonDraft[]>([makeEmptyLessonDraft(0)]);
   const [loadingLessons, setLoadingLessons] = useState(Boolean(initial?.id));
 
-  const [storageReady, setStorageReady] = useState<boolean | null>(null);
   const [uploadingTarget, setUploadingTarget] = useState<string | null>(null);
   const [uploadPct, setUploadPct] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useBodyScrollLock(true, onClose);
-
-  useEffect(() => {
-    getPrivateCourseStorageStatus()
-      .then((info) => setStorageReady(info.ready))
-      .catch(() => setStorageReady(null));
-  }, []);
 
   useEffect(() => {
     if (!initial?.id) return;
@@ -1429,15 +1421,16 @@ function CourseCreatorModal({
           if (variant === 'alt') {
             return { ...l, altMediaUrl: uploaded.url };
           }
-          const inferredType = inferLessonTypeFromFilename(uploaded.displayName, uploaded.url);
+          const inferredType = inferLessonTypeFromFilename(uploaded.displayName || file.name, uploaded.url);
+          const nextContentType =
+            l.contentType === 'article' || inferredType === 'video' || inferredType === 'audio'
+              ? inferredType
+              : l.contentType;
           return {
             ...l,
             mediaUrl: uploaded.url,
-            filename: uploaded.displayName,
-            contentType:
-              l.contentType === 'article' && file.type
-                ? inferredType
-                : l.contentType,
+            filename: uploaded.displayName || file.name,
+            contentType: nextContentType,
           };
         })
       );
@@ -1679,7 +1672,7 @@ function CourseCreatorModal({
 
         {/* Scrollable Clean Body (Whitespace & Hairlines — No Nested Box Soup) */}
         <div className="min-w-0 flex-1 space-y-8 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-7 sm:py-6">
-          {(requiresChangeApproval || storageReady === false || uploadError) && (
+          {(requiresChangeApproval || uploadError) && (
             <div className="space-y-2.5">
               {requiresChangeApproval && (
                 <div className="rounded-2xl border border-[var(--lg-info-border)] bg-[var(--lg-info-bg)] px-4 py-3 text-xs text-[var(--text-espresso)]">
@@ -1689,12 +1682,6 @@ function CourseCreatorModal({
                   <p className="mt-0.5 text-[var(--text-umber)]">
                     Learners continue seeing the current approved version until the Owner or an Admin approves your changes.
                   </p>
-                </div>
-              )}
-
-              {storageReady === false && (
-                <div className="rounded-2xl border border-[var(--lg-info-border)] bg-[var(--lg-info-bg)] px-4 py-3 text-xs text-[var(--text-umber)]">
-                  Media storage is initializing. You can write text lessons now or retry media uploads shortly.
                 </div>
               )}
 

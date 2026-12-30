@@ -595,7 +595,7 @@ export async function readFirestoreDoc(docPath: string, idToken: string): Promis
   return out;
 }
 
-async function listFirestoreCollection(
+export async function listFirestoreCollection(
   collectionName: string,
   idToken: string,
   maxDocs = 500
@@ -755,7 +755,7 @@ export async function checkCourseAccess(courseId: string, caller: VerifiedCaller
     hasEnrollmentRecord && (coursePrice <= 0 || pricePaid >= coursePrice);
 
   const canManage = isAdmin || isCourseCreator;
-  const canDownload = canManage || (courseStatus === 'approved' && hasPurchased);
+  const canDownload = canManage || (courseStatus === 'approved' && (hasPurchased || coursePrice <= 0));
 
   return {
     courseExists: true,

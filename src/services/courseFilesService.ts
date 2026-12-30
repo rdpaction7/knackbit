@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db } from '@/src/lib/firebase';
 import { getPrivateCourseConfig, getSkillSwapConfig, isConfiguredValue } from '@/src/lib/appConfig';
 import { renderCertificatePngBlob } from '@/src/lib/certificatePdf';
@@ -1224,17 +1224,108 @@ export async function replacePrivateCourseFile(
   );
 }
 
-export async function deletePrivateCourseFile(courseId: string, assetId: number | string): Promise<void> {
+export function toCoursePrivateFileDocId(storageKeyOrName: string): string {
+  const input = (storageKeyOrName || '').trim() || `file_${Date.now()}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + ((i + 1) * 31);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const part1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const part2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `cf_${part1}${part2}`;
+}
+
+export async function saveCoursePrivateFileRecord(
+  courseId: string,
+  file: CoursePrivateFileSummary
+): Promise<void> {
+  if (!db || !auth?.currentUser || !courseId) return;
+  const storageKey = (file.name || file.displayName || '').trim().slice(0, 300);
+  const displayName = (file.displayName || storageKey.split('/').pop() || 'course_file')
+    .trim()
+    .slice(0, 255);
+  const url = (file.url || '').trim().slice(0, 1000);
+  if (!storageKey || !displayName || !url) return;
+
+  const docId = toCoursePrivateFileDocId(storageKey);
+  const ref = doc(db, 'courses', courseId, 'privateFiles', docId);
+  const existing = await getDoc(ref).catch(() => null);
+  const safeSize = Math.max(0, Math.min(5368709120, Math.round(Number(file.size) || 0)));
+  const contentType = (file.contentType || 'application/octet-stream').trim().slice(0, 120);
+  const releaseTag = (file.releaseTag || 'server').trim().slice(0, 40);
+
+  if (existing?.exists()) {
+    const prev = existing.data();
+    await setDoc(ref, {
+      id: docId,
+      courseId,
+      creatorId: prev.creatorId || auth.currentUser.uid,
+      storageKey,
+      displayName,
+      size: safeSize,
+      contentType,
+      kind: file.kind,
+      releaseTag,
+      url,
+      createdAt: prev.createdAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return;
+  }
+
+  await setDoc(ref, {
+    id: docId,
+    courseId,
+    creatorId: auth.currentUser.uid,
+    storageKey,
+    displayName,
+    size: safeSize,
+    contentType,
+    kind: file.kind,
+    releaseTag,
+    url,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteCoursePrivateFileRecord(
+  courseId: string,
+  storageKey: string
+): Promise<void> {
+  if (!db || !auth?.currentUser || !courseId || !storageKey) return;
+  const docId = toCoursePrivateFileDocId(storageKey);
+  try {
+    await deleteDoc(doc(db, 'courses', courseId, 'privateFiles', docId));
+  } catch {
+    // Ignore if metadata record wasn't persisted separately (e.g. legacy B2 object)
+  }
+}
+
+export async function deletePrivateCourseFile(
+  courseId: string,
+  assetId: number | string,
+  objectKey?: string
+): Promise<void> {
   const token = await getFirebaseAuthToken();
-  const res = await fetch(
-    getCourseFilesUrl(`/api/course-files/delete?courseId=${encodeURIComponent(courseId)}&assetId=${encodeURIComponent(String(assetId))}`),
-    {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    }
-  );
+  const params = new URLSearchParams({
+    courseId,
+    assetId: String(assetId),
+  });
+  if (objectKey) {
+    params.set('key', objectKey);
+  }
+  const res = await fetch(getCourseFilesUrl(`/api/course-files/delete?${params.toString()}`), {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
   if (!res.ok) {
     throw await parseErrorResponse(res, 'Failed to delete course file.');
   }
@@ -1244,14 +1335,20 @@ export async function authorizeCourseFileDownload(
   courseId: string,
   assetId: number | string,
   mode: 'signed' | 'stream' = 'signed',
-  disposition: 'attachment' | 'inline' = 'attachment'
+  disposition: 'attachment' | 'inline' = 'attachment',
+  objectKey?: string
 ): Promise<CourseDownloadAuthResponse> {
   const token = await getFirebaseAuthToken();
-  const endpoint = getCourseFilesUrl(
-    `/api/course-files/download?courseId=${encodeURIComponent(courseId)}&assetId=${encodeURIComponent(
-      String(assetId)
-    )}&mode=${mode}&disposition=${disposition}`
-  );
+  const params = new URLSearchParams({
+    courseId,
+    assetId: String(assetId),
+    mode,
+    disposition,
+  });
+  if (objectKey) {
+    params.set('key', objectKey);
+  }
+  const endpoint = getCourseFilesUrl(`/api/course-files/download?${params.toString()}`);
 
   const res = await fetch(endpoint, {
     method: 'GET',

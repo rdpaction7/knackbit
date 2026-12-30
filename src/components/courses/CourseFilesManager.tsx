@@ -22,12 +22,16 @@ import { ProtectedVideoPlayer } from '@/src/components/ui/ProtectedVideoPlayer';
 import { useToast } from '@/src/components/ui/Toast';
 import {
   authorizeCourseFileDownload,
+  authorizeTigrisDownload,
   CourseFilesApiError,
+  deleteCoursePrivateFileRecord,
   deletePrivateCourseFile,
   formatUploadStatsLabel,
   getUploadSizeLimitInfo,
   listPrivateCourseFiles,
+  parseTigrisDownloadRef,
   replacePrivateCourseFile,
+  saveCoursePrivateFileRecord,
   uploadPrivateCourseFile,
   type CoursePrivateFileKind,
   type CoursePrivateFileSummary,
@@ -48,6 +52,7 @@ export interface CourseFilesManagerProps {
   isDemo?: boolean;
   onEnroll?: () => void;
   onOpenAuth?: () => void;
+  onFilesLoaded?: (files: CoursePrivateFileSummary[]) => void;
 }
 
 interface ActivePreviewState {
@@ -110,12 +115,12 @@ export function CourseFilesManager({
   isDemo = false,
   onEnroll,
   onOpenAuth,
+  onFilesLoaded,
 }: CourseFilesManagerProps) {
   const { showToast } = useToast();
   const isSignedIn = Boolean(auth?.currentUser) && !isDemo;
 
   const [loading, setLoading] = useState(false);
-  const [configured, setConfigured] = useState<boolean | null>(null);
   const [files, setFiles] = useState<CoursePrivateFileSummary[]>([]);
   const [serverCanManage, setServerCanManage] = useState(false);
   const [serverCanDownload, setServerCanDownload] = useState(false);
@@ -129,6 +134,12 @@ export function CourseFilesManager({
 
   const [preview, setPreview] = useState<ActivePreviewState | null>(null);
   const previewBlobRef = useRef<string | null>(null);
+  const onFilesLoadedRef = useRef(onFilesLoaded);
+  onFilesLoadedRef.current = onFilesLoaded;
+
+  useEffect(() => {
+    onFilesLoadedRef.current?.(files);
+  }, [files]);
 
   const clearPreview = useCallback(() => {
     if (previewBlobRef.current) {
@@ -150,14 +161,12 @@ export function CourseFilesManager({
   const loadFiles = useCallback(async () => {
     if (!isSignedIn || !courseId) {
       setFiles([]);
-      setConfigured(null);
       return;
     }
     setLoading(true);
     setErrorMsg(null);
     try {
       const res = await listPrivateCourseFiles(courseId);
-      setConfigured(res.configured);
       setFiles(Array.isArray(res.files) ? res.files : []);
       setServerCanManage(Boolean(res.canManage));
       setServerCanDownload(Boolean(res.canDownload));
@@ -192,6 +201,8 @@ export function CourseFilesManager({
         setProgressPct,
         setUploadStats
       );
+      await saveCoursePrivateFileRecord(courseId, uploaded).catch(() => {});
+      setFiles((prev) => [uploaded, ...prev.filter((item) => item.name !== uploaded.name)]);
       showToast(`Uploaded "${uploaded.displayName}" to private course vault.`, 'success');
       await loadFiles();
     } catch (err) {
@@ -218,6 +229,11 @@ export function CourseFilesManager({
         setProgressPct,
         setUploadStats
       );
+      await saveCoursePrivateFileRecord(courseId, replaced).catch(() => {});
+      if (target.name && target.name !== replaced.name) {
+        await deletePrivateCourseFile(courseId, target.id, target.name).catch(() => {});
+        await deleteCoursePrivateFileRecord(courseId, target.name);
+      }
       if (preview?.file.id === target.id) {
         clearPreview();
       }
@@ -238,7 +254,8 @@ export function CourseFilesManager({
     if (!deleteTarget) return;
     setDeletingBusy(true);
     try {
-      await deletePrivateCourseFile(courseId, deleteTarget.id);
+      await deletePrivateCourseFile(courseId, deleteTarget.id, deleteTarget.name);
+      await deleteCoursePrivateFileRecord(courseId, deleteTarget.name);
       if (preview?.file.id === deleteTarget.id) {
         clearPreview();
       }
@@ -256,12 +273,15 @@ export function CourseFilesManager({
     setErrorMsg(null);
     setBusyAction(`download:${file.id}`);
     try {
-      let authRes = await authorizeCourseFileDownload(courseId, file.id, 'signed', 'attachment');
+      const tigrisRef = parseTigrisDownloadRef(file.url);
+      let authRes = tigrisRef
+        ? await authorizeTigrisDownload(tigrisRef.key, 'attachment', file.displayName)
+        : await authorizeCourseFileDownload(courseId, file.id, 'signed', 'attachment', file.name);
       let targetHref = authRes.downloadUrl || authRes.blobUrl || '';
       let isBlob = Boolean(authRes.blobUrl && !authRes.downloadUrl);
 
       if (!targetHref) {
-        authRes = await authorizeCourseFileDownload(courseId, file.id, 'stream', 'attachment');
+        authRes = await authorizeCourseFileDownload(courseId, file.id, 'stream', 'attachment', file.name);
         targetHref = authRes.blobUrl || '';
         isBlob = true;
       }
@@ -309,12 +329,17 @@ export function CourseFilesManager({
     try {
       // PDFs load as an authenticated Blob URL so iframe CSP/X-Frame-Options doesn't block them
       const preferStream = file.kind === 'pdf';
-      const authRes = await authorizeCourseFileDownload(
-        courseId,
-        file.id,
-        preferStream ? 'stream' : 'signed',
-        'inline'
-      );
+      const tigrisRef = parseTigrisDownloadRef(file.url);
+      const authRes =
+        !preferStream && tigrisRef
+          ? await authorizeTigrisDownload(tigrisRef.key, 'inline', file.displayName)
+          : await authorizeCourseFileDownload(
+              courseId,
+              file.id,
+              preferStream ? 'stream' : 'signed',
+              'inline',
+              file.name
+            );
       const targetUrl = authRes.blobUrl || authRes.downloadUrl || '';
       if (!targetUrl) {
         throw new Error('Preview stream is unavailable for this file.');
@@ -360,8 +385,8 @@ export function CourseFilesManager({
     );
   }
 
-  // In learner classroom, hide empty unconfigured vault unless the user can manage it
-  if (mode === 'classroom' && configured === false && !effectiveCanManage) {
+  // In learner classroom, hide empty vault unless the viewer can manage it or there's an error
+  if (mode === 'classroom' && !loading && files.length === 0 && !effectiveCanManage && !errorMsg) {
     return null;
   }
 
@@ -405,7 +430,7 @@ export function CourseFilesManager({
             <span>Refresh</span>
           </button>
 
-          {effectiveCanManage && configured !== false && (
+          {effectiveCanManage && (
             <label className="inline-flex min-h-[40px] flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] sm:flex-initial">
               <Upload className="h-3.5 w-3.5 shrink-0" />
               <span>
@@ -451,19 +476,6 @@ export function CourseFilesManager({
               {formatUploadStatsLabel(uploadStats)}
             </p>
           )}
-        </div>
-      )}
-
-      {/* Configuration Notice when server storage is not set yet */}
-      {configured === false && effectiveCanManage && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--lg-info-border)] bg-[var(--lg-info-bg)] p-3.5 text-xs leading-relaxed text-[var(--text-umber)]">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--brand-pine)]" />
-          <div className="min-w-0">
-            <p className="font-semibold text-[var(--text-espresso)]">Server storage is not configured yet</p>
-            <p className="mt-0.5">
-              Set the server storage environment variables to enable private course ZIP, PDF, and video uploads.
-            </p>
-          </div>
         </div>
       )}
 
@@ -532,9 +544,7 @@ export function CourseFilesManager({
         </div>
       ) : files.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[var(--lg-border)] px-4 py-7 text-center text-xs text-[var(--text-muted)]">
-          {configured === false
-            ? 'Private course files will appear here once storage is configured.'
-            : effectiveCanManage
+          {effectiveCanManage
             ? 'No private course files yet. Upload ZIP packages, PDFs, audio, or videos above.'
             : 'No downloadable files are attached to this course yet.'}
         </div>

@@ -1,14 +1,16 @@
 import {
-  handleCourseFilesDelete,
-  handleCourseFilesDownload,
-  handleCourseFilesList,
   handleCourseFilesReplace,
-  handleCourseFilesStatus,
   handleCourseFilesUpload,
   handleCourseThumbnailUpload,
   handleOptions,
   handleSkillDemoUpload,
 } from './_lib.js';
+import {
+  handleCourseFilesDeleteFromStorage,
+  handleCourseFilesDownloadFromStorage,
+  handleCourseFilesListFromStorage,
+  handleCourseFilesStatusFromStorage,
+} from '../tigris/_lib.js';
 
 function getAction(request: Request): string {
   const url = new URL(request.url, 'http://localhost');
@@ -33,9 +35,9 @@ async function dispatch(request: Request): Promise<Response> {
   const action = getAction(request);
   switch (action) {
     case 'status':
-      return request.method === 'GET' ? handleCourseFilesStatus(request) : methodNotAllowed();
+      return request.method === 'GET' ? handleCourseFilesStatusFromStorage(request) : methodNotAllowed();
     case 'list':
-      return request.method === 'GET' ? handleCourseFilesList(request) : methodNotAllowed();
+      return request.method === 'GET' ? handleCourseFilesListFromStorage(request) : methodNotAllowed();
     case 'upload':
       return request.method === 'POST' ? handleCourseFilesUpload(request) : methodNotAllowed();
     case 'replace':
@@ -44,11 +46,11 @@ async function dispatch(request: Request): Promise<Response> {
         : methodNotAllowed();
     case 'delete':
       return request.method === 'DELETE' || request.method === 'POST'
-        ? handleCourseFilesDelete(request)
+        ? handleCourseFilesDeleteFromStorage(request)
         : methodNotAllowed();
     case 'download':
       return request.method === 'GET' || request.method === 'POST'
-        ? handleCourseFilesDownload(request)
+        ? handleCourseFilesDownloadFromStorage(request)
         : methodNotAllowed();
     case 'thumbnail':
       return request.method === 'POST' ? handleCourseThumbnailUpload(request) : methodNotAllowed();

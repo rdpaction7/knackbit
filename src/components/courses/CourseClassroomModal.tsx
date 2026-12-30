@@ -38,7 +38,10 @@ import { EMBEDDED_COURSE_LESSONS, isEmbeddedCourseId } from '@/src/lib/embeddedC
 import { parseCourseMetaFromDescription } from '@/src/lib/courseMeta';
 import { downloadCertificatePdf } from '@/src/lib/certificatePdf';
 import { resolveInlineMediaUrl } from '@/src/services/apiService';
-import { useAuthorizedPrivateMediaUrl } from '@/src/services/courseFilesService';
+import {
+  useAuthorizedPrivateMediaUrl,
+  type CoursePrivateFileSummary,
+} from '@/src/services/courseFilesService';
 import {
   claimCompletedCourseCertificate,
   deleteSingleCourseLesson,
@@ -50,13 +53,19 @@ import {
 } from '@/src/services/firestoreService';
 import type { Certificate, Course, CourseLesson, CourseProgress, LessonAsset, LessonContentType } from '@/src/types';
 
-export function inferLessonTypeFromFilename(filename: string, url = ''): LessonContentType {
+export function detectExplicitMediaKind(filename: string, url = ''): LessonContentType | null {
   const target = `${filename} ${url}`.toLowerCase();
-  if (/\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/.test(target)) return 'video';
-  if (/\.(mp3|wav|ogg|m4a|aac|flac)(\?|#|$)/.test(target)) return 'audio';
-  if (/\.(png|jpe?g|webp|gif|svg|avif)(\?|#|$)/.test(target)) return 'image';
-  if (/\.(pdf|docx?|pptx?|xlsx?|txt|md|csv)(\?|#|$)/.test(target)) return 'document';
-  return 'document';
+  if (/\.(mp4|webm|mov|m4v|mkv|ogv)(\?|#|&|$)/.test(target)) return 'video';
+  if (/\.(mp3|wav|ogg|m4a|aac|flac)(\?|#|&|$)/.test(target)) return 'audio';
+  if (/\.(png|jpe?g|webp|gif|svg|avif)(\?|#|&|$)/.test(target) || /^data:image\//i.test(url.trim())) {
+    return 'image';
+  }
+  if (/\.(pdf|docx?|pptx?|xlsx?|txt|md|csv)(\?|#|&|$)/.test(target)) return 'document';
+  return null;
+}
+
+export function inferLessonTypeFromFilename(filename: string, url = ''): LessonContentType {
+  return detectExplicitMediaKind(filename, url) || 'document';
 }
 
 function buildFallbackLessons(course: Course): CourseLesson[] {
@@ -175,6 +184,34 @@ function buildFallbackLessons(course: Course): CourseLesson[] {
   return built;
 }
 
+function withCourseMediaFallbacks(
+  course: Course,
+  entries: Array<CourseLesson & { lockedPlaceholder?: boolean }>
+): Array<CourseLesson & { lockedPlaceholder?: boolean }> {
+  if (entries.length === 0) return entries;
+  const first = entries[0];
+  if (first.mediaUrl || first.lockedPlaceholder) return entries;
+
+  const fallbackMedia = (course.previewVideoUrl || course.assetUrl || '').trim();
+  if (!fallbackMedia) return entries;
+
+  const isPreview = Boolean(course.previewVideoUrl && fallbackMedia === course.previewVideoUrl.trim());
+  const detected = isPreview
+    ? 'video'
+    : detectExplicitMediaKind(first.filename || course.assetFilename || '', fallbackMedia);
+
+  const nextFirst: CourseLesson & { lockedPlaceholder?: boolean } = {
+    ...first,
+    mediaUrl: fallbackMedia,
+    filename: first.filename || (isPreview ? 'Course Preview.mp4' : course.assetFilename || ''),
+    contentType:
+      detected && (first.contentType === 'article' || isPreview)
+        ? detected
+        : first.contentType,
+  };
+  return [nextFirst, ...entries.slice(1)];
+}
+
 function buildCurriculumEntries(
   course: Course,
   fetchedLessons: CourseLesson[],
@@ -185,7 +222,7 @@ function buildCurriculumEntries(
   }
 
   if (canAccessAll) {
-    if (fetchedLessons.length > 0) return fetchedLessons;
+    if (fetchedLessons.length > 0) return withCourseMediaFallbacks(course, fetchedLessons);
     return buildFallbackLessons(course);
   }
 
@@ -224,7 +261,7 @@ function buildCurriculumEntries(
         });
       }
     }
-    return merged;
+    return withCourseMediaFallbacks(course, merged);
   }
 
   return buildFallbackLessons(course);
@@ -566,8 +603,13 @@ export function CourseClassroomModal({
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [deletingLesson, setDeletingLesson] = useState<CourseLesson | null>(null);
   const [busyDeleteLesson, setBusyDeleteLesson] = useState(false);
+  const [vaultFiles, setVaultFiles] = useState<CoursePrivateFileSummary[]>([]);
 
   useBodyScrollLock(true, onClose);
+
+  useEffect(() => {
+    setVaultFiles([]);
+  }, [course.id]);
 
   useEffect(() => {
     setSelectedAsset(null);
@@ -1122,80 +1164,129 @@ export function CourseClassroomModal({
                             </button>
                           </div>
 
-                          {selectedAsset.type === 'video' ? (
+                          {(() => {
+                            const assetKind =
+                              detectExplicitMediaKind(selectedAsset.name, selectedAsset.url) ||
+                              selectedAsset.type;
+                            if (assetKind === 'video') {
+                              return (
+                                <ProtectedVideoPlayer
+                                  src={selectedAsset.url}
+                                  poster={course.thumbnailUrl || GENERATED_IMAGES.designCraft}
+                                  title={`${activeLesson.title} — ${selectedAsset.name}`}
+                                  viewerLabel={viewerLabel}
+                                />
+                              );
+                            }
+                            if (assetKind === 'audio') {
+                              return (
+                                <ProtectedAudioPlayer
+                                  src={selectedAsset.url}
+                                  title={`${activeLesson.title} — ${selectedAsset.name}`}
+                                />
+                              );
+                            }
+                            if (assetKind === 'image') {
+                              return (
+                                <div
+                                  onContextMenu={(e) => e.preventDefault()}
+                                  className="no-media-save relative overflow-hidden rounded-2xl border border-[var(--lg-border)] bg-black/90"
+                                >
+                                  <ProtectedCourseImage
+                                    src={selectedAsset.url}
+                                    alt={selectedAsset.name}
+                                    className="no-media-save max-h-[420px] w-full object-contain"
+                                  />
+                                </div>
+                              );
+                            }
+                            return (
+                              <ProtectedDocumentStage
+                                mediaUrl={selectedAsset.url}
+                                filename={selectedAsset.name}
+                                title={selectedAsset.name}
+                              />
+                            );
+                          })()}
+                        </div>
+                      ) : (() => {
+                        const firstVaultVideo = vaultFiles.find((f) => f.kind === 'video' && Boolean(f.url));
+                        const firstVaultPlayable =
+                          firstVaultVideo || vaultFiles.find((f) => f.kind !== 'zip' && Boolean(f.url));
+                        const fallbackVaultItem =
+                          !activeLesson.mediaUrl && safeIndex === 0 ? firstVaultPlayable : undefined;
+                        const stageMediaUrl = activeLesson.mediaUrl || fallbackVaultItem?.url || '';
+                        const stageFilename = activeLesson.filename || fallbackVaultItem?.displayName || '';
+                        if (!stageMediaUrl) return null;
+
+                        const explicitKind = detectExplicitMediaKind(stageFilename, stageMediaUrl);
+                        const stageType: LessonContentType =
+                          fallbackVaultItem?.kind === 'video' || explicitKind === 'video' || activeLesson.contentType === 'video'
+                            ? 'video'
+                            : fallbackVaultItem?.kind === 'audio' || explicitKind === 'audio' || activeLesson.contentType === 'audio'
+                            ? 'audio'
+                            : fallbackVaultItem?.kind === 'pdf' || explicitKind === 'document' || activeLesson.contentType === 'document'
+                            ? 'document'
+                            : fallbackVaultItem?.kind === 'image' || explicitKind === 'image' || activeLesson.contentType === 'image'
+                            ? 'image'
+                            : 'article';
+
+                        if (stageType === 'video') {
+                          return (
                             <ProtectedVideoPlayer
-                              src={selectedAsset.url}
+                              src={stageMediaUrl}
+                              altSrc={activeLesson.altMediaUrl}
                               poster={course.thumbnailUrl || GENERATED_IMAGES.designCraft}
-                              title={`${activeLesson.title} — ${selectedAsset.name}`}
+                              title={`Lesson ${activeLesson.order}: ${activeLesson.title}`}
                               viewerLabel={viewerLabel}
                             />
-                          ) : selectedAsset.type === 'audio' ? (
+                          );
+                        }
+                        if (stageType === 'audio') {
+                          return (
                             <ProtectedAudioPlayer
-                              src={selectedAsset.url}
-                              title={`${activeLesson.title} — ${selectedAsset.name}`}
+                              src={stageMediaUrl}
+                              title={`Lesson ${activeLesson.order}: ${activeLesson.title}`}
                             />
-                          ) : selectedAsset.type === 'image' ? (
+                          );
+                        }
+                        if (stageType === 'image') {
+                          return (
                             <div
                               onContextMenu={(e) => e.preventDefault()}
+                              onDragStart={(e) => e.preventDefault()}
                               className="no-media-save relative overflow-hidden rounded-2xl border border-[var(--lg-border)] bg-black/90"
                             >
                               <ProtectedCourseImage
-                                src={selectedAsset.url}
-                                alt={selectedAsset.name}
-                                className="no-media-save max-h-[420px] w-full object-contain"
+                                src={stageMediaUrl}
+                                alt={`Lesson ${activeLesson.order}: ${activeLesson.title}`}
+                                className="no-media-save max-h-[440px] w-full object-contain"
                               />
                             </div>
-                          ) : (
+                          );
+                        }
+                        if (stageType === 'document') {
+                          return (
                             <ProtectedDocumentStage
-                              mediaUrl={selectedAsset.url}
-                              filename={selectedAsset.name}
-                              title={selectedAsset.name}
+                              mediaUrl={stageMediaUrl}
+                              filename={stageFilename}
+                              title={activeLesson.title}
                             />
-                          )}
-                        </div>
-                      ) : activeLesson.contentType === 'video' && activeLesson.mediaUrl ? (
-                        <ProtectedVideoPlayer
-                          src={activeLesson.mediaUrl}
-                          altSrc={activeLesson.altMediaUrl}
-                          poster={course.thumbnailUrl || GENERATED_IMAGES.designCraft}
-                          title={`Lesson ${activeLesson.order}: ${activeLesson.title}`}
-                          viewerLabel={viewerLabel}
-                        />
-                      ) : activeLesson.contentType === 'audio' && activeLesson.mediaUrl ? (
-                        <ProtectedAudioPlayer
-                          src={activeLesson.mediaUrl}
-                          title={`Lesson ${activeLesson.order}: ${activeLesson.title}`}
-                        />
-                      ) : activeLesson.contentType === 'image' && activeLesson.mediaUrl ? (
-                        <div
-                          onContextMenu={(e) => e.preventDefault()}
-                          onDragStart={(e) => e.preventDefault()}
-                          className="no-media-save relative overflow-hidden rounded-2xl border border-[var(--lg-border)] bg-black/90"
-                        >
-                          <ProtectedCourseImage
-                            src={activeLesson.mediaUrl}
-                            alt={`Lesson ${activeLesson.order}: ${activeLesson.title}`}
-                            className="no-media-save max-h-[440px] w-full object-contain"
-                          />
-                        </div>
-                      ) : activeLesson.contentType === 'document' && activeLesson.mediaUrl ? (
-                        <ProtectedDocumentStage
-                          mediaUrl={activeLesson.mediaUrl}
-                          filename={activeLesson.filename}
-                          title={activeLesson.title}
-                        />
-                      ) : activeLesson.mediaUrl ? (
-                        <div
-                          onContextMenu={(e) => e.preventDefault()}
-                          className="no-media-save overflow-hidden rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)]"
-                        >
-                          <ProtectedCourseImage
-                            src={activeLesson.mediaUrl}
-                            alt={`${activeLesson.title} — course lesson visual`}
-                            className="no-media-save max-h-72 w-full object-cover"
-                          />
-                        </div>
-                      ) : null}
+                          );
+                        }
+                        return (
+                          <div
+                            onContextMenu={(e) => e.preventDefault()}
+                            className="no-media-save overflow-hidden rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)]"
+                          >
+                            <ProtectedCourseImage
+                              src={stageMediaUrl}
+                              alt={`${activeLesson.title} — course lesson visual`}
+                              className="no-media-save max-h-72 w-full object-cover"
+                            />
+                          </div>
+                        );
+                      })()}
 
                       {/* Attached Study Assets */}
                       {activeLesson.assets && activeLesson.assets.length > 0 && (
@@ -1308,6 +1399,7 @@ export function CourseClassroomModal({
                     isDemo={isDemo}
                     onEnroll={onEnroll}
                     onOpenAuth={onOpenAuth}
+                    onFilesLoaded={setVaultFiles}
                   />
                 </div>
               )}

@@ -169,6 +169,26 @@
       },
       "required": ["id", "creatorId", "creatorName", "title", "description", "category", "level", "price", "thumbnailUrl", "previewVideoUrl", "assetUrl", "assetFilename", "syllabusSummary", "status", "uniqueViewsCount", "enrollmentsCount", "rewardedMilestones", "createdAt", "updatedAt"]
     },
+    "CoursePrivateFile": {
+      "title": "CoursePrivateFile",
+      "description": "Metadata for a private course file (ZIP, PDF, video, audio, or document) stored in Backblaze B2 or Internet Archive.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storageKey": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "size": { "type": "number" },
+        "contentType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "kind": { "type": "string", "enum": ["zip", "pdf", "video", "audio", "document", "image"] },
+        "releaseTag": { "type": "string", "maxLength": 40 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "creatorId", "storageKey", "displayName", "size", "contentType", "kind", "releaseTag", "url", "createdAt", "updatedAt"]
+    },
     "Enrollment": {
       "title": "Enrollment",
       "description": "Durable learner enrollment record for a free or purchased course.",
@@ -659,6 +679,10 @@
     "/courses/{courseId}/lessons/{lessonId}": {
       "schema": { "$ref": "#/entities/CourseLesson" },
       "description": "Structured course lessons (Lesson 1, Lesson 2, ...) rendered natively in-app."
+    },
+    "/courses/{courseId}/privateFiles/{fileId}": {
+      "schema": { "$ref": "#/entities/CoursePrivateFile" },
+      "description": "Private downloadable/streamable course materials stored on Backblaze B2 or Internet Archive."
     },
     "/courseChangeRequests/{courseId}": {
       "schema": { "$ref": "#/entities/CourseChangeRequest" },

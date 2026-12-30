@@ -4,8 +4,10 @@ import {
   checkCourseAccess,
   handleOptions,
   jsonResponse,
+  listFirestoreCollection,
   readFirestoreDoc,
   verifyCaller,
+  type CoursePrivateFileSummary,
 } from '../course-files/_lib.js';
 
 export { handleOptions };
@@ -2240,6 +2242,483 @@ export async function handleTigrisProxyUpload(req: Request): Promise<Response> {
       etag,
       accessUrl: buildTigrisAccessPath(key, safeFilename),
     });
+  } catch (err) {
+    return formatError(req, err);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Course Files Listing, Status, Download, and Delete (B2 + Internet Archive)
+// -----------------------------------------------------------------------------
+function inferCourseFileKindServer(
+  filename: string
+): 'zip' | 'pdf' | 'video' | 'audio' | 'document' | 'image' {
+  const lower = (filename || '').toLowerCase();
+  if (/\.(zip|tgz|gz)$/.test(lower)) return 'zip';
+  if (/\.pdf$/.test(lower)) return 'pdf';
+  if (/\.(mp4|webm|mov|m4v|mkv|ogv)$/.test(lower)) return 'video';
+  if (/\.(mp3|wav|m4a|ogg|aac|flac)$/.test(lower)) return 'audio';
+  if (/\.(png|jpe?g|webp|gif|avif)$/.test(lower)) return 'image';
+  return 'document';
+}
+
+function unescapeXml(value: string): string {
+  return value
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+function stableNumericId(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) || 1;
+}
+
+function extractKeyAndFilenameFromUrl(rawUrl: string): { key: string; filename?: string } | null {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed, 'http://localhost');
+    if (!parsed.pathname.endsWith('/api/tigris/presign-download')) return null;
+    const key = (parsed.searchParams.get('key') || '').trim();
+    if (!key) return null;
+    const filename = (parsed.searchParams.get('filename') || '').trim() || undefined;
+    return { key, filename };
+  } catch {
+    return null;
+  }
+}
+
+function stripStoragePrefixFromKey(key: string): string {
+  const base = key.split('/').pop() || 'course_file';
+  return base.replace(/^(?:ia_)?\d{10,}_[a-f0-9]{6,12}_/i, '') || base;
+}
+
+async function listB2ObjectsByPrefix(
+  config: TigrisConfig,
+  prefix: string
+): Promise<Array<{ key: string; size: number; updatedAt: string }>> {
+  if (!config.configured) return [];
+  const { host, origin } = buildTigrisVirtualHost(config.bucket, config.endpoint);
+  const { amzDate, dateStamp } = toAmzDate(new Date());
+  const credentialScope = `${dateStamp}/${config.region}/s3/aws4_request`;
+  const canonicalUri = '/';
+  const payloadHash = sha256Hex('');
+
+  const queryEntries: Array<[string, string]> = [
+    ['list-type', '2'],
+    ['max-keys', '200'],
+    ['prefix', prefix],
+  ];
+  const canonicalQueryString = queryEntries
+    .map(([k, v]) => [encodeRfc3986(k), encodeRfc3986(v)] as const)
+    .sort(([aKey, aVal], [bKey, bVal]) =>
+      aKey === bKey ? aVal.localeCompare(bVal) : aKey.localeCompare(bKey)
+    )
+    .map(([k, v]) => `${k}=${v}`)
+    .join('&');
+
+  const canonicalHeaders = [
+    `host:${host}`,
+    `x-amz-content-sha256:${payloadHash}`,
+    `x-amz-date:${amzDate}`,
+  ].join('\n') + '\n';
+  const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+  const canonicalRequest = [
+    'GET',
+    canonicalUri,
+    canonicalQueryString,
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest),
+  ].join('\n');
+
+  const signingKey = getSigningKey(config.secretAccessKey, dateStamp, config.region);
+  const signature = crypto.createHmac('sha256', signingKey).update(stringToSign, 'utf8').digest('hex');
+  const authorization = `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  try {
+    const res = await fetchWithTimeout(
+      `${origin}/?${canonicalQueryString}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: authorization,
+          'x-amz-content-sha256': payloadHash,
+          'x-amz-date': amzDate,
+        },
+      },
+      8000
+    );
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const out: Array<{ key: string; size: number; updatedAt: string }> = [];
+    const blockRe = /<Contents>([\s\S]*?)<\/Contents>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = blockRe.exec(xml)) !== null) {
+      const block = m[1];
+      const keyMatch = block.match(/<Key>([^<]+)<\/Key>/i);
+      const sizeMatch = block.match(/<Size>(\d+)<\/Size>/i);
+      const modMatch = block.match(/<LastModified>([^<]+)<\/LastModified>/i);
+      const rawKey = keyMatch ? unescapeXml(keyMatch[1]).trim() : '';
+      if (!rawKey) continue;
+      out.push({
+        key: rawKey,
+        size: sizeMatch ? Number(sizeMatch[1]) || 0 : 0,
+        updatedAt: modMatch ? modMatch[1].trim() : new Date().toISOString(),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export async function getCourseStorageAvailability(idToken: string): Promise<{
+  configured: boolean;
+  provider: VideoServerProvider;
+  b2Configured: boolean;
+  archiveReady: boolean;
+}> {
+  const b2Config = resolveTigrisConfig();
+  const active = await readActiveVideoServerConfig(idToken);
+  const archiveReady = Boolean(active.cfWorkerBaseUrl && getArchiveProxySecret());
+  const configured =
+    (active.provider === 'archive' ? archiveReady : b2Config.configured) ||
+    archiveReady ||
+    b2Config.configured;
+  return {
+    configured,
+    provider: active.provider,
+    b2Configured: b2Config.configured,
+    archiveReady,
+  };
+}
+
+function toIsoTimestampServer(value: unknown): string {
+  if (typeof value === 'string' && value.trim()) return value;
+  if (value && typeof value === 'object' && 'toDate' in value && typeof (value as { toDate: () => Date }).toDate === 'function') {
+    try {
+      return (value as { toDate: () => Date }).toDate().toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
+async function listMergedCourseFiles(
+  courseId: string,
+  callerIdToken: string,
+  includeAccessUrls: boolean
+): Promise<CoursePrivateFileSummary[]> {
+  const byKey = new Map<string, CoursePrivateFileSummary>();
+
+  const [privateFileDocs, b2Objects, courseDoc] = await Promise.all([
+    listFirestoreCollection(`courses/${courseId}/privateFiles`, callerIdToken, 100).catch(() => []),
+    listB2ObjectsByPrefix(resolveTigrisConfig(), `courses/${courseId}/`).catch(() => []),
+    readFirestoreDoc(`courses/${courseId}`, callerIdToken).catch(() => null),
+  ]);
+
+  for (const docRow of privateFileDocs) {
+    const key = typeof docRow.storageKey === 'string' ? docRow.storageKey.trim() : '';
+    const displayName =
+      (typeof docRow.displayName === 'string' && docRow.displayName.trim()) ||
+      (key ? stripStoragePrefixFromKey(key) : 'course_file');
+    const url =
+      typeof docRow.url === 'string' && docRow.url.trim()
+        ? docRow.url.trim()
+        : key
+        ? buildTigrisAccessPath(key, displayName)
+        : '';
+    const dedupKey = key || url || String(docRow._id || displayName);
+    const kind = inferCourseFileKindServer(displayName);
+    byKey.set(dedupKey, {
+      id: stableNumericId(String(docRow._id || dedupKey)),
+      name: key || String(docRow._id || displayName),
+      displayName,
+      size: typeof docRow.size === 'number' ? Math.max(0, Math.round(docRow.size)) : 0,
+      contentType:
+        typeof docRow.contentType === 'string' && docRow.contentType
+          ? docRow.contentType
+          : inferMimeType(displayName),
+      kind,
+      createdAt: toIsoTimestampServer(docRow.createdAt),
+      updatedAt: toIsoTimestampServer(docRow.updatedAt),
+      releaseTag: typeof docRow.releaseTag === 'string' ? docRow.releaseTag : 'server',
+      url: includeAccessUrls ? url : '',
+    });
+  }
+
+  for (const obj of b2Objects) {
+    if (byKey.has(obj.key)) {
+      const existing = byKey.get(obj.key)!;
+      if (existing.size <= 0 && obj.size > 0) {
+        existing.size = obj.size;
+      }
+      continue;
+    }
+    const displayName = stripStoragePrefixFromKey(obj.key);
+    byKey.set(obj.key, {
+      id: stableNumericId(obj.key),
+      name: obj.key,
+      displayName,
+      size: obj.size,
+      contentType: inferMimeType(displayName),
+      kind: inferCourseFileKindServer(displayName),
+      createdAt: obj.updatedAt,
+      updatedAt: obj.updatedAt,
+      releaseTag: 'server',
+      url: includeAccessUrls ? buildTigrisAccessPath(obj.key, displayName) : '',
+    });
+  }
+
+  const assetUrl = typeof courseDoc?.assetUrl === 'string' ? courseDoc.assetUrl.trim() : '';
+  const assetFilename =
+    typeof courseDoc?.assetFilename === 'string' ? courseDoc.assetFilename.trim() : '';
+  if (assetUrl) {
+    const ref = extractKeyAndFilenameFromUrl(assetUrl);
+    const dedupKey = ref?.key || assetUrl;
+    if (!byKey.has(dedupKey)) {
+      const displayName =
+        assetFilename || ref?.filename || (ref?.key ? stripStoragePrefixFromKey(ref.key) : 'course_material');
+      byKey.set(dedupKey, {
+        id: stableNumericId(dedupKey),
+        name: ref?.key || dedupKey,
+        displayName,
+        size: 0,
+        contentType: inferMimeType(displayName),
+        kind: inferCourseFileKindServer(displayName),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        releaseTag: ref?.key && isArchiveObjectKey(ref.key) ? 'archive' : 'server',
+        url: includeAccessUrls ? assetUrl : '',
+      });
+    }
+  }
+
+  return Array.from(byKey.values());
+}
+
+export async function handleCourseFilesStatusFromStorage(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return handleOptions(req);
+  try {
+    const caller = await verifyCaller(req);
+    const avail = await getCourseStorageAvailability(caller.idToken);
+    return jsonResponse(req, {
+      ok: true,
+      configured: avail.configured,
+      tokenConfigured: avail.configured,
+      privateRepoConfigured: avail.configured,
+      ready: avail.configured,
+      provider: avail.provider,
+      b2Configured: avail.b2Configured,
+      archiveReady: avail.archiveReady,
+    });
+  } catch (err) {
+    return formatError(req, err);
+  }
+}
+
+export async function handleCourseFilesListFromStorage(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return handleOptions(req);
+  try {
+    const caller = await verifyCaller(req);
+    const url = new URL(req.url, 'http://localhost');
+    const courseId = (url.searchParams.get('courseId') || '').trim();
+    if (!SAFE_ID_RE.test(courseId)) {
+      return jsonResponse(req, { error: 'Invalid course ID.' }, 400);
+    }
+
+    const [access, avail] = await Promise.all([
+      checkCourseAccess(courseId, caller),
+      getCourseStorageAvailability(caller.idToken),
+    ]);
+
+    const files = await listMergedCourseFiles(courseId, caller.idToken, access.canDownload);
+    return jsonResponse(req, {
+      ok: true,
+      configured: avail.configured,
+      provider: avail.provider,
+      courseId,
+      canManage: access.canManage,
+      canDownload: access.canDownload,
+      hasPurchased: access.hasPurchased,
+      locked: !access.canDownload,
+      fileCount: files.length,
+      files,
+    });
+  } catch (err) {
+    return formatError(req, err);
+  }
+}
+
+export async function handleCourseFilesDownloadFromStorage(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return handleOptions(req);
+  try {
+    const caller = await verifyCaller(req);
+    const url = new URL(req.url, 'http://localhost');
+    const courseId = (url.searchParams.get('courseId') || '').trim();
+    const assetId = (url.searchParams.get('assetId') || '').trim();
+    let key = (url.searchParams.get('key') || '').trim();
+    const mode = (url.searchParams.get('mode') || 'signed').trim().toLowerCase();
+    const rawDisposition = (url.searchParams.get('disposition') || 'attachment').trim().toLowerCase();
+    const disposition: 'attachment' | 'inline' =
+      rawDisposition === 'inline' ? 'inline' : 'attachment';
+
+    if (!SAFE_ID_RE.test(courseId)) {
+      throw new HttpError(400, 'Invalid course ID.');
+    }
+
+    let resolvedFilename = '';
+    let resolvedContentType = 'application/octet-stream';
+    let resolvedSize = 0;
+
+    if (!key) {
+      const files = await listMergedCourseFiles(courseId, caller.idToken, true);
+      const matched = files.find((f) => String(f.id) === assetId || f.name === assetId);
+      if (!matched) {
+        throw new HttpError(404, 'Course file not found.');
+      }
+      key = matched.name;
+      resolvedFilename = matched.displayName;
+      resolvedContentType = matched.contentType || inferMimeType(matched.displayName);
+      resolvedSize = matched.size || 0;
+    }
+
+    await assertKeyReadAccess(key, caller);
+    const safeFilename = sanitizeUploadFilename(
+      resolvedFilename || key.split('/').pop() || 'course_file'
+    );
+
+    let signedUrl = '';
+    if (isArchiveObjectKey(key)) {
+      const active = await readActiveVideoServerConfig(caller.idToken);
+      const proxySecret = getArchiveProxySecret();
+      if (!active.cfWorkerBaseUrl || !proxySecret) {
+        throw new HttpError(503, 'Internet Archive storage proxy is not configured yet.');
+      }
+      const { token } = createArchiveProxyToken(proxySecret, {
+        m: 'g',
+        k: key,
+        fn: safeFilename,
+        d: disposition,
+        ct: inferMimeType(safeFilename),
+        ttlSeconds: getArchiveLinkTtlSeconds(),
+      });
+      signedUrl = buildArchiveProxyUrl(active.cfWorkerBaseUrl, 'g', token);
+    } else {
+      const config = resolveTigrisConfig();
+      if (!config.configured) {
+        throw new HttpError(503, 'Video server storage is not configured yet.');
+      }
+      signedUrl = await createAuthorizedVideoDownloadUrl({
+        config,
+        key,
+        disposition,
+        safeFilename,
+        expiresInSeconds: DOWNLOAD_EXPIRES_SECONDS,
+      });
+    }
+
+    if (mode === 'stream') {
+      const upstream = await fetchWithTimeout(signedUrl, { method: 'GET' }, 30000);
+      if (!upstream.ok) {
+        throw new HttpError(upstream.status, `Unable to stream file (HTTP ${upstream.status}).`);
+      }
+      const headers = new Headers();
+      headers.set('Content-Type', upstream.headers.get('Content-Type') || resolvedContentType);
+      headers.set('Content-Disposition', `${disposition}; filename="${safeFilename}"`);
+      headers.set('Cache-Control', 'no-store');
+      const arr = await upstream.arrayBuffer();
+      return new Response(arr, { status: 200, headers });
+    }
+
+    return jsonResponse(req, {
+      ok: true,
+      downloadUrl: signedUrl,
+      filename: safeFilename,
+      contentType: resolvedContentType,
+      size: resolvedSize,
+    });
+  } catch (err) {
+    return formatError(req, err);
+  }
+}
+
+export async function handleCourseFilesDeleteFromStorage(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return handleOptions(req);
+  try {
+    if (req.method !== 'DELETE' && req.method !== 'POST') {
+      throw new HttpError(405, 'Method not allowed.');
+    }
+    const caller = await verifyCaller(req);
+    const url = new URL(req.url, 'http://localhost');
+    const courseId = (url.searchParams.get('courseId') || '').trim();
+    const assetId = (url.searchParams.get('assetId') || '').trim();
+    let key = (url.searchParams.get('key') || '').trim();
+
+    if (!key && SAFE_ID_RE.test(courseId) && assetId) {
+      const files = await listMergedCourseFiles(courseId, caller.idToken, true);
+      const matched = files.find((f) => String(f.id) === assetId || f.name === assetId);
+      if (matched) {
+        key = matched.name;
+      }
+    }
+
+    if (!key) {
+      return jsonResponse(req, { ok: true, deleted: false });
+    }
+
+    await assertKeyManageAccess(key, caller);
+
+    if (isArchiveObjectKey(key)) {
+      const active = await readActiveVideoServerConfig(caller.idToken);
+      const proxySecret = getArchiveProxySecret();
+      if (!active.cfWorkerBaseUrl || !proxySecret) {
+        return jsonResponse(req, { ok: true, deleted: false, key });
+      }
+      const { token } = createArchiveProxyToken(proxySecret, {
+        m: 'x',
+        k: key,
+        ttlSeconds: 300,
+      });
+      const delUrl = buildArchiveProxyUrl(active.cfWorkerBaseUrl, 'x', token);
+      const delRes = await fetchWithTimeout(delUrl, { method: 'DELETE' }, 10000);
+      if (!delRes.ok && delRes.status !== 404) {
+        throw new HttpError(502, `Archive delete failed (HTTP ${delRes.status}).`);
+      }
+      return jsonResponse(req, { ok: true, deleted: true, provider: 'archive', key });
+    }
+
+    const config = resolveTigrisConfig();
+    if (!config.configured) {
+      throw new HttpError(503, 'Video server storage is not configured yet.');
+    }
+    const signedDeleteUrl = createTigrisPresignedUrl({
+      config,
+      method: 'DELETE',
+      key,
+      expiresInSeconds: 120,
+    });
+    const delRes = await fetch(signedDeleteUrl, { method: 'DELETE' });
+    if (!delRes.ok && delRes.status !== 404) {
+      throw new HttpError(502, `Server delete failed (HTTP ${delRes.status}).`);
+    }
+    return jsonResponse(req, { ok: true, deleted: true, provider: 'b2', key });
   } catch (err) {
     return formatError(req, err);
   }

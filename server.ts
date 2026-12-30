@@ -15,11 +15,7 @@ import { isPrivateNoindexPath } from './src/lib/seoMeta.ts';
 import { injectRouteSeoIntoHtml } from './src/lib/seoHtml.ts';
 import {
   handleCertificateReleaseSync,
-  handleCourseFilesDelete,
-  handleCourseFilesDownload,
-  handleCourseFilesList,
   handleCourseFilesReplace,
-  handleCourseFilesStatus,
   handleCourseFilesUpload,
   handleCourseThumbnailUpload,
   handleSkillDemoUpload,
@@ -28,6 +24,10 @@ import {
   syncSuspendedUsersArchiveOnServer,
 } from './api/course-files/_lib.ts';
 import {
+  handleCourseFilesDeleteFromStorage,
+  handleCourseFilesDownloadFromStorage,
+  handleCourseFilesListFromStorage,
+  handleCourseFilesStatusFromStorage,
   handleTigrisDelete,
   handleTigrisMultipart,
   handleTigrisPresignDownload,
@@ -519,12 +519,12 @@ async function startServer() {
     }
   }
 
-  app.all('/api/course-files/status', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesStatus, req, res));
-  app.all('/api/course-files/list', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesList, req, res));
+  app.all('/api/course-files/status', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesStatusFromStorage, req, res));
+  app.all('/api/course-files/list', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesListFromStorage, req, res));
   app.all('/api/course-files/upload', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesUpload, req, res));
   app.all('/api/course-files/replace', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesReplace, req, res));
-  app.all('/api/course-files/delete', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesDelete, req, res));
-  app.all('/api/course-files/download', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesDownload, req, res));
+  app.all('/api/course-files/delete', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesDeleteFromStorage, req, res));
+  app.all('/api/course-files/download', (req, res) => void forwardToWebCourseFilesHandler(handleCourseFilesDownloadFromStorage, req, res));
   app.all('/api/course-files/thumbnail', (req, res) => void forwardToWebCourseFilesHandler(handleCourseThumbnailUpload, req, res));
   app.all('/api/course-files/skill-demo', (req, res) => void forwardToWebCourseFilesHandler(handleSkillDemoUpload, req, res));
   app.all('/api/certificates/release', (req, res) => void forwardToWebCourseFilesHandler(handleCertificateReleaseSync, req, res));
