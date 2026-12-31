@@ -268,7 +268,7 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
         skillsWanted: splitCommaList(skillsWantedText),
       });
       await refreshUserData();
-      showToast('Profile and skills saved to Firestore.', 'success');
+      showToast('Profile and skills saved.', 'success');
     } catch (err) {
       showToast(formatFirestoreErrorMessage(err, 'Unable to save profile.'), 'error');
     } finally {
@@ -493,7 +493,7 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#E2D8C8] bg-[#FFFDF9] px-4 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#FAF7F2]">
+                        <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-4 py-1.5 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]">
                           <Upload className="h-3.5 w-3.5 text-[#8C6239]" />
                           <span>{uploadingAvatar ? `Uploading ${avatarPct}%` : 'Upload Photo'}</span>
                           <input

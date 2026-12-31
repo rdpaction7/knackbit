@@ -210,7 +210,7 @@ export function LegalPage({
               onNavigate(isPrivacy ? 'terms' : 'privacy');
             }
           }}
-          className="rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-4 py-2 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
+          className="inline-flex min-h-[40px] items-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
         >
           {isPrivacy ? 'Read Terms of Service' : 'Read Privacy Policy'}
         </a>
@@ -222,7 +222,7 @@ export function LegalPage({
               onAcceptLegal();
               onNavigate('landing');
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#231B15] px-4 py-2 text-xs font-medium text-[#FAF7F2] transition-colors hover:bg-[#3A2E25]"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-5 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)]"
           >
             <Check className="h-3.5 w-3.5" />
             Accept &amp; Continue
@@ -231,7 +231,7 @@ export function LegalPage({
           <button
             type="button"
             onClick={() => onNavigate('landing')}
-            className="rounded-lg bg-[#231B15] px-4 py-2 text-xs font-medium text-[#FAF7F2] transition-colors hover:bg-[#3A2E25]"
+            className="inline-flex min-h-[40px] items-center rounded-full bg-[var(--lg-cta-bg)] px-5 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)]"
           >
             Done Reading
           </button>

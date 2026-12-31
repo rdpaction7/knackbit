@@ -59,7 +59,9 @@ export function MobileNav({
               onClick={() => onNavigate(item.id)}
               aria-label={item.label}
               aria-current={active ? 'page' : undefined}
-              className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-medium transition-colors ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 font-medium transition-colors ${
+                isAdmin ? 'text-[9.5px] tracking-tight sm:text-[10px]' : 'text-[10px]'
+              } ${
                 active ? 'bg-[#F3EDE2] text-[var(--brand-pine)]' : 'text-[#5E5044] hover:text-[#231B15]'
               }`}
             >

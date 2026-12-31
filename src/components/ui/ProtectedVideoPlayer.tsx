@@ -675,6 +675,10 @@ export function ProtectedVideoPlayer({
 
   const hudShowing = hasStarted && (controlsVisible || !isPlaying || settingsView !== 'closed');
 
+  if (!src?.trim() && !altSrc?.trim()) {
+    return null;
+  }
+
   return (
     <div
       ref={containerRef}

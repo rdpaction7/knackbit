@@ -148,61 +148,63 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-8 pb-24 sm:px-6 sm:pb-14 lg:px-8">
-      <div className="border-b border-[#E2D8C8] pb-6">
-        <div className="inline-flex items-center gap-2 rounded-full border border-[#E2D8C8] bg-[#F3EDE2] px-3 py-1 text-xs font-medium text-[#8C6239]">
-          <ShieldCheck className="h-3.5 w-3.5" />
-          <span>Public Credential Verification</span>
-        </div>
-        <h1 className="mt-3 font-serif-display text-3xl font-semibold text-[#231B15] sm:text-4xl">
-          Verify a SkillSwap Certificate
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-5 py-12 pb-28 sm:px-8 sm:py-16">
+      <header className="border-b border-[var(--lg-border)] pb-8">
+        <p className="text-xs font-medium text-[var(--brand-mint-ink)]">
+          Public credential verification
+        </p>
+        <h1
+          className="mt-2 font-serif-display font-semibold leading-[1.06] tracking-[-0.035em] text-[var(--text-espresso)]"
+          style={{ fontSize: 'clamp(2.1rem, 4.4vw, 3.1rem)' }}
+        >
+          Verify a certificate.
         </h1>
-        <p className="mt-1.5 max-w-2xl text-sm text-[#5E5044]">
-          Enter a unique SkillSwap Certificate ID (for example <span className="font-mono-tabular font-semibold text-[#231B15]">SS-7K4M9P2Q8X</span>) or paste a verification URL to confirm authenticity.
+        <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-[var(--text-umber)]">
+          Enter a unique SkillSwap Certificate ID (for example <span className="font-mono-tabular font-semibold text-[var(--text-espresso)]">SS-7K4M9P2Q8X</span>) or paste a verification URL to confirm authenticity.
         </p>
 
-        <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+        <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-3 sm:flex-row">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#847566]" />
+            <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
             <input
               type="text"
               value={inputCode}
               onChange={(e) => setInputCode(e.target.value)}
               placeholder="Enter Certificate ID (e.g. SS-7K4M9P2Q8X) or paste verify link"
               aria-label="Certificate ID"
-              className="font-mono-tabular min-h-[46px] w-full rounded-xl border border-[#E2D8C8] bg-[#FFFDF9] pl-10 pr-4 text-sm text-[#231B15] placeholder:text-[#847566] focus:border-[#8C6239] focus:outline-none"
+              className="font-mono-tabular min-h-[46px] w-full rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] pl-11 pr-5 text-sm text-[var(--text-espresso)] focus:outline-none"
             />
           </div>
           <button
             type="submit"
             disabled={loading || !inputCode.trim()}
-            className="min-h-[46px] shrink-0 rounded-xl bg-[#231B15] px-6 py-2.5 text-sm font-medium text-[#FAF7F2] hover:bg-[#3A2E25] disabled:opacity-50"
+            className="min-h-[46px] shrink-0 whitespace-nowrap rounded-full bg-[var(--lg-cta-bg)] px-7 py-2.5 text-sm font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-50"
           >
-            {loading ? 'Verifying...' : 'Verify Certificate'}
+            {loading ? 'Verifying...' : 'Verify certificate'}
           </button>
         </form>
-      </div>
+      </header>
 
       {/* Results Area */}
       {loading ? (
-        <div className="mt-8 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-10 text-center text-sm text-[#5E5044]">
+        <div className="py-16 text-center text-sm text-[var(--text-muted)]">
           Checking SkillSwap credential registry...
         </div>
       ) : errorMsg ? (
-        <div className="mt-8 rounded-2xl border border-[#C86D51]/40 bg-[#FDF3EF] p-6 text-center">
-          <XCircle className="mx-auto h-8 w-8 text-[#A1452C]" />
-          <h2 className="mt-2 font-serif-display text-xl font-semibold text-[#7B321C]">
+        <div className="mt-8 rounded-2xl border border-[var(--lg-danger-border)] bg-[var(--lg-danger-bg)] p-8 text-center">
+          <XCircle className="mx-auto h-8 w-8 text-[var(--lg-danger-text)]" />
+          <h2 className="mt-2.5 font-serif-display text-xl font-semibold text-[var(--lg-danger-text)]">
             Invalid Certificate ID
           </h2>
-          <p className="mt-1 text-sm text-[#7B321C]/85">{errorMsg}</p>
+          <p className="mt-1 text-sm text-[var(--lg-danger-text)]/90">{errorMsg}</p>
         </div>
       ) : notFound && searchedCode ? (
-        <div className="mt-8 rounded-2xl border border-[#C86D51]/40 bg-[#FDF3EF] p-8 text-center">
-          <XCircle className="mx-auto h-9 w-9 text-[#A1452C]" />
-          <h2 className="mt-3 font-serif-display text-2xl font-semibold text-[#7B321C]">
+        <div className="mt-8 rounded-2xl border border-[var(--lg-danger-border)] bg-[var(--lg-danger-bg)] p-8 text-center">
+          <XCircle className="mx-auto h-9 w-9 text-[var(--lg-danger-text)]" />
+          <h2 className="mt-3 font-serif-display text-2xl font-semibold text-[var(--lg-danger-text)]">
             Certificate Not Found
           </h2>
-          <p className="mx-auto mt-1.5 max-w-md text-sm text-[#7B321C]/85">
+          <p className="mx-auto mt-1.5 max-w-md text-sm text-[var(--lg-danger-text)]/90">
             No certificate matching <span className="font-mono-tabular font-semibold">{searchedCode}</span> exists in the SkillSwap ledger. Double-check the ID for typos.
           </p>
         </div>
@@ -211,20 +213,20 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
           <div
             className={`flex flex-col justify-between gap-4 rounded-2xl border p-5 sm:flex-row sm:items-center ${
               certificate.revoked
-                ? 'border-[#C86D51]/45 bg-[#FDF3EF]'
-                : 'border-[#4E5D42]/40 bg-[#F4F7F1]'
+                ? 'border-[var(--lg-danger-border)] bg-[var(--lg-danger-bg)]'
+                : 'border-[var(--lg-success-border)] bg-[var(--lg-success-bg)]'
             }`}
           >
             <div className="flex items-start gap-3">
               {certificate.revoked ? (
-                <ShieldAlert className="mt-0.5 h-6 w-6 shrink-0 text-[#A1452C]" />
+                <ShieldAlert className="mt-0.5 h-6 w-6 shrink-0 text-[var(--lg-danger-text)]" />
               ) : (
-                <ShieldCheck className="mt-0.5 h-6 w-6 shrink-0 text-[#4E5D42]" />
+                <ShieldCheck className="mt-0.5 h-6 w-6 shrink-0 text-[var(--lg-success-text)]" />
               )}
               <div>
                 <h2
                   className={`font-serif-display text-xl font-semibold ${
-                    certificate.revoked ? 'text-[#7B321C]' : 'text-[#2D3B23]'
+                    certificate.revoked ? 'text-[var(--lg-danger-text)]' : 'text-[var(--lg-success-text)]'
                   }`}
                 >
                   {certificate.revoked
@@ -233,7 +235,7 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
                 </h2>
                 <p
                   className={`mt-1 text-xs ${
-                    certificate.revoked ? 'text-[#7B321C]/85' : 'text-[#3F4D34]'
+                    certificate.revoked ? 'text-[var(--lg-danger-text)]/90' : 'text-[var(--lg-success-text)]/90'
                   }`}
                 >
                   Awarded to <span className="font-semibold">{certificate.studentName}</span> for completing{' '}
@@ -247,28 +249,28 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
               <button
                 type="button"
                 onClick={() => void handleCopyVerifyUrl()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3.5 py-2 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2]"
+                className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-4 py-1.5 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
               >
-                {copiedUrl ? <Check className="h-3.5 w-3.5 text-[#4E5D42]" /> : <Copy className="h-3.5 w-3.5 text-[#8C6239]" />}
-                Copy Link
+                {copiedUrl ? <Check className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" /> : <Copy className="h-3.5 w-3.5 text-[var(--brand-pine)]" />}
+                {copiedUrl ? 'Copied' : 'Copy Link'}
               </button>
               <button
                 type="button"
                 disabled={downloading !== null}
                 onClick={() => void handleDownloadPng()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E2D8C8] bg-[#FFFDF9] px-3.5 py-2 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2] disabled:opacity-50"
+                className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-4 py-1.5 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
               >
-                <Download className="h-3.5 w-3.5 text-[#8C6239]" />
-                {downloading === 'png' ? 'Preparing PNG...' : 'Download PNG'}
+                <Download className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                {downloading === 'png' ? 'Preparing...' : 'PNG'}
               </button>
               <button
                 type="button"
                 disabled={downloading !== null}
                 onClick={() => void handleDownload()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#231B15] px-4 py-2 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25] disabled:opacity-50"
+                className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" />
-                {downloading === 'pdf' ? 'Preparing PDF...' : 'Download PDF'}
+                {downloading === 'pdf' ? 'Preparing...' : 'PDF'}
               </button>
             </div>
           </div>
@@ -276,26 +278,26 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
           <CertificatePreviewCard certificate={certificate} />
         </div>
       ) : (
-        <div className="mt-8 rounded-2xl border border-[#E2D8C8] bg-[#FFFDF9] p-8 text-center">
-          <Award className="mx-auto h-9 w-9 text-[#8C6239]" />
-          <h2 className="mt-3 font-serif-display text-xl font-semibold text-[#231B15]">
-            Ready to Verify Any Credential
+        <div className="py-20 text-center">
+          <Award className="mx-auto h-8 w-8 text-[var(--brand-pine)] opacity-85" />
+          <h2 className="mt-3 font-serif-display text-2xl font-semibold text-[var(--text-espresso)]">
+            Ready to verify any credential
           </h2>
-          <p className="mx-auto mt-1.5 max-w-md text-sm text-[#5E5044]">
-            Completed a course on SkillSwap? Open your Profile dashboard to view your earned certificates or browse courses to earn one.
+          <p className="mx-auto mt-1.5 max-w-md text-sm text-[var(--text-umber)]">
+            Completed a course on SkillSwap? Open your Profile to view your earned certificates or browse courses to earn one.
           </p>
-          <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+          <div className="mt-6 flex flex-wrap justify-center gap-2.5">
             <button
               type="button"
               onClick={() => onNavigate('courses')}
-              className="rounded-lg bg-[#231B15] px-4 py-2 text-xs font-medium text-[#FAF7F2] hover:bg-[#3A2E25]"
+              className="min-h-[40px] rounded-full bg-[var(--lg-cta-bg)] px-5 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)]"
             >
               Browse Courses
             </button>
             <button
               type="button"
               onClick={() => onNavigate('profile')}
-              className="rounded-lg border border-[#E2D8C8] bg-[#FAF7F2] px-4 py-2 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2]"
+              className="min-h-[40px] rounded-full border border-[var(--lg-border)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
             >
               My Certificates
             </button>

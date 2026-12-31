@@ -57,7 +57,6 @@ import { resolveInlineMediaUrl } from '@/src/services/apiService';
 import {
   detectSourceServerNumber,
   useAuthorizedPrivateMediaUrl,
-  type CoursePrivateFileSummary,
 } from '@/src/services/courseFilesService';
 import {
   claimCompletedCourseCertificate,
@@ -71,12 +70,14 @@ import {
 import type { Certificate, Course, CourseLesson, CourseProgress, LessonAsset, LessonContentType } from '@/src/types';
 
 export function detectExplicitMediaKind(filename: string, url = ''): LessonContentType | null {
-  const target = `${filename} ${url}`.toLowerCase();
+  const trimmedUrl = (url || '').trim();
+  const target = `${filename} ${trimmedUrl}`.toLowerCase();
+  if (/^data:video\//i.test(trimmedUrl)) return 'video';
+  if (/^data:audio\//i.test(trimmedUrl)) return 'audio';
+  if (/^data:image\//i.test(trimmedUrl)) return 'image';
   if (/\.(mp4|webm|mov|m4v|mkv|ogv)(\?|#|&|$)/.test(target)) return 'video';
   if (/\.(mp3|wav|ogg|m4a|aac|flac)(\?|#|&|$)/.test(target)) return 'audio';
-  if (/\.(png|jpe?g|webp|gif|svg|avif)(\?|#|&|$)/.test(target) || /^data:image\//i.test(url.trim())) {
-    return 'image';
-  }
+  if (/\.(png|jpe?g|webp|gif|svg|avif)(\?|#|&|$)/.test(target)) return 'image';
   if (/\.(pdf|docx?|pptx?|xlsx?|txt|md|csv)(\?|#|&|$)/.test(target)) return 'document';
   return null;
 }
@@ -208,26 +209,33 @@ function withCourseMediaFallbacks(
 ): Array<CourseLesson & { lockedPlaceholder?: boolean }> {
   if (entries.length === 0) return entries;
   const first = entries[0];
-  if (first.mediaUrl || first.lockedPlaceholder) return entries;
+  if ((first.mediaUrl || '').trim() || first.lockedPlaceholder) return entries;
+
+  const previewUrl = (course.previewVideoUrl || '').trim();
+  const previewKind = previewUrl ? detectExplicitMediaKind('', previewUrl) : null;
+  const usablePreviewUrl =
+    previewUrl && previewKind !== 'image' && previewKind !== 'document' ? previewUrl : '';
 
   const fallbackMedia = canAccessAll
-    ? (course.previewVideoUrl || course.assetUrl || '').trim()
-    : (course.previewVideoUrl || '').trim();
+    ? usablePreviewUrl || (entries.length === 1 ? (course.assetUrl || '').trim() : '')
+    : usablePreviewUrl;
   if (!fallbackMedia) return entries;
 
-  const isPreview = Boolean(course.previewVideoUrl && fallbackMedia === course.previewVideoUrl.trim());
+  const isPreview = Boolean(usablePreviewUrl && fallbackMedia === usablePreviewUrl);
   const detected = isPreview
     ? 'video'
     : detectExplicitMediaKind(first.filename || course.assetFilename || '', fallbackMedia);
+
+  // Never inject an asset of an incompatible kind into a lesson that declared video/audio
+  if (!isPreview && !detected && (first.contentType === 'video' || first.contentType === 'audio')) {
+    return entries;
+  }
 
   const nextFirst: CourseLesson & { lockedPlaceholder?: boolean } = {
     ...first,
     mediaUrl: fallbackMedia,
     filename: first.filename || (isPreview ? 'Course Preview.mp4' : course.assetFilename || ''),
-    contentType:
-      detected && (first.contentType === 'article' || isPreview)
-        ? detected
-        : first.contentType,
+    contentType: detected || first.contentType,
   };
   return [nextFirst, ...entries.slice(1)];
 }
@@ -886,7 +894,6 @@ export function CourseClassroomModal({
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [deletingLesson, setDeletingLesson] = useState<CourseLesson | null>(null);
   const [busyDeleteLesson, setBusyDeleteLesson] = useState(false);
-  const [vaultFiles, setVaultFiles] = useState<CoursePrivateFileSummary[]>([]);
   const [isFollowingCreator, setIsFollowingCreator] = useState(false);
 
   useEffect(() => {
@@ -904,10 +911,6 @@ export function CourseClassroomModal({
   }, [userId, isDemo, isOwner, course.creatorId]);
 
   useBodyScrollLock(true, onClose);
-
-  useEffect(() => {
-    setVaultFiles([]);
-  }, [course.id]);
 
   useEffect(() => {
     setSelectedAsset(null);
@@ -1032,32 +1035,32 @@ export function CourseClassroomModal({
     if (!activeLesson || !isActiveLessonUnlocked) {
       return { stageMediaUrl: '', stageFilename: '', stageType: 'article' as LessonContentType };
     }
-    const firstVaultVideo = canAccessAll
-      ? vaultFiles.find((f) => f.kind === 'video' && Boolean(f.url))
-      : undefined;
-    const firstVaultPlayable = canAccessAll
-      ? firstVaultVideo || vaultFiles.find((f) => f.kind !== 'zip' && Boolean(f.url))
-      : undefined;
-    const fallbackVaultItem =
-      !activeLesson.mediaUrl && safeIndex === 0 ? firstVaultPlayable : undefined;
-    const stageMediaUrl = activeLesson.mediaUrl || fallbackVaultItem?.url || '';
-    const stageFilename = activeLesson.filename || fallbackVaultItem?.displayName || '';
+    const stageMediaUrl = (activeLesson.mediaUrl || '').trim();
+    const stageFilename = (activeLesson.filename || '').trim();
     if (!stageMediaUrl) {
       return { stageMediaUrl: '', stageFilename: '', stageType: 'article' as LessonContentType };
     }
     const explicitKind = detectExplicitMediaKind(stageFilename, stageMediaUrl);
+    if (explicitKind) {
+      return { stageMediaUrl, stageFilename, stageType: explicitKind };
+    }
+    // Only trust declared video/audio type when the URL is a real stream/http/blob source
+    const isLikelyStreamUrl =
+      /^https?:\/\//i.test(stageMediaUrl) ||
+      /^\/api\//i.test(stageMediaUrl) ||
+      /^blob:/i.test(stageMediaUrl);
+    if (!isLikelyStreamUrl) {
+      return { stageMediaUrl: '', stageFilename: '', stageType: 'article' as LessonContentType };
+    }
     const stageType: LessonContentType =
-      fallbackVaultItem?.kind === 'video' || explicitKind === 'video' || activeLesson.contentType === 'video'
-        ? 'video'
-        : fallbackVaultItem?.kind === 'audio' || explicitKind === 'audio' || activeLesson.contentType === 'audio'
-        ? 'audio'
-        : fallbackVaultItem?.kind === 'pdf' || explicitKind === 'document' || activeLesson.contentType === 'document'
-        ? 'document'
-        : fallbackVaultItem?.kind === 'image' || explicitKind === 'image' || activeLesson.contentType === 'image'
-        ? 'image'
+      activeLesson.contentType === 'video' ||
+      activeLesson.contentType === 'audio' ||
+      activeLesson.contentType === 'image' ||
+      activeLesson.contentType === 'document'
+        ? activeLesson.contentType
         : 'article';
     return { stageMediaUrl, stageFilename, stageType };
-  }, [activeLesson, isActiveLessonUnlocked, canAccessAll, vaultFiles, safeIndex]);
+  }, [activeLesson, isActiveLessonUnlocked]);
 
   const completedSet = useMemo(
     () => new Set(courseProgress?.completedLessonIds || []),
@@ -1867,7 +1870,6 @@ export function CourseClassroomModal({
                     isDemo={isDemo}
                     onEnroll={onEnroll}
                     onOpenAuth={onOpenAuth}
-                    onFilesLoaded={setVaultFiles}
                   />
                 </div>
               )}

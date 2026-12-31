@@ -252,7 +252,7 @@ export function MemberAvatar({
         ) : (
           <span
             aria-hidden="true"
-            className="flex h-full w-full items-center justify-center bg-[#004D40]/12 font-semibold text-[#004D40]"
+            className="flex h-full w-full items-center justify-center bg-[#00D68F]/14 font-semibold text-[var(--brand-pine)]"
             style={{ fontSize: Math.max(10, Math.round(size * 0.4)) }}
           >
             {(name || 'M').trim().slice(0, 1).toUpperCase()}

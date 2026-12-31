@@ -77,7 +77,6 @@ export function AdminConsolePage() {
 
   const [serverVerified, setServerVerified] = useState<boolean | null>(null);
   const [serverIsOwner, setServerIsOwner] = useState(false);
-  const [adminModeLabel, setAdminModeLabel] = useState('');
   const [tab, setTab] = useState<'console' | 'users' | 'courses' | 'certificates' | 'skills' | 'reports' | 'audit'>('console');
 
   // Terminal State
@@ -148,12 +147,10 @@ export function AdminConsolePage() {
       .then((res) => {
         setServerVerified(res.isAdmin);
         setServerIsOwner(res.isOwner || ownerEmailMatch);
-        setAdminModeLabel(res.adminMode);
       })
       .catch(() => {
         setServerVerified(ownerEmailMatch || isAdmin);
         setServerIsOwner(ownerEmailMatch);
-        setAdminModeLabel('firebase-auth-rules');
       });
   }, [user?.uid, user?.email, isAdmin]);
 
@@ -421,50 +418,62 @@ export function AdminConsolePage() {
 
   return (
     <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-8 pb-24 sm:px-6 sm:pb-12 lg:px-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E2D8C8] pb-6">
-        <div>
-          <p className="text-xs font-medium text-[#4E5D42]">
-            Rank: {effectiveIsOwner ? 'Owner' : 'Admin'} · Verified ({user.email}) · {adminModeLabel}
+      <header className="border-b border-[var(--lg-border)]">
+        <div className="pb-5">
+          <p className="text-xs font-medium text-[var(--brand-mint-ink)]">
+            {effectiveIsOwner ? 'Owner' : 'Admin'} · {user.email}
           </p>
-          <h1 className="mt-1 font-serif-display text-3xl font-semibold text-[#231B15]">
+          <h1
+            className="mt-1.5 font-serif-display font-semibold leading-[1.06] tracking-[-0.035em] text-[var(--text-espresso)]"
+            style={{ fontSize: 'clamp(2rem, 4vw, 2.75rem)' }}
+          >
             {effectiveIsOwner ? 'Owner & Admin Console' : 'Admin Console'}
           </h1>
         </div>
 
-        <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
-          <div className="flex w-full sm:w-auto flex-wrap gap-1 rounded-lg bg-[#F3EDE2] p-1">
-            {(
-              [
-                { id: 'console', label: 'Command Console' },
-                { id: 'users', label: `Users (${users.length})` },
-                {
-                  id: 'courses',
-                  label: `Courses (${courses.length}${
-                    pendingCourses.length + pendingChanges.length > 0
-                      ? ` · ${pendingCourses.length + pendingChanges.length} pending`
-                      : ''
-                  })`,
-                },
-                { id: 'certificates', label: 'Certificates' },
-                { id: 'skills', label: `Skills & Categories` },
-                { id: 'reports', label: `Reports (${reports.filter((r) => r.status === 'open').length})` },
-                { id: 'audit', label: 'Audit Logs' },
-              ] as const
-            ).map((t) => (
+        <nav
+          aria-label="Admin sections"
+          className="flex items-center gap-6 overflow-x-auto"
+        >
+          {(
+            [
+              { id: 'console', label: 'Console' },
+              { id: 'users', label: `Users (${users.length})` },
+              {
+                id: 'courses',
+                label: `Courses (${courses.length}${
+                  pendingCourses.length + pendingChanges.length > 0
+                    ? ` · ${pendingCourses.length + pendingChanges.length} pending`
+                    : ''
+                })`,
+              },
+              { id: 'certificates', label: 'Certificates' },
+              { id: 'skills', label: 'Skills & Categories' },
+              { id: 'reports', label: `Reports (${reports.filter((r) => r.status === 'open').length})` },
+              { id: 'audit', label: 'Audit Logs' },
+            ] as const
+          ).map((t) => {
+            const active = tab === t.id;
+            return (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  tab === t.id ? 'bg-[#FFFDF9] text-[#231B15] shadow-xs' : 'text-[#5E5044] hover:text-[#231B15]'
+                className={`relative shrink-0 whitespace-nowrap pb-3 text-sm font-medium transition-colors ${
+                  active
+                    ? 'text-[var(--text-espresso)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-espresso)]'
                 }`}
               >
                 {t.label}
+                {active && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-full bg-[#00D68F]" />
+                )}
               </button>
-            ))}
-          </div>
-        </div>
-      </div>
+            );
+          })}
+        </nav>
+      </header>
 
       {!user.emailVerified && (
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C86D51]/40 bg-[#FDF3EF] px-4 py-3 text-xs text-[#7B321C]">
@@ -489,7 +498,7 @@ export function AdminConsolePage() {
                   setSendingVerify(false);
                 }
               }}
-              className="rounded-lg bg-[#8C6239] px-3 py-1.5 font-medium text-white hover:bg-[#75502C] disabled:opacity-50"
+              className="rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)] disabled:opacity-50"
             >
               {sendingVerify ? 'Sending...' : 'Send Verification Email'}
             </button>
@@ -505,7 +514,7 @@ export function AdminConsolePage() {
                   user.emailVerified ? 'success' : 'info'
                 );
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#C86D51]/50 bg-white px-3 py-1.5 font-medium text-[#7B321C]"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--lg-danger-border)] bg-[var(--lg-surface)] px-4 py-1.5 text-xs font-medium text-[var(--lg-danger-text)]"
             >
               <RefreshCw className="h-3.5 w-3.5" /> Refresh Status
             </button>
@@ -537,7 +546,7 @@ export function AdminConsolePage() {
             <button
               type="button"
               onClick={() => setTab('courses')}
-              className="shrink-0 rounded-lg bg-[#231B15] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#3A2E25]"
+              className="shrink-0 whitespace-nowrap rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
             >
               Review Requests
             </button>
