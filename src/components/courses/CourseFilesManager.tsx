@@ -329,17 +329,27 @@ export function CourseFilesManager({
     setErrorMsg(null);
     setBusyAction(`download:${file.id}`);
     try {
-      const tigrisRef = parseTigrisDownloadRef(file.url);
-      let authRes = tigrisRef
-        ? await authorizeTigrisDownload(tigrisRef.key, 'attachment', file.displayName)
-        : await authorizeCourseFileDownload(courseId, file.id, 'signed', 'attachment', file.name);
-      let targetHref = authRes.downloadUrl || authRes.blobUrl || '';
-      let isBlob = Boolean(authRes.blobUrl && !authRes.downloadUrl);
+      const isDirectExternal = /^https:\/\/archive\.org\/download\//i.test((file.url || '').trim());
+      let targetHref = '';
+      let isBlob = false;
+      let resolvedName = file.displayName || 'course_file';
 
-      if (!targetHref) {
-        authRes = await authorizeCourseFileDownload(courseId, file.id, 'stream', 'attachment', file.name);
-        targetHref = authRes.blobUrl || '';
-        isBlob = true;
+      if (isDirectExternal) {
+        targetHref = file.url.trim();
+      } else {
+        const tigrisRef = parseTigrisDownloadRef(file.url);
+        let authRes = tigrisRef
+          ? await authorizeTigrisDownload(tigrisRef.key, 'attachment', file.displayName)
+          : await authorizeCourseFileDownload(courseId, file.id, 'signed', 'attachment', file.name);
+        targetHref = authRes.downloadUrl || authRes.blobUrl || '';
+        isBlob = Boolean(authRes.blobUrl && !authRes.downloadUrl);
+        resolvedName = file.displayName || authRes.filename || 'course_file';
+
+        if (!targetHref) {
+          authRes = await authorizeCourseFileDownload(courseId, file.id, 'stream', 'attachment', file.name);
+          targetHref = authRes.blobUrl || '';
+          isBlob = true;
+        }
       }
 
       if (!targetHref) {
@@ -348,7 +358,7 @@ export function CourseFilesManager({
 
       const link = document.createElement('a');
       link.href = targetHref;
-      link.download = file.displayName || authRes.filename || 'course_file';
+      link.download = resolvedName;
       link.rel = 'noopener noreferrer';
       document.body.appendChild(link);
       link.click();
@@ -383,6 +393,12 @@ export function CourseFilesManager({
     setBusyAction(`view:${file.id}`);
     clearPreview();
     try {
+      const isDirectExternal = /^https:\/\/archive\.org\/download\//i.test((file.url || '').trim());
+      if (isDirectExternal) {
+        setPreview({ file, url: file.url.trim(), isBlob: false });
+        return;
+      }
+
       // PDFs load as an authenticated Blob URL so iframe CSP/X-Frame-Options doesn't block them
       const preferStream = file.kind === 'pdf';
       const tigrisRef = parseTigrisDownloadRef(file.url);
