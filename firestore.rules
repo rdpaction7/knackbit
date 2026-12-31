@@ -562,13 +562,19 @@ service cloud.firestore {
 
     function isValidEnrollment(data) {
       return data.keys().hasAll(['id', 'courseId', 'courseTitle', 'creatorId', 'userId', 'pricePaid', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'courseId', 'courseTitle', 'creatorId', 'userId', 'pricePaid', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'courseId', 'courseTitle', 'creatorId', 'userId', 'pricePaid',
+          'originalPrice', 'promoCode', 'bundleId', 'createdAt'
+        ]) &&
         isValidCompositeId(data.id) &&
         isValidId(data.courseId) &&
         data.courseTitle is string && data.courseTitle.size() >= 1 && data.courseTitle.size() <= 120 &&
         isValidId(data.creatorId) &&
         isValidId(data.userId) &&
-        data.pricePaid is int && data.pricePaid >= 0 && data.pricePaid <= 50 &&
+        data.pricePaid is int && data.pricePaid >= 0 && data.pricePaid <= 500 &&
+        (!('originalPrice' in data.keys()) || (data.originalPrice is int && data.originalPrice >= 0 && data.originalPrice <= 500)) &&
+        (!('promoCode' in data.keys()) || (data.promoCode is string && data.promoCode.size() <= 32)) &&
+        (!('bundleId' in data.keys()) || (data.bundleId is string && data.bundleId.size() <= 128)) &&
         data.createdAt is timestamp;
     }
 
@@ -794,11 +800,12 @@ service cloud.firestore {
           'totalLessons', 'completed', 'certificateId', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'courseId', 'userId', 'completedLessonIds',
+          'id', 'courseId', 'creatorId', 'userId', 'completedLessonIds',
           'totalLessons', 'completed', 'certificateId', 'createdAt', 'updatedAt'
         ]) &&
         isValidCompositeId(data.id) &&
         isValidId(data.courseId) &&
+        (!('creatorId' in data.keys()) || isValidId(data.creatorId)) &&
         isValidId(data.userId) &&
         data.completedLessonIds is list &&
         data.completedLessonIds.size() <= 500 &&
@@ -816,6 +823,149 @@ service cloud.firestore {
         data.certificateId.size() <= 128 &&
         (data.certificateId == '' || (data.certificateId.size() >= 6 && isValidId(data.certificateId))) &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCourseBundle(data) {
+      return data.keys().hasAll([
+          'id', 'creatorId', 'creatorName', 'title', 'description',
+          'courseIds', 'courseTitles', 'discountPercent', 'originalPrice',
+          'bundlePrice', 'active', 'enrollmentsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'creatorId', 'creatorName', 'title', 'description',
+          'courseIds', 'courseTitles', 'discountPercent', 'originalPrice',
+          'bundlePrice', 'active', 'enrollmentsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.creatorId) &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+        data.description is string && data.description.size() <= 400 &&
+        data.courseIds is list && data.courseIds.size() >= 2 && data.courseIds.size() <= 6 &&
+        data.courseIds[0] is string && isValidId(data.courseIds[0]) &&
+        data.courseTitles is list && data.courseTitles.size() >= 2 && data.courseTitles.size() <= 6 &&
+        data.courseTitles[0] is string && data.courseTitles[0].size() <= 120 &&
+        data.discountPercent is int && data.discountPercent >= 5 && data.discountPercent <= 70 &&
+        data.originalPrice is int && data.originalPrice >= 1 && data.originalPrice <= 500 &&
+        data.bundlePrice is int && data.bundlePrice >= 0 && data.bundlePrice <= data.originalPrice &&
+        data.active is bool &&
+        data.enrollmentsCount is int && data.enrollmentsCount >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCoursePromoCode(data) {
+      return data.keys().hasAll([
+          'id', 'code', 'courseId', 'courseTitle', 'creatorId',
+          'discountPercent', 'maxUses', 'usedCount', 'expiresAt',
+          'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'code', 'courseId', 'courseTitle', 'creatorId',
+          'discountPercent', 'maxUses', 'usedCount', 'expiresAt',
+          'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidCompositeId(data.id) &&
+        data.code is string && data.code.size() >= 3 && data.code.size() <= 24 &&
+        data.code.matches('^[A-Z0-9\\-_]+$') &&
+        isValidId(data.courseId) &&
+        data.courseTitle is string && data.courseTitle.size() >= 1 && data.courseTitle.size() <= 120 &&
+        isValidId(data.creatorId) &&
+        data.discountPercent is int && data.discountPercent >= 5 && data.discountPercent <= 90 &&
+        data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 1000 &&
+        data.usedCount is int && data.usedCount >= 0 && data.usedCount <= data.maxUses &&
+        data.expiresAt is string && data.expiresAt.size() <= 20 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCreatorFollow(data) {
+      return data.keys().hasAll([
+          'id', 'creatorId', 'creatorName', 'followerId', 'followerName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'creatorId', 'creatorName', 'followerId', 'followerName', 'createdAt'
+        ]) &&
+        isValidCompositeId(data.id) &&
+        isValidId(data.creatorId) &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
+        isValidId(data.followerId) &&
+        data.followerName is string && data.followerName.size() >= 1 && data.followerName.size() <= 80 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCourseWaitlistEntry(data) {
+      return data.keys().hasAll([
+          'id', 'courseId', 'courseTitle', 'creatorId', 'userId', 'userName', 'notified', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'courseId', 'courseTitle', 'creatorId', 'userId', 'userName', 'notified', 'createdAt'
+        ]) &&
+        isValidCompositeId(data.id) &&
+        isValidId(data.courseId) &&
+        data.courseTitle is string && data.courseTitle.size() >= 1 && data.courseTitle.size() <= 120 &&
+        isValidId(data.creatorId) &&
+        isValidId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+        data.notified is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLessonQuestion(data) {
+      return data.keys().hasAll([
+          'id', 'courseId', 'lessonId', 'creatorId', 'authorId', 'authorName',
+          'authorAvatarUrl', 'parentId', 'body', 'isInstructorReply',
+          'isPinned', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'courseId', 'lessonId', 'creatorId', 'authorId', 'authorName',
+          'authorAvatarUrl', 'parentId', 'body', 'isInstructorReply',
+          'isPinned', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.courseId) &&
+        data.lessonId is string && data.lessonId.size() >= 1 && data.lessonId.size() <= 160 &&
+        isValidId(data.creatorId) &&
+        isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.authorAvatarUrl is string && data.authorAvatarUrl.size() <= 500 &&
+        data.parentId is string && data.parentId.size() <= 128 &&
+        (data.parentId == '' || isValidId(data.parentId)) &&
+        data.body is string && data.body.size() >= 2 && data.body.size() <= 1200 &&
+        data.isInstructorReply is bool &&
+        data.isPinned is bool &&
+        data.status in ['active', 'hidden'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicPortfolio(data) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'username', 'avatarUrl', 'headline', 'bio',
+          'location', 'skillsOffered', 'skillsWanted', 'swapsCompleted',
+          'coursesCompleted', 'certificates', 'enabled', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'displayName', 'username', 'avatarUrl', 'headline', 'bio',
+          'location', 'skillsOffered', 'skillsWanted', 'swapsCompleted',
+          'coursesCompleted', 'certificates', 'enabled', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.username is string && data.username.size() <= 40 &&
+        data.avatarUrl is string && data.avatarUrl.size() <= 500 &&
+        data.headline is string && data.headline.size() <= 140 &&
+        data.bio is string && data.bio.size() <= 600 &&
+        data.location is string && data.location.size() <= 100 &&
+        isValidStringList(data.skillsOffered, 15) &&
+        isValidStringList(data.skillsWanted, 15) &&
+        data.swapsCompleted is int && data.swapsCompleted >= 0 &&
+        data.coursesCompleted is int && data.coursesCompleted >= 0 &&
+        data.certificates is list && data.certificates.size() <= 50 &&
+        (data.certificates.size() == 0 || data.certificates[0] is map) &&
+        data.enabled is bool &&
         data.updatedAt is timestamp;
     }
 
@@ -939,10 +1089,25 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Wallet Atomic Mutation Helpers (No Self-Minting)
     // -------------------------------------------------------------------------
+    function isValidPromoDiscount(courseId, coursePrice, promoCode, pricePaid) {
+      let promoPath = /databases/$(database)/documents/coursePromoCodes/$(courseId + '_' + promoCode);
+      return promoCode is string &&
+        promoCode.size() >= 3 &&
+        promoCode.size() <= 24 &&
+        exists(promoPath) &&
+        get(promoPath).data.active == true &&
+        get(promoPath).data.courseId == courseId &&
+        get(promoPath).data.usedCount < get(promoPath).data.maxUses &&
+        pricePaid == int(math.floor((coursePrice * (100 - get(promoPath).data.discountPercent)) / 100.0));
+    }
+
     function isValidWalletPurchaseUpdate(userId) {
       let courseId = incoming().lastActionRef;
       let coursePath = /databases/$(database)/documents/courses/$(courseId);
       let enrollPath = /databases/$(database)/documents/enrollments/$(courseId + '_' + userId);
+      let expectedPrice = ('promoCode' in getAfter(enrollPath).data.keys() && getAfter(enrollPath).data.promoCode != '')
+        ? getAfter(enrollPath).data.pricePaid
+        : get(coursePath).data.price;
       return isOwner(userId) &&
         isValidId(courseId) &&
         exists(coursePath) &&
@@ -952,9 +1117,31 @@ service cloud.firestore {
         get(coursePath).data.creatorId != userId &&
         !exists(enrollPath) &&
         existsAfter(enrollPath) &&
-        getAfter(enrollPath).data.pricePaid == get(coursePath).data.price &&
-        incoming().balance == existing().balance - get(coursePath).data.price &&
-        incoming().totalSpent == existing().totalSpent + get(coursePath).data.price &&
+        expectedPrice >= 1 &&
+        expectedPrice <= get(coursePath).data.price &&
+        (
+          expectedPrice == get(coursePath).data.price ||
+          isValidPromoDiscount(courseId, get(coursePath).data.price, getAfter(enrollPath).data.promoCode, expectedPrice)
+        ) &&
+        incoming().balance == existing().balance - expectedPrice &&
+        incoming().totalSpent == existing().totalSpent + expectedPrice &&
+        incoming().totalEarned == existing().totalEarned;
+    }
+
+    function isValidWalletBundlePurchaseUpdate(userId) {
+      let ref = incoming().lastActionRef;
+      let bundleId = ref.size() > 7 ? ref[7:ref.size()] : '';
+      let bundlePath = /databases/$(database)/documents/courseBundles/$(bundleId);
+      return isOwner(userId) &&
+        ref.matches('^bundle_[a-zA-Z0-9_\\-]+$') &&
+        isValidId(bundleId) &&
+        exists(bundlePath) &&
+        get(bundlePath).data.active == true &&
+        get(bundlePath).data.creatorId != userId &&
+        get(bundlePath).data.bundlePrice >= 1 &&
+        getAfter(bundlePath).data.enrollmentsCount == get(bundlePath).data.enrollmentsCount + 1 &&
+        incoming().balance == existing().balance - get(bundlePath).data.bundlePrice &&
+        incoming().totalSpent == existing().totalSpent + get(bundlePath).data.bundlePrice &&
         incoming().totalEarned == existing().totalEarned;
     }
 
@@ -1613,13 +1800,45 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         exists(/databases/$(database)/documents/courses/$(incoming().courseId)) &&
         get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.status == 'approved' &&
-        incoming().pricePaid == get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price &&
         (
-          incoming().pricePaid == 0 ||
           (
+            incoming().pricePaid == get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price &&
+            (
+              incoming().pricePaid == 0 ||
+              (
+                incoming().creatorId != request.auth.uid &&
+                getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance ==
+                  get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance - incoming().pricePaid
+              )
+            )
+          ) ||
+          (
+            'promoCode' in incoming().keys() &&
+            incoming().promoCode != '' &&
+            isValidPromoDiscount(
+              incoming().courseId,
+              get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price,
+              incoming().promoCode,
+              incoming().pricePaid
+            ) &&
+            (
+              incoming().pricePaid == 0 ||
+              (
+                incoming().creatorId != request.auth.uid &&
+                getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance ==
+                  get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance - incoming().pricePaid
+              )
+            )
+          ) ||
+          (
+            'bundleId' in incoming().keys() &&
+            incoming().bundleId != '' &&
+            isValidId(incoming().bundleId) &&
+            exists(/databases/$(database)/documents/courseBundles/$(incoming().bundleId)) &&
+            get(/databases/$(database)/documents/courseBundles/$(incoming().bundleId)).data.active == true &&
+            incoming().courseId in get(/databases/$(database)/documents/courseBundles/$(incoming().bundleId)).data.courseIds &&
             incoming().creatorId != request.auth.uid &&
-            getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance ==
-              get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance - incoming().pricePaid
+            getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastActionRef == 'bundle_' + incoming().bundleId
           )
         );
       allow update, delete: if isAdmin();
@@ -1650,6 +1869,7 @@ service cloud.firestore {
           (
             isNotSuspended() && (
               isValidWalletPurchaseUpdate(userId) ||
+              isValidWalletBundlePurchaseUpdate(userId) ||
               isValidWalletStreakUpdate(userId) ||
               isValidWalletCreatorMilestoneUpdate(userId)
             )
@@ -1974,10 +2194,14 @@ service cloud.firestore {
       allow get: if isValidCompositeId(progressId) && isSignedIn() && (
         resource == null ||
         existing().userId == request.auth.uid ||
+        ('creatorId' in existing().keys() && existing().creatorId == request.auth.uid) ||
         isAdmin()
       );
       allow list: if isAdmin() || (
-        isSignedIn() && resource.data.userId == request.auth.uid
+        isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          ('creatorId' in resource.data.keys() && resource.data.creatorId == request.auth.uid)
+        )
       );
       allow create: if isValidCompositeId(progressId) &&
         isSignedIn() &&
@@ -2012,7 +2236,7 @@ service cloud.firestore {
             isNotSuspended() &&
             canLearnCourse(existing().courseId, request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'completedLessonIds', 'totalLessons', 'completed', 'certificateId', 'updatedAt'
+              'creatorId', 'completedLessonIds', 'totalLessons', 'completed', 'certificateId', 'updatedAt'
             ]) &&
             (
               existing().certificateId == '' ||
@@ -2364,6 +2588,244 @@ service cloud.firestore {
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time;
       allow delete: if settingId == 'videoServer' && isAdmin();
+    }
+
+    match /courseBundles/{bundleId} {
+      allow get: if isValidId(bundleId) && (
+        resource == null ||
+        existing().active == true ||
+        isOwner(existing().creatorId) ||
+        isAdmin()
+      );
+      allow list: if isAdmin() ||
+        resource.data.active == true ||
+        (isSignedIn() && resource.data.creatorId == request.auth.uid);
+      allow create: if isValidId(bundleId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidCourseBundle(incoming()) &&
+        incoming().id == bundleId &&
+        incoming().creatorId == request.auth.uid &&
+        incoming().enrollmentsCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(bundleId) &&
+        isSignedIn() &&
+        isValidCourseBundle(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().creatorId == existing().creatorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(existing().creatorId) &&
+            isNotSuspended() &&
+            incoming().enrollmentsCount == existing().enrollmentsCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'courseIds', 'courseTitles',
+              'discountPercent', 'originalPrice', 'bundlePrice', 'active', 'updatedAt'
+            ])
+          ) ||
+          (
+            isNotSuspended() &&
+            existing().active == true &&
+            incoming().enrollmentsCount == existing().enrollmentsCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['enrollmentsCount', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(bundleId) && (isOwner(existing().creatorId) || isAdmin());
+    }
+
+    match /coursePromoCodes/{codeId} {
+      allow get: if isValidCompositeId(codeId) && isSignedIn();
+      allow list: if isAdmin() || (
+        isSignedIn() && resource.data.creatorId == request.auth.uid
+      );
+      allow create: if isValidCompositeId(codeId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidCoursePromoCode(incoming()) &&
+        incoming().id == codeId &&
+        codeId == incoming().courseId + '_' + incoming().code &&
+        incoming().creatorId == request.auth.uid &&
+        incoming().usedCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isCourseCreator(incoming().courseId);
+      allow update: if isValidCompositeId(codeId) &&
+        isSignedIn() &&
+        isValidCoursePromoCode(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().code == existing().code &&
+        incoming().courseId == existing().courseId &&
+        incoming().creatorId == existing().creatorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(existing().creatorId) &&
+            isNotSuspended() &&
+            incoming().usedCount == existing().usedCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'discountPercent', 'maxUses', 'expiresAt', 'active', 'updatedAt'
+            ])
+          ) ||
+          (
+            isNotSuspended() &&
+            existing().active == true &&
+            existing().usedCount < existing().maxUses &&
+            incoming().usedCount == existing().usedCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidCompositeId(codeId) && (isOwner(existing().creatorId) || isAdmin());
+    }
+
+    match /creatorFollows/{followId} {
+      allow get: if isValidCompositeId(followId) && isSignedIn() && (
+        resource == null ||
+        existing().followerId == request.auth.uid ||
+        existing().creatorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.followerId == request.auth.uid ||
+          resource.data.creatorId == request.auth.uid
+        )
+      );
+      allow create: if isValidCompositeId(followId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidCreatorFollow(incoming()) &&
+        incoming().id == followId &&
+        followId == incoming().creatorId + '_' + request.auth.uid &&
+        incoming().followerId == request.auth.uid &&
+        incoming().creatorId != request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidCompositeId(followId) && (isOwner(existing().followerId) || isAdmin());
+    }
+
+    match /courseWaitlists/{entryId} {
+      allow get: if isValidCompositeId(entryId) && isSignedIn() && (
+        resource == null ||
+        existing().userId == request.auth.uid ||
+        existing().creatorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          resource.data.creatorId == request.auth.uid
+        )
+      );
+      allow create: if isValidCompositeId(entryId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidCourseWaitlistEntry(incoming()) &&
+        incoming().id == entryId &&
+        entryId == incoming().courseId + '_' + request.auth.uid &&
+        incoming().userId == request.auth.uid &&
+        incoming().notified == false &&
+        incoming().createdAt == request.time;
+      allow update: if isValidCompositeId(entryId) &&
+        isAdmin() &&
+        isValidCourseWaitlistEntry(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().courseId == existing().courseId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['notified']);
+      allow delete: if isValidCompositeId(entryId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    match /lessonQuestions/{questionId} {
+      allow get: if isValidId(questionId) && isSignedIn() && (
+        resource == null ||
+        existing().authorId == request.auth.uid ||
+        existing().creatorId == request.auth.uid ||
+        isAdmin() ||
+        canLearnCourse(existing().courseId, request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.authorId == request.auth.uid ||
+          resource.data.creatorId == request.auth.uid ||
+          canLearnCourse(resource.data.courseId, request.auth.uid)
+        )
+      );
+      allow create: if isValidId(questionId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidLessonQuestion(incoming()) &&
+        incoming().id == questionId &&
+        incoming().authorId == request.auth.uid &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || canLearnCourse(incoming().courseId, request.auth.uid)) &&
+        (
+          (!incoming().isInstructorReply && !incoming().isPinned) ||
+          isCourseCreator(incoming().courseId) ||
+          isAdmin()
+        );
+      allow update: if isValidId(questionId) &&
+        isSignedIn() &&
+        isValidLessonQuestion(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().courseId == existing().courseId &&
+        incoming().lessonId == existing().lessonId &&
+        incoming().creatorId == existing().creatorId &&
+        incoming().authorId == existing().authorId &&
+        incoming().parentId == existing().parentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isCourseCreator(existing().courseId) &&
+            isNotSuspended() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'isInstructorReply', 'status', 'updatedAt'])
+          ) ||
+          (
+            isOwner(existing().authorId) &&
+            isNotSuspended() &&
+            incoming().isPinned == existing().isPinned &&
+            incoming().isInstructorReply == existing().isInstructorReply &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['body', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(questionId) && (
+        isOwner(existing().authorId) ||
+        isCourseCreator(existing().courseId) ||
+        isAdmin()
+      );
+    }
+
+    match /publicPortfolios/{userId} {
+      allow get: if isValidId(userId) && (
+        resource == null ||
+        existing().enabled == true ||
+        isOwner(userId) ||
+        isAdmin()
+      );
+      allow list: if isAdmin() ||
+        resource.data.enabled == true ||
+        (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isNotSuspended() &&
+        isValidPublicPortfolio(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isValidPublicPortfolio(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(userId) && isNotSuspended())
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
   }
 }

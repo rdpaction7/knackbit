@@ -29,6 +29,9 @@ import {
 import { ProtectedVideoPlayer, type MediaWatchSnapshot } from '@/src/components/ui/ProtectedVideoPlayer';
 import { ConfirmDialog } from '@/src/components/ui/ConfirmDialog';
 import { CourseFilesManager } from '@/src/components/courses/CourseFilesManager';
+import { LessonQAPanel } from '@/src/components/courses/LessonQAPanel';
+import { FollowCreatorButton } from '@/src/components/courses/WaitlistFollowBar';
+import { listMyFollowingCreatorIds } from '@/src/services/growthService';
 import { CertificatePreviewModal } from '@/src/components/certificates/CertificatePreviewCard';
 import { RateTargetPanel } from '@/src/components/ratings/StarRating';
 import { useToast } from '@/src/components/ui/Toast';
@@ -840,6 +843,21 @@ export function CourseClassroomModal({
   const [deletingLesson, setDeletingLesson] = useState<CourseLesson | null>(null);
   const [busyDeleteLesson, setBusyDeleteLesson] = useState(false);
   const [vaultFiles, setVaultFiles] = useState<CoursePrivateFileSummary[]>([]);
+  const [isFollowingCreator, setIsFollowingCreator] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!userId || isDemo || isOwner || !course.creatorId) {
+      setIsFollowingCreator(false);
+      return;
+    }
+    listMyFollowingCreatorIds(userId).then((set) => {
+      if (active) setIsFollowingCreator(set.has(course.creatorId));
+    });
+    return () => {
+      active = false;
+    };
+  }, [userId, isDemo, isOwner, course.creatorId]);
 
   useBodyScrollLock(true, onClose);
 
@@ -1244,6 +1262,19 @@ export function CourseClassroomModal({
               </h2>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-umber)]">
                 <span>By {course.creatorName}</span>
+                {!isOwner && !isEmbeddedCourseId(course.id) && (
+                  <FollowCreatorButton
+                    creatorId={course.creatorId}
+                    creatorName={course.creatorName}
+                    userId={userId}
+                    userName={studentName}
+                    isDemo={isDemo}
+                    isFollowing={isFollowingCreator}
+                    onToggle={setIsFollowingCreator}
+                    onOpenAuth={onOpenAuth}
+                    compact
+                  />
+                )}
                 {canInspectCourseId && (
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                     <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
@@ -1731,6 +1762,22 @@ export function CourseClassroomModal({
                             {activeLesson.notes}
                           </p>
                         </section>
+                      )}
+
+                      {/* Lesson Q&A / Comments */}
+                      {!isEmbeddedCourseId(course.id) && !activeLesson.lockedPlaceholder && (
+                        <LessonQAPanel
+                          courseId={course.id}
+                          lessonId={activeLesson.id}
+                          lessonOrder={activeLesson.order}
+                          creatorId={course.creatorId}
+                          userId={userId}
+                          userName={studentName || viewerLabel || 'Learner'}
+                          isOwner={isOwner}
+                          isAdmin={isAdmin}
+                          isDemo={isDemo}
+                          onOpenAuth={onOpenAuth}
+                        />
                       )}
                     </div>
                   )}

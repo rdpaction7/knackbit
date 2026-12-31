@@ -200,6 +200,9 @@
         "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "pricePaid": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "promoCode": { "type": "string", "maxLength": 32 },
+        "bundleId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "courseId", "courseTitle", "creatorId", "userId", "pricePaid", "createdAt"]
@@ -470,6 +473,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "completedLessonIds": { "type": "array" },
         "totalLessons": { "type": "number" },
@@ -633,6 +637,122 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "provider", "cfWorkerBaseUrl", "updatedBy", "updatedAt"]
+    },
+    "CourseBundle": {
+      "title": "CourseBundle",
+      "description": "Creator-defined multi-course bundle sold at a SkillCoins discount.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 400 },
+        "courseIds": { "type": "array" },
+        "courseTitles": { "type": "array" },
+        "discountPercent": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "bundlePrice": { "type": "number" },
+        "active": { "type": "boolean" },
+        "enrollmentsCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "creatorId", "creatorName", "title", "description", "courseIds", "courseTitles", "discountPercent", "originalPrice", "bundlePrice", "active", "enrollmentsCount", "createdAt", "updatedAt"]
+    },
+    "CoursePromoCode": {
+      "title": "CoursePromoCode",
+      "description": "Creator-issued limited-time SkillCoins discount code for a specific course.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[A-Z0-9\\-_]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "discountPercent": { "type": "number" },
+        "maxUses": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "expiresAt": { "type": "string", "maxLength": 20 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "courseId", "courseTitle", "creatorId", "discountPercent", "maxUses", "usedCount", "expiresAt", "active", "createdAt", "updatedAt"]
+    },
+    "CreatorFollow": {
+      "title": "CreatorFollow",
+      "description": "Follow edge linking a learner to a course creator for launch notifications.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "followerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "creatorId", "creatorName", "followerId", "followerName", "createdAt"]
+    },
+    "CourseWaitlistEntry": {
+      "title": "CourseWaitlistEntry",
+      "description": "Learner wishlist / notify-me entry for an upcoming or pending course.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "notified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "courseTitle", "creatorId", "userId", "userName", "notified", "createdAt"]
+    },
+    "LessonQuestion": {
+      "title": "LessonQuestion",
+      "description": "Threaded Q&A comment posted under a course lesson with creator-pinned verified answers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lessonId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorAvatarUrl": { "type": "string", "maxLength": 500 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 1200 },
+        "isInstructorReply": { "type": "boolean" },
+        "isPinned": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "lessonId", "creatorId", "authorId", "authorName", "authorAvatarUrl", "parentId", "body", "isInstructorReply", "isPinned", "status", "createdAt", "updatedAt"]
+    },
+    "PublicPortfolio": {
+      "title": "PublicPortfolio",
+      "description": "Opt-in public learner showcase containing zero PII, earned certificate summaries, and completed swaps count.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 40 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "headline": { "type": "string", "maxLength": 140 },
+        "bio": { "type": "string", "maxLength": 600 },
+        "location": { "type": "string", "maxLength": 100 },
+        "skillsOffered": { "type": "array" },
+        "skillsWanted": { "type": "array" },
+        "swapsCompleted": { "type": "number" },
+        "coursesCompleted": { "type": "number" },
+        "certificates": { "type": "array" },
+        "enabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "username", "avatarUrl", "headline", "bio", "location", "skillsOffered", "skillsWanted", "swapsCompleted", "coursesCompleted", "certificates", "enabled", "updatedAt"]
     }
   },
   "firestore": {
@@ -771,6 +891,30 @@
     "/platformSettings/{settingId}": {
       "schema": { "$ref": "#/entities/VideoServerSetting" },
       "description": "Admin-managed platform configuration such as active storage backend (b2 or archive)."
+    },
+    "/courseBundles/{bundleId}": {
+      "schema": { "$ref": "#/entities/CourseBundle" },
+      "description": "Creator-defined multi-course discount bundles."
+    },
+    "/coursePromoCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/CoursePromoCode" },
+      "description": "Creator-issued limited-time SkillCoins discount codes."
+    },
+    "/creatorFollows/{followId}": {
+      "schema": { "$ref": "#/entities/CreatorFollow" },
+      "description": "Learner subscriptions to course creators."
+    },
+    "/courseWaitlists/{entryId}": {
+      "schema": { "$ref": "#/entities/CourseWaitlistEntry" },
+      "description": "Learner waitlists / notify-me entries for upcoming courses."
+    },
+    "/lessonQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/LessonQuestion" },
+      "description": "Threaded Q&A and instructor-pinned answers per course lesson."
+    },
+    "/publicPortfolios/{userId}": {
+      "schema": { "$ref": "#/entities/PublicPortfolio" },
+      "description": "Opt-in public learner showcase pages with earned certificate summaries (zero PII)."
     }
   }
 }

@@ -12,6 +12,7 @@ interface ConfirmDialogProps {
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  children?: React.ReactNode;
 }
 
 export function ConfirmDialog({
@@ -24,6 +25,7 @@ export function ConfirmDialog({
   busy = false,
   onConfirm,
   onCancel,
+  children,
 }: ConfirmDialogProps) {
   useBodyScrollLock(open, busy ? undefined : onCancel);
 
@@ -45,6 +47,7 @@ export function ConfirmDialog({
           {title}
         </h3>
         <p className="mt-2 text-sm leading-relaxed text-[#5E5044]">{description}</p>
+        {children && <div className="mt-4">{children}</div>}
         <div className="mt-6 flex items-center justify-end gap-3">
           <button
             type="button"

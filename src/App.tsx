@@ -50,6 +50,7 @@ const loadCourseApprovalsPage = () => import('@/src/pages/CourseApprovalsPage');
 const loadAdminConsolePage = () => import('@/src/pages/AdminConsolePage');
 const loadLegalPage = () => import('@/src/pages/LegalPage');
 const loadCertificateVerifyPage = () => import('@/src/pages/CertificateVerifyPage');
+const loadPortfolioPage = () => import('@/src/pages/PortfolioPage');
 
 const routeLoaders: Partial<Record<AppPage, () => Promise<unknown>>> = {
   discover: loadDiscoverPage,
@@ -61,6 +62,7 @@ const routeLoaders: Partial<Record<AppPage, () => Promise<unknown>>> = {
   approvals: loadCourseApprovalsPage,
   admin: loadAdminConsolePage,
   verify: loadCertificateVerifyPage,
+  portfolio: loadPortfolioPage,
   privacy: loadLegalPage,
   terms: loadLegalPage,
 };
@@ -98,6 +100,9 @@ const AdminConsolePage = lazy(() =>
 const LegalPage = lazy(() => loadLegalPage().then((m) => ({ default: m.LegalPage })));
 const CertificateVerifyPage = lazy(() =>
   loadCertificateVerifyPage().then((m) => ({ default: m.CertificateVerifyPage }))
+);
+const PortfolioPage = lazy(() =>
+  loadPortfolioPage().then((m) => ({ default: m.PortfolioPage }))
 );
 
 function PageFallback() {
@@ -508,6 +513,12 @@ function SkillSwapShell() {
                 {activePage === 'approvals' && <CourseApprovalsPage />}
                 {activePage === 'admin' && <AdminConsolePage />}
                 {activePage === 'verify' && <CertificateVerifyPage onNavigate={navigateTo} />}
+                {activePage === 'portfolio' && (
+                  <PortfolioPage
+                    onNavigate={navigateTo}
+                    onOpenAuth={() => setAuthModalOpen(true)}
+                  />
+                )}
 
                 {(activePage === 'privacy' || activePage === 'terms') && (
                   <LegalPage

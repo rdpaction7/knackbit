@@ -181,6 +181,9 @@ export interface Enrollment {
   creatorId: string;
   userId: string;
   pricePaid: number;
+  originalPrice?: number;
+  promoCode?: string;
+  bundleId?: string;
   createdAt: unknown;
 }
 
@@ -335,6 +338,7 @@ export interface CourseCertificateSetting {
 export interface CourseProgress {
   id: string;
   courseId: string;
+  creatorId?: string;
   userId: string;
   completedLessonIds: string[];
   totalLessons: number;
@@ -475,3 +479,98 @@ export interface VideoServerSetting {
   updatedBy: string;
   updatedAt: unknown;
 }
+
+export interface CourseBundle {
+  id: string;
+  creatorId: string;
+  creatorName: string;
+  title: string;
+  description: string;
+  courseIds: string[];
+  courseTitles: string[];
+  discountPercent: number;
+  originalPrice: number;
+  bundlePrice: number;
+  active: boolean;
+  enrollmentsCount: number;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface CoursePromoCode {
+  id: string;
+  code: string;
+  courseId: string;
+  courseTitle: string;
+  creatorId: string;
+  discountPercent: number;
+  maxUses: number;
+  usedCount: number;
+  expiresAt: string;
+  active: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface CreatorFollow {
+  id: string;
+  creatorId: string;
+  creatorName: string;
+  followerId: string;
+  followerName: string;
+  createdAt: unknown;
+}
+
+export interface CourseWaitlistEntry {
+  id: string;
+  courseId: string;
+  courseTitle: string;
+  creatorId: string;
+  userId: string;
+  userName: string;
+  notified: boolean;
+  createdAt: unknown;
+}
+
+export interface LessonQuestion {
+  id: string;
+  courseId: string;
+  lessonId: string;
+  creatorId: string;
+  authorId: string;
+  authorName: string;
+  authorAvatarUrl: string;
+  parentId: string;
+  body: string;
+  isInstructorReply: boolean;
+  isPinned: boolean;
+  status: 'active' | 'hidden';
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface PublicPortfolioCertificate {
+  certificateCode: string;
+  courseTitle: string;
+  courseCategory: string;
+  creatorName: string;
+  completionDate: string;
+}
+
+export interface PublicPortfolio {
+  userId: string;
+  displayName: string;
+  username: string;
+  avatarUrl: string;
+  headline: string;
+  bio: string;
+  location: string;
+  skillsOffered: string[];
+  skillsWanted: string[];
+  swapsCompleted: number;
+  coursesCompleted: number;
+  certificates: PublicPortfolioCertificate[];
+  enabled: boolean;
+  updatedAt: unknown;
+}
+

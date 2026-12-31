@@ -102,6 +102,7 @@ import {
   verifyCertificateViaSupabaseRpc,
   type CertificateReleaseSyncResult,
 } from '@/src/services/certificateReleaseService';
+import { notifyFollowersAndWaitlistOnCoursePublish } from '@/src/services/growthService';
 
 function requireDb() {
   if (!db) {
@@ -1673,6 +1674,15 @@ export async function adminSetCourseStatus(
     }
     await batch.commit();
     invalidateCatalogCache('courses');
+    if (snap.exists() && status === 'approved') {
+      const course = snap.data() as Course;
+      void notifyFollowersAndWaitlistOnCoursePublish({
+        id: courseId,
+        title: course.title,
+        creatorId: course.creatorId,
+        creatorName: course.creatorName,
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `courses/${courseId}`);
   }
@@ -4354,6 +4364,7 @@ export async function markLessonCompletedAndMaybeIssueCertificate(params: {
         tx.set(progressRef, {
           id: progressId,
           courseId: course.id,
+          ...(course.creatorId ? { creatorId: course.creatorId } : {}),
           userId,
           completedLessonIds: nextIds,
           totalLessons: safeTotal,
@@ -4364,6 +4375,7 @@ export async function markLessonCompletedAndMaybeIssueCertificate(params: {
         });
       } else {
         tx.update(progressRef, {
+          ...(course.creatorId ? { creatorId: course.creatorId } : {}),
           completedLessonIds: nextIds,
           totalLessons: safeTotal,
           completed: isComplete,

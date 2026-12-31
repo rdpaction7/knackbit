@@ -249,6 +249,19 @@ export const PAGE_SEO_CONFIG: Record<AppPage, PageSeoMeta> = {
     ogImageAlt: 'SkillSwap Certificate Verification',
     breadcrumbName: 'Verify Certificate',
   },
+  portfolio: {
+    page: 'portfolio',
+    path: '/portfolio',
+    canonicalUrl: `${SITE_ORIGIN}/portfolio`,
+    title: 'Learner Portfolio | SkillSwap',
+    description: 'Explore a learner’s public SkillSwap portfolio, skills offered, completed swaps, and verified certificates.',
+    robots: NOINDEX_ROBOTS,
+    indexable: false,
+    ogType: 'website',
+    ogImage: OG_IMAGE_URL,
+    ogImageAlt: 'SkillSwap Public Learner Portfolio',
+    breadcrumbName: 'Portfolio',
+  },
 };
 
 export function getSeoForPage(page: AppPage): PageSeoMeta {

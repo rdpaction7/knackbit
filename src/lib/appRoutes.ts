@@ -13,6 +13,7 @@ const PATH_TO_PAGE: Record<string, AppPage> = {
   '/approvals': 'approvals',
   '/admin': 'admin',
   '/verify': 'verify',
+  '/portfolio': 'portfolio',
   '/privacy': 'privacy',
   '/terms': 'terms',
 };
@@ -22,7 +23,26 @@ export function getPageFromPathname(pathname: string): AppPage {
   if (normalized === '/verify' || normalized.startsWith('/verify/')) {
     return 'verify';
   }
+  if (normalized === '/portfolio' || normalized.startsWith('/portfolio/')) {
+    return 'portfolio';
+  }
   return PATH_TO_PAGE[normalized] ?? 'landing';
+}
+
+export function getPortfolioUidFromPath(pathname: string, search = ''): string {
+  const match = pathname.match(/^\/portfolio\/([^/?#]+)/i);
+  if (match?.[1]) {
+    try {
+      return decodeURIComponent(match[1]).trim();
+    } catch {
+      return match[1].trim();
+    }
+  }
+  if (search) {
+    const q = new URLSearchParams(search).get('u');
+    if (q) return q.trim();
+  }
+  return '';
 }
 
 export function getVerifyCodeFromPath(pathname: string, search = ''): string {

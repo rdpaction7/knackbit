@@ -35,6 +35,17 @@ import {
 } from '@/src/components/courses/CourseClassroomModal';
 import { CourseFilesManager } from '@/src/components/courses/CourseFilesManager';
 import { CourseOwnerCertificateModal } from '@/src/components/courses/CourseOwnerCertificateModal';
+import { CreatorAnalyticsPanel } from '@/src/components/courses/CreatorAnalyticsPanel';
+import { CreatorBundlesPromosPanel } from '@/src/components/courses/CreatorBundlesPromosPanel';
+import { WaitlistNotifyButton } from '@/src/components/courses/WaitlistFollowBar';
+import {
+  enrollCourseWithPromo,
+  listActiveCourseBundles,
+  listMyWaitlistCourseIds,
+  normalizePromoCode,
+  purchaseCourseBundle,
+  validatePromoCodeForCourse,
+} from '@/src/services/growthService';
 import {
   DEFAULT_CATEGORIES,
   GENERATED_IMAGES,
@@ -71,8 +82,10 @@ import {
 } from '@/src/services/firestoreService';
 import type {
   Course,
+  CourseBundle,
   CourseChangeRequest,
   CourseLevel,
+  CoursePromoCode,
   CourseStatus,
   Enrollment,
   LessonAsset,
@@ -140,6 +153,16 @@ export function CoursesPage({
   const [loading, setLoading] = useState(true);
 
   const [tab, setTab] = useState<'marketplace' | 'enrolled' | 'manage'>('marketplace');
+  const [manageSubTab, setManageSubTab] = useState<'courses' | 'analytics' | 'bundles'>('courses');
+  const [activeBundles, setActiveBundles] = useState<CourseBundle[]>([]);
+  const [waitlistCourseIds, setWaitlistCourseIds] = useState<Set<string>>(new Set());
+  const [bundleConfirm, setBundleConfirm] = useState<CourseBundle | null>(null);
+  const [busyBundle, setBusyBundle] = useState(false);
+
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<{ promo: CoursePromoCode; finalPrice: number } | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [checkingPromo, setCheckingPromo] = useState(false);
   const [search, setSearch] = useState(() => {
     if (typeof window === 'undefined') return '';
     return new URLSearchParams(window.location.search).get('q') || '';
@@ -192,19 +215,24 @@ export function CoursesPage({
   const loadAll = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const [cList, catList, eList, crList, badges, ratings] = await Promise.all([
-        listApprovedCourses(user?.uid, forceRefresh),
-        listCategories(),
-        user ? listUserEnrollments(user.uid) : Promise.resolve([]),
-        user ? listCreatorCourseChangeRequests(user.uid) : Promise.resolve([]),
-        listVerifiedMemberBadges(),
-        listPublicRatings(),
-      ]);
+      const [cList, catList, eList, crList, badges, ratings, bundleList, waitSet] =
+        await Promise.all([
+          listApprovedCourses(user?.uid, forceRefresh),
+          listCategories(),
+          user ? listUserEnrollments(user.uid) : Promise.resolve([]),
+          user ? listCreatorCourseChangeRequests(user.uid) : Promise.resolve([]),
+          listVerifiedMemberBadges(),
+          listPublicRatings(),
+          listActiveCourseBundles(),
+          user ? listMyWaitlistCourseIds(user.uid) : Promise.resolve(new Set<string>()),
+        ]);
       setCourses(cList);
       setCategories(catList);
       setEnrollments(eList);
       setBadgesMap(badges);
       setRatingSummaries(buildRatingSummaryMap(ratings));
+      setActiveBundles(bundleList);
+      setWaitlistCourseIds(waitSet);
       const map: Record<string, CourseChangeRequest> = {};
       crList.forEach((cr) => {
         map[cr.courseId] = cr;
@@ -359,20 +387,66 @@ export function CoursesPage({
     if (!user || busyEnroll) return;
     setBusyEnroll(true);
     try {
-      await enrollOrPurchaseCourse(course.id, user.uid);
-      showToast(
-        course.price === 0
-          ? `Enrolled in "${course.title}" for free.`
-          : `Purchased "${course.title}" for ${course.price} SkillCoins.`,
-        'success'
-      );
+      if (appliedPromo && course.price > 0) {
+        const res = await enrollCourseWithPromo(course.id, user.uid, appliedPromo.promo.code);
+        showToast(
+          `Unlocked "${course.title}" with ${appliedPromo.promo.code} for ${res.pricePaid} SC!`,
+          'success'
+        );
+      } else {
+        await enrollOrPurchaseCourse(course.id, user.uid);
+        showToast(
+          course.price === 0
+            ? `Enrolled in "${course.title}" for free.`
+            : `Purchased "${course.title}" for ${course.price} SkillCoins.`,
+          'success'
+        );
+      }
       setPurchaseConfirm(null);
+      setPromoInput('');
+      setAppliedPromo(null);
+      setPromoError(null);
       await loadAll();
       await refreshUserData();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Enrollment failed.', 'error');
     } finally {
       setBusyEnroll(false);
+    }
+  };
+
+  const handleApplyPromo = async () => {
+    if (!purchaseConfirm || checkingPromo) return;
+    setCheckingPromo(true);
+    setPromoError(null);
+    try {
+      const res = await validatePromoCodeForCourse(purchaseConfirm, promoInput);
+      setAppliedPromo(res);
+      showToast(`Code ${res.promo.code} applied (-${res.promo.discountPercent}%).`, 'success');
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoError(err instanceof Error ? err.message : 'Invalid promo code.');
+    } finally {
+      setCheckingPromo(false);
+    }
+  };
+
+  const handlePurchaseBundle = async () => {
+    if (!user || !bundleConfirm || busyBundle) return;
+    setBusyBundle(true);
+    try {
+      const res = await purchaseCourseBundle(bundleConfirm.id, user.uid);
+      showToast(
+        `Unlocked ${res.unlockedCount} course(s) from "${bundleConfirm.title}" for ${res.bundlePrice} SC!`,
+        'success'
+      );
+      setBundleConfirm(null);
+      await loadAll();
+      await refreshUserData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Bundle purchase failed.', 'error');
+    } finally {
+      setBusyBundle(false);
     }
   };
 
@@ -758,6 +832,28 @@ export function CoursesPage({
                             {isOwnerUser ? 'Manage' : enrolled ? 'Open' : course.price === 0 ? 'Free' : `${course.price} SC`}
                           </button>
                         </div>
+                        {!isOwnerUser && !isEmbeddedCourseId(course.id) && course.status !== 'approved' && (
+                          <div className="mt-3 flex justify-end">
+                            <WaitlistNotifyButton
+                              courseId={course.id}
+                              courseTitle={course.title}
+                              creatorId={course.creatorId}
+                              userId={user?.uid}
+                              userName={profile?.displayName || user?.displayName || 'Learner'}
+                              isDemo={isDemo}
+                              isWaitlisted={waitlistCourseIds.has(course.id)}
+                              onToggle={(next) =>
+                                setWaitlistCourseIds((prev) => {
+                                  const copy = new Set(prev);
+                                  if (next) copy.add(course.id);
+                                  else copy.delete(course.id);
+                                  return copy;
+                                })
+                              }
+                              onOpenAuth={onOpenAuth}
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
                   </article>
@@ -766,6 +862,78 @@ export function CoursesPage({
 
               return (
                 <>
+                  {activeBundles.length > 0 && categoryFilter === 'All' && !search.trim() && (
+                    <section className="space-y-4">
+                      <div className="flex items-baseline justify-between gap-3 border-b border-[var(--lg-border)] pb-2.5">
+                        <h3 className="font-serif-display text-2xl font-medium tracking-tight text-[var(--text-espresso)]">
+                          Course Bundles
+                        </h3>
+                        <span className="font-mono-tabular text-xs text-[var(--text-muted)]">
+                          Up to {Math.max(...activeBundles.map((b) => b.discountPercent))}% off
+                        </span>
+                      </div>
+                      <div className="divide-y divide-[var(--lg-border)] border-b border-[var(--lg-border)]">
+                        {activeBundles.map((bundle) => {
+                          const isOwnBundle = user?.uid === bundle.creatorId;
+                          const allOwned = bundle.courseIds.every((id) => enrolledCourseIds.has(id));
+                          return (
+                            <div
+                              key={bundle.id}
+                              className="flex flex-col justify-between gap-5 py-6 md:flex-row md:items-center"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs text-[var(--text-muted)]">
+                                  <span className="font-medium text-[var(--brand-mint-ink)]">
+                                    Save {bundle.discountPercent}%
+                                  </span>
+                                  <span aria-hidden="true"> · </span>
+                                  <span className="font-mono-tabular">{bundle.courseIds.length} courses</span>
+                                  <span aria-hidden="true"> · </span>
+                                  <span>{bundle.creatorName}</span>
+                                </p>
+                                <h4 className="mt-1 font-serif-display text-xl font-semibold tracking-tight text-[var(--text-espresso)]">
+                                  {bundle.title}
+                                </h4>
+                                <p className="mt-1 max-w-2xl truncate text-sm text-[var(--text-umber)]">
+                                  {bundle.courseTitles.join(' · ')}
+                                </p>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-5">
+                                <div className="font-mono-tabular text-right">
+                                  <p className="text-xs text-[var(--text-muted)] line-through">
+                                    {bundle.originalPrice} SC
+                                  </p>
+                                  <p className="text-xl font-semibold text-[var(--text-espresso)]">
+                                    {bundle.bundlePrice} SC
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={allOwned || isOwnBundle}
+                                  onClick={() => {
+                                    if (!user) {
+                                      onOpenAuth();
+                                      return;
+                                    }
+                                    if (isDemo) {
+                                      showToast('Sign in to purchase course bundles.', 'info');
+                                      return;
+                                    }
+                                    setBundleConfirm(bundle);
+                                  }}
+                                  className="min-h-[40px] whitespace-nowrap rounded-full bg-[var(--lg-cta-bg)] px-5 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45"
+                                >
+                                  {allOwned ? 'Owned' : isOwnBundle ? 'Your bundle' : 'Get bundle'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
                   {realMarketplaceCourses.length > 0 && (
                     <section className="space-y-5">
                       <div className="flex items-baseline justify-between gap-3 border-b border-[var(--lg-border)] pb-2.5">
@@ -897,24 +1065,60 @@ export function CoursesPage({
             <p className="font-serif-display text-xl text-[var(--text-espresso)]">Creator Studio requires a signed-in account</p>
             <p className="mt-1.5 text-sm text-[var(--text-umber)]">Demo Explorer cannot publish or manage courses.</p>
           </div>
-        ) : myCreatedCourses.length === 0 ? (
-          <div className="mt-10 rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-10 text-center">
-            <p className="font-serif-display text-xl text-[var(--text-espresso)]">No published courses yet</p>
-            <p className="mt-1.5 text-sm text-[var(--text-umber)]">Publish a course and earn 1 SkillCoin for every 50 unique views.</p>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingCourse(null);
-                setShowCreatorModal(true);
-              }}
-              className="mt-5 min-h-[42px] rounded-full bg-[var(--lg-cta-bg)] px-6 py-2 text-sm font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
-            >
-              Create your first course
-            </button>
-          </div>
         ) : (
-          <div className="mt-4 divide-y divide-[var(--lg-border)]">
-            {myCreatedCourses.map((course) => {
+          <div className="mt-6">
+            <div className="flex items-center gap-6 overflow-x-auto border-b border-[var(--lg-border)]">
+              {(
+                [
+                  { id: 'courses', label: `Courses (${myCreatedCourses.length})` },
+                  { id: 'analytics', label: 'Analytics' },
+                  { id: 'bundles', label: 'Bundles & Promos' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setManageSubTab(item.id)}
+                  className={`relative shrink-0 whitespace-nowrap pb-3 text-sm font-medium transition-colors ${
+                    manageSubTab === item.id
+                      ? 'text-[var(--text-espresso)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-espresso)]'
+                  }`}
+                >
+                  {item.label}
+                  {manageSubTab === item.id && (
+                    <span className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-[#00D68F]" />
+                  )}
+                </button>
+              ))}
+            </div>
+
+            {manageSubTab === 'analytics' ? (
+              <CreatorAnalyticsPanel creatorId={user.uid} creatorCourses={myCreatedCourses} />
+            ) : manageSubTab === 'bundles' ? (
+              <CreatorBundlesPromosPanel
+                creatorId={user.uid}
+                creatorName={profile?.displayName || user.displayName || 'Creator'}
+                creatorCourses={myCreatedCourses}
+              />
+            ) : myCreatedCourses.length === 0 ? (
+              <div className="mt-6 rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-10 text-center">
+                <p className="font-serif-display text-xl text-[var(--text-espresso)]">No published courses yet</p>
+                <p className="mt-1.5 text-sm text-[var(--text-umber)]">Publish a course and earn 1 SkillCoin for every 50 unique views.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingCourse(null);
+                    setShowCreatorModal(true);
+                  }}
+                  className="mt-5 min-h-[42px] rounded-full bg-[var(--lg-cta-bg)] px-6 py-2 text-sm font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
+                >
+                  Create your first course
+                </button>
+              </div>
+            ) : (
+              <div className="mt-4 divide-y divide-[var(--lg-border)]">
+                {myCreatedCourses.map((course) => {
               const nextMilestone = (course.rewardedMilestones || 0) + 1;
               const requiredViews = nextMilestone * SKILLCOIN_RULES.CREATOR_VIEWS_PER_COIN;
               const eligible = (course.uniqueViewsCount || 0) >= requiredViews;
@@ -1064,6 +1268,8 @@ export function CoursesPage({
                 </div>
               );
             })}
+              </div>
+            )}
           </div>
         )
       )}
@@ -1175,13 +1381,66 @@ export function CoursesPage({
         title="Confirm Course Purchase"
         description={
           purchaseConfirm
-            ? `Spend ${purchaseConfirm.price} SkillCoins to unlock "${purchaseConfirm.title}"? Your current balance is ${wallet?.balance ?? 0} SC.`
+            ? `Spend ${appliedPromo ? appliedPromo.finalPrice : purchaseConfirm.price} SkillCoins to unlock "${purchaseConfirm.title}"? Your current balance is ${wallet?.balance ?? 0} SC.`
             : ''
         }
-        confirmLabel={`Pay ${purchaseConfirm?.price ?? 0} SkillCoins`}
+        confirmLabel={`Pay ${appliedPromo ? appliedPromo.finalPrice : (purchaseConfirm?.price ?? 0)} SkillCoins`}
         busy={busyEnroll}
         onConfirm={() => purchaseConfirm && void executeEnrollment(purchaseConfirm)}
-        onCancel={() => setPurchaseConfirm(null)}
+        onCancel={() => {
+          setPurchaseConfirm(null);
+          setPromoInput('');
+          setAppliedPromo(null);
+          setPromoError(null);
+        }}
+      >
+        <div className="space-y-2 border-t border-[var(--lg-border)] pt-4">
+          <label className="block text-xs font-medium text-[var(--text-umber)]">
+            Promo code (optional)
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={promoInput}
+              onChange={(e) => {
+                setPromoInput(normalizePromoCode(e.target.value));
+                setPromoError(null);
+                if (appliedPromo) setAppliedPromo(null);
+              }}
+              placeholder="ENTERCODE"
+              className="font-mono-tabular min-h-[40px] flex-1 rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2 text-sm uppercase text-[var(--text-espresso)] focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={checkingPromo || promoInput.length < 3}
+              onClick={() => void handleApplyPromo()}
+              className="min-h-[40px] whitespace-nowrap rounded-full border border-[var(--lg-border)] px-4 py-2 text-xs font-semibold text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-45"
+            >
+              {checkingPromo ? 'Checking...' : 'Apply'}
+            </button>
+          </div>
+          {appliedPromo && (
+            <p className="text-xs font-medium text-[var(--brand-mint-ink)]">
+              Saved {Math.max(0, (purchaseConfirm?.price ?? 0) - appliedPromo.finalPrice)} SC with{' '}
+              {appliedPromo.promo.code} ({appliedPromo.promo.discountPercent}% off)
+            </p>
+          )}
+          {promoError && <p className="text-xs text-[var(--lg-danger-text)]">{promoError}</p>}
+        </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={Boolean(bundleConfirm)}
+        title="Confirm Bundle Purchase"
+        description={
+          bundleConfirm
+            ? `Spend ${bundleConfirm.bundlePrice} SkillCoins (save ${bundleConfirm.discountPercent}%) to unlock "${bundleConfirm.title}"? Your current balance is ${wallet?.balance ?? 0} SC.`
+            : ''
+        }
+        confirmLabel={`Pay ${bundleConfirm?.bundlePrice ?? 0} SkillCoins`}
+        busy={busyBundle}
+        onConfirm={() => void handlePurchaseBundle()}
+        onCancel={() => setBundleConfirm(null)}
       />
 
       <ConfirmDialog

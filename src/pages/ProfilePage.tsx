@@ -2,11 +2,14 @@ import React, { useEffect, useState } from 'react';
 import {
   Award,
   Bell,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   Eye,
+  Globe,
   LogOut,
   Shield,
   ShieldAlert,
@@ -47,6 +50,7 @@ import {
   subscribeToMySkillVerification,
   updateOwnProfile,
 } from '@/src/services/firestoreService';
+import { getPublicPortfolio, savePublicPortfolio } from '@/src/services/growthService';
 import type { AppPage } from '@/src/components/layout/TopNav';
 import type { Certificate, CourseProgress, RatingSummary, SkillDemoVerification, VerifiedMember } from '@/src/types';
 
@@ -84,6 +88,11 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
   const [previewCert, setPreviewCert] = useState<Certificate | null>(null);
   const [downloadingCertId, setDownloadingCertId] = useState<string | null>(null);
 
+  const [portfolioEnabled, setPortfolioEnabled] = useState(false);
+  const [portfolioHeadline, setPortfolioHeadline] = useState('');
+  const [savingPortfolio, setSavingPortfolio] = useState(false);
+  const [copiedPortfolioUrl, setCopiedPortfolioUrl] = useState(false);
+
   useEffect(() => {
     if (profile) {
       setDisplayName(profile.displayName || '');
@@ -112,13 +121,18 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
       listUserCourseProgress(user.uid).catch(() => []),
       listVerifiedMemberBadges().catch(() => new Map<string, VerifiedMember>()),
       listRatingsForTarget('user', user.uid).catch(() => []),
+      getPublicPortfolio(user.uid).catch(() => null),
     ])
-      .then(([certs, progressRows, badges, myRatings]) => {
+      .then(([certs, progressRows, badges, myRatings, existingPortfolio]) => {
         if (cancelled) return;
         setCertificates(certs);
         setCourseProgressList(progressRows);
         setMyVerifiedBadge(badges.get(user.uid) || null);
         setMyRatingSummary(summarizeRatings(myRatings));
+        if (existingPortfolio) {
+          setPortfolioEnabled(Boolean(existingPortfolio.enabled));
+          setPortfolioHeadline(existingPortfolio.headline || '');
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadingCerts(false);
@@ -139,6 +153,58 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch {
       onNavigate('verify');
+    }
+  };
+
+  const openPortfolioRoute = () => {
+    const targetPath = `/portfolio/${encodeURIComponent(user?.uid || '')}`;
+    try {
+      window.history.pushState(null, '', targetPath);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      onNavigate('portfolio');
+    }
+  };
+
+  const handleSavePortfolio = async () => {
+    if (!user) return;
+    setSavingPortfolio(true);
+    try {
+      const completedCount = courseProgressList.filter((p) => p.completed).length;
+      await savePublicPortfolio({
+        userId: user.uid,
+        profile,
+        fallbackName: displayName || user.displayName || 'SkillSwap Learner',
+        headline: portfolioHeadline,
+        bio,
+        enabled: portfolioEnabled,
+        certificates,
+        coursesCompleted: Math.max(completedCount, certificates.length),
+      });
+      showToast(
+        portfolioEnabled
+          ? 'Public portfolio saved & synced with your latest certificates!'
+          : 'Portfolio saved as private.',
+        'success'
+      );
+    } catch (err) {
+      showToast(formatFirestoreErrorMessage(err, 'Unable to save public portfolio.'), 'error');
+    } finally {
+      setSavingPortfolio(false);
+    }
+  };
+
+  const handleCopyPortfolioLink = async () => {
+    if (!user || typeof window === 'undefined') return;
+    const url = `${window.location.origin}/portfolio/${encodeURIComponent(user.uid)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedPortfolioUrl(true);
+      showToast('Public portfolio link copied!', 'success');
+      setTimeout(() => setCopiedPortfolioUrl(false), 2000);
+    } catch {
+      showToast(url, 'info');
     }
   };
 
@@ -297,6 +363,9 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
               <a href="#certificates" className="flex items-center justify-between rounded-lg px-2.5 py-2 text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]">
                 <span>Certificates</span>
                 <span className="font-mono-tabular text-xs text-[#847566]">{certificates.length}</span>
+              </a>
+              <a href="#portfolio" className="rounded-lg px-2.5 py-2 text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]">
+                Public Portfolio
               </a>
             </nav>
 
@@ -792,6 +861,98 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
                 ))}
               </div>
             )}
+          </section>
+
+          {/* 6. Public Learner Showcase / Portfolio */}
+          <section id="portfolio" className="scroll-mt-24 pt-10">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Globe className="h-4 w-4 text-[var(--brand-pine)]" />
+                  <h2 className="text-xl font-semibold tracking-[-0.02em] text-[var(--text-espresso)]">
+                    Public Portfolio
+                  </h2>
+                </div>
+                <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-[var(--text-umber)]">
+                  Share an opt-in page showing your skills, completed swaps, and verified certificates. Your email and private details stay hidden.
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPortfolioLink()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] px-4 py-1.5 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
+                >
+                  {copiedPortfolioUrl ? <Check className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" /> : <Copy className="h-3.5 w-3.5 text-[var(--brand-pine)]" />}
+                  {copiedPortfolioUrl ? 'Copied' : 'Copy Link'}
+                </button>
+                <button
+                  type="button"
+                  onClick={openPortfolioRoute}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] px-4 py-1.5 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                  Preview
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-6 space-y-6 border-t border-[var(--lg-border)] pt-6">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-semibold text-[var(--text-espresso)]">
+                    Make portfolio public
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--text-umber)]">
+                    Anyone with your link can view your showcase and verify earned certificates.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={portfolioEnabled}
+                  aria-label="Make portfolio public"
+                  onClick={() => setPortfolioEnabled((prev) => !prev)}
+                  className={`lg-switch relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200 ${
+                    portfolioEnabled ? 'lg-switch-track-emerald' : 'lg-switch-track-off'
+                  }`}
+                >
+                  <span
+                    className={`lg-droplet-thumb h-6 w-6 rounded-full transition-transform duration-200 ${
+                      portfolioEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-umber)]">
+                  Headline (optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={140}
+                  value={portfolioHeadline}
+                  onChange={(e) => setPortfolioHeadline(e.target.value)}
+                  placeholder="Frontend builder trading React for ceramics"
+                  className="mt-1.5 min-h-[42px] w-full rounded-xl border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] px-3.5 py-2 text-sm text-[var(--text-espresso)] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <span className="font-mono-tabular text-xs text-[var(--text-muted)]">
+                  /portfolio/{user.uid}
+                </span>
+                <button
+                  type="button"
+                  disabled={savingPortfolio}
+                  onClick={() => void handleSavePortfolio()}
+                  className="min-h-[40px] whitespace-nowrap rounded-full bg-[var(--lg-cta-bg)] px-5 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-50"
+                >
+                  {savingPortfolio ? 'Syncing...' : 'Save & Sync Certificates'}
+                </button>
+              </div>
+            </div>
           </section>
         </div>
       </div>

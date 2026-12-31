@@ -15,6 +15,7 @@ export type AppPage =
   | 'approvals'
   | 'admin'
   | 'verify'
+  | 'portfolio'
   | 'privacy'
   | 'terms';
 
