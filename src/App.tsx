@@ -42,7 +42,6 @@ import type { Course, PlatformBroadcast } from '@/src/types';
 
 const loadDiscoverPage = () => import('@/src/pages/DiscoverPage');
 const loadCoursesPage = () => import('@/src/pages/CoursesPage');
-const loadSwapsPage = () => import('@/src/pages/SwapsPage');
 const loadMessagesPage = () => import('@/src/pages/MessagesPage');
 const loadWalletRewardsPage = () => import('@/src/pages/WalletRewardsPage');
 const loadProfilePage = () => import('@/src/pages/ProfilePage');
@@ -55,7 +54,6 @@ const loadPortfolioPage = () => import('@/src/pages/PortfolioPage');
 const routeLoaders: Partial<Record<AppPage, () => Promise<unknown>>> = {
   discover: loadDiscoverPage,
   courses: loadCoursesPage,
-  swaps: loadSwapsPage,
   messages: loadMessagesPage,
   wallet: loadWalletRewardsPage,
   profile: loadProfilePage,
@@ -85,7 +83,6 @@ const NativeGoogleAuthBridge = lazy(() =>
 );
 const DiscoverPage = lazy(() => loadDiscoverPage().then((m) => ({ default: m.DiscoverPage })));
 const CoursesPage = lazy(() => loadCoursesPage().then((m) => ({ default: m.CoursesPage })));
-const SwapsPage = lazy(() => loadSwapsPage().then((m) => ({ default: m.SwapsPage })));
 const MessagesPage = lazy(() => loadMessagesPage().then((m) => ({ default: m.MessagesPage })));
 const WalletRewardsPage = lazy(() =>
   loadWalletRewardsPage().then((m) => ({ default: m.WalletRewardsPage }))
@@ -230,7 +227,6 @@ function SkillSwapShell() {
     const warmCorePages = () => {
       prefetchPage('courses');
       prefetchPage('discover');
-      prefetchPage('swaps');
       prefetchPage('messages');
       prefetchPage('profile');
       prefetchPage('wallet');
@@ -482,13 +478,6 @@ function SkillSwapShell() {
                     initialSelectedCourse={initialCourse}
                     onClearInitialCourse={() => setInitialCourse(null)}
                     onOpenAuth={() => setAuthModalOpen(true)}
-                  />
-                )}
-
-                {activePage === 'swaps' && (
-                  <SwapsPage
-                    onOpenAuth={() => setAuthModalOpen(true)}
-                    onOpenConversation={handleOpenConversation}
                   />
                 )}
 

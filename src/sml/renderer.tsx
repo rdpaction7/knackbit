@@ -27,7 +27,7 @@ const ROUTE_TO_PAGE: Record<string, AppPage> = {
   '/': 'landing',
   '/discover': 'discover',
   '/courses': 'courses',
-  '/swaps': 'swaps',
+  '/swaps': 'messages',
   '/messages': 'messages',
   '/wallet': 'wallet',
   '/profile': 'profile',

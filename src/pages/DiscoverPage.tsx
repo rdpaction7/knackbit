@@ -34,7 +34,6 @@ import {
 } from '@/src/lib/constants';
 import {
   createSkillListing,
-  createSwapRequest,
   deleteSkillListing,
   getOrCreateConversation,
   listApprovedSkills,
@@ -42,6 +41,7 @@ import {
   listPublicProfiles,
   listPublicRatings,
   listVerifiedMemberBadges,
+  sendMessage,
   setMemberRoleBadge,
   subscribeToMySkillVerification,
 } from '@/src/services/firestoreService';
@@ -238,27 +238,38 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
       return;
     }
     if (!swapTarget) return;
+    if (swapTarget.uid === user.uid) {
+      showToast('That is your own listing.', 'info');
+      return;
+    }
     if (swapTarget.uid.startsWith('showcase-')) {
       showToast('Showcase mentors are read-only examples. Try proposing a swap with a live registered member.', 'info');
       return;
     }
     setSubmittingSwap(true);
     try {
-      await createSwapRequest({
-        fromUserId: user.uid,
-        fromUserName: profile?.displayName || user.displayName || 'Member',
-        toUserId: swapTarget.uid,
-        toUserName: swapTarget.name,
-        offeredSkill,
-        requestedSkill: swapTarget.skill,
-        note: swapNote,
+      const senderName = profile?.displayName || user.displayName || 'Member';
+      const conv = await getOrCreateConversation({
+        myUid: user.uid,
+        myName: senderName,
+        otherUid: swapTarget.uid,
+        otherName: swapTarget.name,
       });
-      showToast('Free skill swap request sent.', 'success');
+      const noteText = swapNote.trim() ? `\nNote: ${swapNote.trim()}` : '';
+      await sendMessage({
+        conversationId: conv.id,
+        senderId: user.uid,
+        senderName,
+        recipientId: swapTarget.uid,
+        text: `Skill Swap Proposal: Offering "${offeredSkill.trim()}" in exchange for "${swapTarget.skill}".${noteText}`,
+      });
+      showToast('Swap proposal sent in Messages.', 'success');
       setSwapTarget(null);
       setOfferedSkill('');
       setSwapNote('');
+      onOpenConversation(conv.id);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to create swap request.', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to send swap proposal in Messages.', 'error');
     } finally {
       setSubmittingSwap(false);
     }
@@ -861,7 +872,7 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                 Propose free swap
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-[#5E5044]">
-                Requesting <span className="font-semibold text-[#231B15]">{swapTarget.skill}</span> from {swapTarget.name}.
+                Requesting <span className="font-semibold text-[#231B15]">{swapTarget.skill}</span> from {swapTarget.name}. This sends directly into Messages where you can chat and schedule lessons.
               </p>
             </div>
             <form onSubmit={handleSendSwap} className="mt-5 space-y-4">
@@ -902,7 +913,7 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                   disabled={submittingSwap}
                   className="rounded-full bg-[#231B15] px-5 py-2 text-xs font-medium text-white disabled:opacity-50"
                 >
-                  {submittingSwap ? 'Sending...' : 'Send request'}
+                  {submittingSwap ? 'Sending...' : 'Send in Messages'}
                 </button>
               </div>
             </form>

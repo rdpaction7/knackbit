@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { BookOpen, ClipboardCheck, Compass, Coins, MessageSquare, Repeat, User } from 'lucide-react';
+import { BookOpen, ClipboardCheck, Compass, Coins, MessageSquare, User } from 'lucide-react';
 import type { AppPage } from './TopNav';
 
 interface MobileNavProps {
@@ -21,7 +21,6 @@ export function MobileNav({
     () => [
       { id: 'discover' as AppPage, label: 'Discover', icon: Compass },
       { id: 'courses' as AppPage, label: 'Courses', icon: BookOpen },
-      { id: 'swaps' as AppPage, label: 'Swaps', icon: Repeat },
       { id: 'messages' as AppPage, label: 'Messages', icon: MessageSquare },
       { id: 'wallet' as AppPage, label: 'Rewards', icon: Coins },
       ...(isAdmin
@@ -45,7 +44,7 @@ export function MobileNav({
       className="fixed inset-x-0 bottom-0 z-50 border-t border-[#E2D8C8] px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:hidden"
       style={{ backgroundColor: 'var(--lg-mobile-nav-bg)' }}
     >
-      <div className={`mx-auto grid max-w-lg ${isAdmin ? 'grid-cols-7' : 'grid-cols-6'}`}>
+      <div className={`mx-auto grid max-w-lg ${isAdmin ? 'grid-cols-6' : 'grid-cols-5'}`}>
         {items.map((item) => {
           const Icon = item.icon;
           const active = activePage === item.id;

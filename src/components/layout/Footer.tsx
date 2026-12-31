@@ -83,7 +83,7 @@ export function Footer({ onNavigate, onOpenDisplaySettings, onOpenApkPopup, isAd
               <p className="text-xs font-semibold text-white">Explore</p>
               {navLink('discover', 'Discover Skills')}
               {navLink('courses', 'Courses')}
-              {navLink('swaps', 'Skill Swaps')}
+              {navLink('messages', 'Messages')}
               {navLink('wallet', 'Rewards')}
             </div>
 

@@ -32,7 +32,6 @@ interface LinkButtonItem {
 const ROUTE_DESTINATIONS: Array<{ label: string; value: string }> = [
   { label: 'Courses (/courses)', value: '/courses' },
   { label: 'Discover Skills (/discover)', value: '/discover' },
-  { label: 'My Swaps (/swaps)', value: '/swaps' },
   { label: 'Messages (/messages)', value: '/messages' },
   { label: 'Wallet & Rewards (/wallet)', value: '/wallet' },
   { label: 'Profile (/profile)', value: '/profile' },

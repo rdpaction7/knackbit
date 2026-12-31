@@ -69,7 +69,6 @@ export const PUBLIC_INDEXABLE_PAGES: readonly AppPage[] = [
 ];
 
 export const PRIVATE_NOINDEX_PATHS: readonly string[] = [
-  '/swaps',
   '/messages',
   '/wallet',
   '/profile',
@@ -151,20 +150,6 @@ export const PAGE_SEO_CONFIG: Record<AppPage, PageSeoMeta> = {
     ogImage: OG_IMAGE_URL,
     ogImageAlt: 'SkillSwap Terms of Service',
     breadcrumbName: 'Terms of Service',
-  },
-  swaps: {
-    page: 'swaps',
-    path: '/swaps',
-    canonicalUrl: `${SITE_ORIGIN}/swaps`,
-    title: 'My Skill Swaps | SkillSwap',
-    description:
-      'Manage your private incoming and outgoing peer skill swap requests on SkillSwap.',
-    robots: NOINDEX_ROBOTS,
-    indexable: false,
-    ogType: 'website',
-    ogImage: OG_IMAGE_URL,
-    ogImageAlt: 'SkillSwap Swaps workspace',
-    breadcrumbName: 'Swaps',
   },
   messages: {
     page: 'messages',

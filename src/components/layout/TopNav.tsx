@@ -8,7 +8,6 @@ export type AppPage =
   | 'landing'
   | 'discover'
   | 'courses'
-  | 'swaps'
   | 'messages'
   | 'wallet'
   | 'profile'
@@ -54,7 +53,6 @@ export function TopNav({
   const navItems: Array<{ id: AppPage; label: string }> = [
     { id: 'discover', label: 'Discover' },
     { id: 'courses', label: 'Courses' },
-    { id: 'swaps', label: 'Swaps' },
     { id: 'messages', label: 'Messages' },
     { id: 'wallet', label: 'Rewards' },
   ];
