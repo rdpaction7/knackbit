@@ -1562,11 +1562,20 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/courses/$(courseId)) &&
           (
-            isAdmin() ||
             (
               incoming().creatorId == request.auth.uid &&
               get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid &&
               get(/databases/$(database)/documents/courses/$(courseId)).data.status in ['draft', 'pending', 'rejected']
+            ) ||
+            (
+              isAdmin() &&
+              exists(/databases/$(database)/documents/courseChangeRequests/$(courseId)) &&
+              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)).data.status == 'pending' &&
+              exists(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)) &&
+              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.creatorId == incoming().creatorId &&
+              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.mediaUrl == incoming().mediaUrl &&
+              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.altMediaUrl == incoming().altMediaUrl &&
+              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.filename == incoming().filename
             )
           );
         allow update: if isValidId(courseId) && isValidId(lessonId) &&
@@ -1579,12 +1588,21 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            isAdmin() ||
             (
               existing().creatorId == request.auth.uid &&
               exists(/databases/$(database)/documents/courses/$(courseId)) &&
               get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid &&
               get(/databases/$(database)/documents/courses/$(courseId)).data.status in ['draft', 'pending', 'rejected']
+            ) ||
+            (
+              isAdmin() &&
+              exists(/databases/$(database)/documents/courseChangeRequests/$(courseId)) &&
+              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)).data.status == 'pending' &&
+              exists(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)) &&
+              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.creatorId == incoming().creatorId &&
+              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.mediaUrl == incoming().mediaUrl &&
+              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.altMediaUrl == incoming().altMediaUrl &&
+              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.filename == incoming().filename
             )
           );
         allow delete: if isValidId(courseId) && isValidId(lessonId) && (
@@ -1606,7 +1624,6 @@ service cloud.firestore {
           resource == null ||
           isAdmin() ||
           (isSignedIn() && existing().creatorId == request.auth.uid) ||
-          (isSignedIn() && !exists(/databases/$(database)/documents/courses/$(courseId))) ||
           (
             isSignedIn() &&
             exists(/databases/$(database)/documents/courses/$(courseId)) &&
@@ -1623,10 +1640,14 @@ service cloud.firestore {
         allow list: if isValidId(courseId) && (
           isAdmin() ||
           (
-            isSignedIn() && (
-              !exists(/databases/$(database)/documents/courses/$(courseId)) ||
-              get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid
-            )
+            isSignedIn() &&
+            !exists(/databases/$(database)/documents/courses/$(courseId)) &&
+            resource.data.creatorId == request.auth.uid
+          ) ||
+          (
+            isSignedIn() &&
+            exists(/databases/$(database)/documents/courses/$(courseId)) &&
+            get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid
           ) ||
           (
             exists(/databases/$(database)/documents/courses/$(courseId)) &&
@@ -1642,17 +1663,12 @@ service cloud.firestore {
           isValidCoursePrivateFile(incoming()) &&
           incoming().id == fileId &&
           incoming().courseId == courseId &&
+          incoming().creatorId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           (
-            isAdmin() ||
-            (
-              incoming().creatorId == request.auth.uid &&
-              (
-                !exists(/databases/$(database)/documents/courses/$(courseId)) ||
-                get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid
-              )
-            )
+            !exists(/databases/$(database)/documents/courses/$(courseId)) ||
+            get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid
           );
         allow update: if isValidId(courseId) && isValidId(fileId) &&
           isSignedIn() &&
@@ -1663,10 +1679,22 @@ service cloud.firestore {
           incoming().creatorId == existing().creatorId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (isAdmin() || existing().creatorId == request.auth.uid);
+          existing().creatorId == request.auth.uid &&
+          (
+            !exists(/databases/$(database)/documents/courses/$(courseId)) ||
+            get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid
+          );
         allow delete: if isValidId(courseId) && isValidId(fileId) && (
           isAdmin() ||
-          (isSignedIn() && isNotSuspended() && existing().creatorId == request.auth.uid)
+          (
+            isSignedIn() &&
+            isNotSuspended() &&
+            existing().creatorId == request.auth.uid &&
+            (
+              !exists(/databases/$(database)/documents/courses/$(courseId)) ||
+              get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid
+            )
+          )
         );
       }
     }
@@ -1743,16 +1771,11 @@ service cloud.firestore {
           isValidCourseLesson(incoming()) &&
           incoming().id == lessonId &&
           incoming().courseId == courseId &&
+          incoming().creatorId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/courses/$(courseId)) &&
-          (
-            isAdmin() ||
-            (
-              incoming().creatorId == request.auth.uid &&
-              get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid
-            )
-          );
+          get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid;
         allow update: if isValidId(courseId) && isValidId(lessonId) &&
           isSignedIn() &&
           isNotSuspended() &&
@@ -1762,14 +1785,9 @@ service cloud.firestore {
           incoming().creatorId == existing().creatorId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (
-            isAdmin() ||
-            (
-              existing().creatorId == request.auth.uid &&
-              exists(/databases/$(database)/documents/courses/$(courseId)) &&
-              get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid
-            )
-          );
+          existing().creatorId == request.auth.uid &&
+          exists(/databases/$(database)/documents/courses/$(courseId)) &&
+          get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid;
         allow delete: if isValidId(courseId) && isValidId(lessonId) && (
           isAdmin() ||
           (isSignedIn() && isNotSuspended() && existing().creatorId == request.auth.uid)

@@ -192,7 +192,7 @@ function buildFallbackLessons(course: Course): CourseLesson[] {
       filename: '',
       durationLabel: 'Overview',
       notes: cleanDescription,
-      isFreePreview: true,
+      isFreePreview: course.price === 0,
       createdAt: null,
       updatedAt: null,
     });
@@ -203,13 +203,16 @@ function buildFallbackLessons(course: Course): CourseLesson[] {
 
 function withCourseMediaFallbacks(
   course: Course,
-  entries: Array<CourseLesson & { lockedPlaceholder?: boolean }>
+  entries: Array<CourseLesson & { lockedPlaceholder?: boolean }>,
+  canAccessAll: boolean
 ): Array<CourseLesson & { lockedPlaceholder?: boolean }> {
   if (entries.length === 0) return entries;
   const first = entries[0];
   if (first.mediaUrl || first.lockedPlaceholder) return entries;
 
-  const fallbackMedia = (course.previewVideoUrl || course.assetUrl || '').trim();
+  const fallbackMedia = canAccessAll
+    ? (course.previewVideoUrl || course.assetUrl || '').trim()
+    : (course.previewVideoUrl || '').trim();
   if (!fallbackMedia) return entries;
 
   const isPreview = Boolean(course.previewVideoUrl && fallbackMedia === course.previewVideoUrl.trim());
@@ -239,7 +242,7 @@ function buildCurriculumEntries(
   }
 
   if (canAccessAll) {
-    if (fetchedLessons.length > 0) return withCourseMediaFallbacks(course, fetchedLessons);
+    if (fetchedLessons.length > 0) return withCourseMediaFallbacks(course, fetchedLessons, true);
     return buildFallbackLessons(course);
   }
 
@@ -278,10 +281,51 @@ function buildCurriculumEntries(
         });
       }
     }
-    return withCourseMediaFallbacks(course, merged);
+    return withCourseMediaFallbacks(course, merged, false);
   }
 
-  return buildFallbackLessons(course);
+  // No free preview lessons on a locked paid course: never expose private assetUrl!
+  const lockedEntries: Array<CourseLesson & { lockedPlaceholder?: boolean }> = [];
+  if (course.previewVideoUrl) {
+    lockedEntries.push({
+      id: `${course.id}_preview`,
+      courseId: course.id,
+      creatorId: course.creatorId,
+      order: 1,
+      title: 'Course Trailer & Preview',
+      contentType: 'video',
+      mediaUrl: course.previewVideoUrl,
+      altMediaUrl: '',
+      filename: 'Course Preview',
+      durationLabel: 'Preview',
+      notes: parseCourseMetaFromDescription(course.description).cleanDescription,
+      isFreePreview: true,
+      createdAt: null,
+      updatedAt: null,
+    });
+  }
+  const startOrder = lockedEntries.length + 1;
+  const count = Math.max(1, syllabusTitles.length);
+  for (let i = 0; i < count; i++) {
+    lockedEntries.push({
+      id: `${course.id}_locked_${startOrder + i}`,
+      courseId: course.id,
+      creatorId: course.creatorId,
+      order: startOrder + i,
+      title: syllabusTitles[i] || (count === 1 ? 'Full Course Content' : `Lesson ${startOrder + i}`),
+      contentType: 'video',
+      mediaUrl: '',
+      altMediaUrl: '',
+      filename: '',
+      durationLabel: 'Enrolled Only',
+      notes: '',
+      isFreePreview: false,
+      lockedPlaceholder: true,
+      createdAt: null,
+      updatedAt: null,
+    });
+  }
+  return lockedEntries;
 }
 
 function lessonTypeLabel(type: LessonContentType): string {
@@ -900,7 +944,16 @@ export function CourseClassroomModal({
     }
   };
 
-  const canAccessAll = isEnrolled || isOwner || isAdmin || course.price === 0;
+  const isStrictOwner = userId
+    ? Boolean(isOwner && course.creatorId && userId === course.creatorId)
+    : Boolean(isOwner && course.creatorId);
+  const canAccessAll = Boolean(
+    isStrictOwner ||
+      isAdmin ||
+      isPlatformOwner ||
+      isEnrolled ||
+      (course.status === 'approved' && Number(course.price) === 0)
+  );
 
   useEffect(() => {
     let active = true;
@@ -976,12 +1029,15 @@ export function CourseClassroomModal({
   }, [course.id, course.status, userId, isDemo, canAccessAll, previewBanner]);
 
   const activeStageInfo = useMemo(() => {
-    if (!activeLesson) {
+    if (!activeLesson || !isActiveLessonUnlocked) {
       return { stageMediaUrl: '', stageFilename: '', stageType: 'article' as LessonContentType };
     }
-    const firstVaultVideo = vaultFiles.find((f) => f.kind === 'video' && Boolean(f.url));
-    const firstVaultPlayable =
-      firstVaultVideo || vaultFiles.find((f) => f.kind !== 'zip' && Boolean(f.url));
+    const firstVaultVideo = canAccessAll
+      ? vaultFiles.find((f) => f.kind === 'video' && Boolean(f.url))
+      : undefined;
+    const firstVaultPlayable = canAccessAll
+      ? firstVaultVideo || vaultFiles.find((f) => f.kind !== 'zip' && Boolean(f.url))
+      : undefined;
     const fallbackVaultItem =
       !activeLesson.mediaUrl && safeIndex === 0 ? firstVaultPlayable : undefined;
     const stageMediaUrl = activeLesson.mediaUrl || fallbackVaultItem?.url || '';
@@ -1001,7 +1057,7 @@ export function CourseClassroomModal({
         ? 'image'
         : 'article';
     return { stageMediaUrl, stageFilename, stageType };
-  }, [activeLesson, vaultFiles, safeIndex]);
+  }, [activeLesson, isActiveLessonUnlocked, canAccessAll, vaultFiles, safeIndex]);
 
   const completedSet = useMemo(
     () => new Set(courseProgress?.completedLessonIds || []),
@@ -1805,8 +1861,9 @@ export function CourseClassroomModal({
                     coursePrice={course.price}
                     courseStatus={course.status}
                     mode="classroom"
-                    canManage={isOwner || isAdmin || isPlatformOwner}
-                    canDownload={isEnrolled || isOwner || isAdmin || isPlatformOwner}
+                    canUpload={isStrictOwner}
+                    canDelete={Boolean(isStrictOwner || isAdmin || isPlatformOwner)}
+                    canDownload={canAccessAll}
                     isDemo={isDemo}
                     onEnroll={onEnroll}
                     onOpenAuth={onOpenAuth}

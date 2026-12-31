@@ -1010,7 +1010,43 @@ async function assertKeyReadAccess(
   // `thumbnails`, `avatars`, and `certificates` are readable by any authenticated SkillSwap member
 }
 
-async function assertKeyManageAccess(
+async function assertKeyUploadAccess(
+  key: string,
+  caller: { uid: string; email: string; emailVerified: boolean; idToken: string }
+): Promise<void> {
+  if (!isSafeTigrisObjectKey(key) && !isArchiveObjectKey(key)) {
+    throw new HttpError(400, 'Invalid storage object key.');
+  }
+  const parts = key.split('/');
+  const namespace = parts[0];
+  const scopeId = parts[1] || '';
+
+  if (namespace === 'skill-demos' || namespace === 'avatars') {
+    if (caller.uid === scopeId) return;
+    throw new HttpError(403, 'You can only upload to your own files.');
+  }
+
+  if (namespace === 'swap-videos') {
+    await checkSwapVideoAccess(scopeId, caller);
+    return;
+  }
+
+  if (namespace === 'courses' || namespace === 'thumbnails') {
+    if (!SAFE_ID_RE.test(scopeId)) {
+      throw new HttpError(400, 'Invalid course scope in object key.');
+    }
+    const access = await checkCourseAccess(scopeId, caller);
+    if (access.courseExists && !access.canUpload) {
+      throw new HttpError(403, 'Only the course creator can upload or modify files in this course. Admins can only delete.');
+    }
+    return;
+  }
+
+  if (await isCallerAdmin(caller)) return;
+  throw new HttpError(403, 'You do not have permission to upload this asset.');
+}
+
+async function assertKeyDeleteAccess(
   key: string,
   caller: { uid: string; email: string; emailVerified: boolean; idToken: string }
 ): Promise<void> {
@@ -1024,7 +1060,7 @@ async function assertKeyManageAccess(
   if (namespace === 'skill-demos' || namespace === 'avatars') {
     if (caller.uid === scopeId) return;
     if (await isCallerAdmin(caller)) return;
-    throw new HttpError(403, 'You can only manage your own files.');
+    throw new HttpError(403, 'You can only delete your own files.');
   }
 
   if (namespace === 'swap-videos') {
@@ -1037,7 +1073,7 @@ async function assertKeyManageAccess(
       throw new HttpError(400, 'Invalid course scope in object key.');
     }
     const access = await checkCourseAccess(scopeId, caller);
-    if (!access.canManage) {
+    if (!access.canDelete) {
       throw new HttpError(403, 'Only the course creator or an admin can delete this file.');
     }
     return;
@@ -1139,8 +1175,8 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
       }
       if (rawCourseId) {
         const access = await checkCourseAccess(rawCourseId, caller);
-        if (access.courseExists && !access.canManage) {
-          throw new HttpError(403, 'Only the course creator or an admin can upload files for this course.');
+        if (access.courseExists && !access.canUpload) {
+          throw new HttpError(403, 'Only the course creator can upload files to this course. Admins can only delete.');
         }
       }
     } else if (purpose === 'swap_video') {
@@ -1775,7 +1811,7 @@ export async function handleTigrisDelete(req: Request): Promise<Response> {
       key = typeof body?.key === 'string' ? body.key.trim() : '';
     }
 
-    await assertKeyManageAccess(key, caller);
+    await assertKeyDeleteAccess(key, caller);
 
     if (isArchiveObjectKey(key)) {
       const active = await readActiveVideoServerConfig(caller.idToken);
@@ -2038,8 +2074,8 @@ export async function handleTigrisMultipart(req: Request): Promise<Response> {
           throw new HttpError(400, 'A valid courseId is required for course video uploads.');
         }
         const access = await checkCourseAccess(rawCourseId, caller);
-        if (access.courseExists && !access.canManage) {
-          throw new HttpError(403, 'Only the course creator or an admin can upload videos for this course.');
+        if (access.courseExists && !access.canUpload) {
+          throw new HttpError(403, 'Only the course creator can upload videos to this course. Admins can only delete.');
         }
       } else if (purpose === 'swap_video') {
         await checkSwapVideoAccess(rawConversationId, caller);
@@ -2114,7 +2150,7 @@ export async function handleTigrisMultipart(req: Request): Promise<Response> {
       if (!isSafeUploadId(uploadId)) {
         throw new HttpError(400, 'Invalid upload session.');
       }
-      await assertKeyManageAccess(key, caller);
+      await assertKeyUploadAccess(key, caller);
 
       const rawNumbers = Array.isArray(body.partNumbers) ? body.partNumbers : [];
       const partNumbers = rawNumbers
@@ -2136,7 +2172,7 @@ export async function handleTigrisMultipart(req: Request): Promise<Response> {
       if (!isSafeUploadId(uploadId)) {
         throw new HttpError(400, 'Invalid upload session.');
       }
-      await assertKeyManageAccess(key, caller);
+      await assertKeyUploadAccess(key, caller);
 
       const rawParts = Array.isArray(body.parts) ? body.parts : [];
       const parts: MultipartCompletedPart[] = [];
@@ -2190,7 +2226,7 @@ export async function handleTigrisMultipart(req: Request): Promise<Response> {
       if (!isSafeUploadId(uploadId)) {
         throw new HttpError(400, 'Invalid upload session.');
       }
-      await assertKeyManageAccess(key, caller);
+      await assertKeyUploadAccess(key, caller);
 
       await signedTigrisFetch({
         config,
@@ -2232,7 +2268,7 @@ export async function handleTigrisProxyUpload(req: Request): Promise<Response> {
     const uploadId = (url.searchParams.get('uploadId') || '').trim();
     const partNumberRaw = (url.searchParams.get('partNumber') || '').trim();
 
-    await assertKeyManageAccess(key, caller);
+    await assertKeyUploadAccess(key, caller);
 
     let extraQuery: Record<string, string> | undefined;
     if (uploadId || partNumberRaw) {
@@ -2611,7 +2647,10 @@ export async function handleCourseFilesListFromStorage(req: Request): Promise<Re
       configured: avail.configured,
       provider: avail.provider,
       courseId,
-      canManage: access.canManage,
+      courseExists: access.courseExists,
+      canUpload: access.canUpload,
+      canDelete: access.canDelete,
+      canManage: access.canUpload,
       canDownload: access.canDownload,
       hasPurchased: access.hasPurchased,
       locked: !access.canDownload,
@@ -2636,6 +2675,11 @@ export async function handleCourseFilesDownloadFromStorage(req: Request): Promis
 
     if (!SAFE_ID_RE.test(courseId)) {
       throw new HttpError(400, 'Invalid course ID.');
+    }
+
+    const access = await checkCourseAccess(courseId, caller);
+    if (!access.canDownload) {
+      throw new HttpError(403, 'Purchase or enroll in this course to access this private file.');
     }
 
     let resolvedFilename = '';
@@ -2738,7 +2782,7 @@ export async function handleCourseFilesDeleteFromStorage(req: Request): Promise<
       return jsonResponse(req, { ok: true, deleted: false });
     }
 
-    await assertKeyManageAccess(key, caller);
+    await assertKeyDeleteAccess(key, caller);
 
     if (isArchiveObjectKey(key)) {
       const active = await readActiveVideoServerConfig(caller.idToken);

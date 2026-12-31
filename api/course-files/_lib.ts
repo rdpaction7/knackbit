@@ -685,6 +685,8 @@ interface CourseAuthContext {
   isAdmin: boolean;
   isCourseCreator: boolean;
   hasPurchased: boolean;
+  canUpload: boolean;
+  canDelete: boolean;
   canManage: boolean;
   canDownload: boolean;
 }
@@ -701,7 +703,7 @@ export async function checkCourseAccess(courseId: string, caller: VerifiedCaller
   const skillDemoMatch = courseId.match(SKILL_DEMO_COURSE_ID_RE);
   if (skillDemoMatch) {
     const ownerUid = skillDemoMatch[1];
-    const isDemoOwner = caller.uid === ownerUid;
+    const isDemoOwner = Boolean(ownerUid && caller.uid === ownerUid);
     return {
       courseExists: true,
       isSkillDemo: true,
@@ -714,7 +716,9 @@ export async function checkCourseAccess(courseId: string, caller: VerifiedCaller
       isAdmin,
       isCourseCreator: isDemoOwner,
       hasPurchased: false,
-      canManage: isAdmin || isDemoOwner,
+      canUpload: isDemoOwner,
+      canDelete: isAdmin || isDemoOwner,
+      canManage: isDemoOwner,
       canDownload: isAdmin || isDemoOwner,
     };
   }
@@ -733,16 +737,21 @@ export async function checkCourseAccess(courseId: string, caller: VerifiedCaller
       isAdmin,
       isCourseCreator: false,
       hasPurchased: false,
-      canManage: isAdmin,
+      canUpload: false,
+      canDelete: isAdmin,
+      canManage: false,
       canDownload: isAdmin,
     };
   }
 
-  const creatorId = String(courseDoc.creatorId || '');
-  const courseStatus = String(courseDoc.status || '');
-  const coursePrice = Number(courseDoc.price ?? 0);
+  const creatorId = String(courseDoc.creatorId || '').trim();
+  const courseStatus = String(courseDoc.status || '').trim();
+  const rawPrice = Number(courseDoc.price);
+  const hasValidPrice = Number.isFinite(rawPrice) && rawPrice >= 0;
+  const coursePrice = hasValidPrice ? rawPrice : Number.MAX_SAFE_INTEGER;
+  const isFreeApproved = courseStatus === 'approved' && hasValidPrice && rawPrice === 0;
   const courseTitle = String(courseDoc.title || '');
-  const isCourseCreator = creatorId === caller.uid;
+  const isCourseCreator = Boolean(creatorId && caller.uid && creatorId === caller.uid);
 
   const enrollDoc = await readFirestoreDoc(`enrollments/${courseId}_${caller.uid}`, caller.idToken);
   const hasEnrollmentRecord = Boolean(
@@ -751,11 +760,19 @@ export async function checkCourseAccess(courseId: string, caller: VerifiedCaller
       String(enrollDoc.courseId || '') === courseId
   );
   const pricePaid = Number(enrollDoc?.pricePaid ?? 0);
+  const hasPromoOrBundle = Boolean(
+    (typeof enrollDoc?.promoCode === 'string' && enrollDoc.promoCode.trim()) ||
+      (typeof enrollDoc?.bundleId === 'string' && enrollDoc.bundleId.trim())
+  );
   const hasPurchased =
-    hasEnrollmentRecord && (coursePrice <= 0 || pricePaid >= coursePrice);
+    hasEnrollmentRecord &&
+    (isFreeApproved || (Number.isFinite(pricePaid) && pricePaid >= coursePrice) || hasPromoOrBundle);
 
-  const canManage = isAdmin || isCourseCreator;
-  const canDownload = canManage || (courseStatus === 'approved' && (hasPurchased || coursePrice <= 0));
+  // Strictly creator-only uploads/edits; admins may only view and delete other people's courses.
+  const canUpload = isCourseCreator;
+  const canDelete = isCourseCreator || isAdmin;
+  const canManage = isCourseCreator;
+  const canDownload = isCourseCreator || isAdmin || (courseStatus === 'approved' && (hasPurchased || isFreeApproved));
 
   return {
     courseExists: true,
@@ -764,11 +781,13 @@ export async function checkCourseAccess(courseId: string, caller: VerifiedCaller
     courseTitle,
     creatorId,
     courseStatus,
-    coursePrice,
+    coursePrice: hasValidPrice ? rawPrice : 0,
     isOwnerRank,
     isAdmin,
     isCourseCreator,
     hasPurchased,
+    canUpload,
+    canDelete,
     canManage,
     canDownload,
   };
@@ -822,7 +841,10 @@ export async function handleCourseFilesList(req: Request): Promise<Response> {
       ok: true,
       configured: false,
       courseId,
-      canManage: access.canManage,
+      courseExists: access.courseExists,
+      canUpload: access.canUpload,
+      canDelete: access.canDelete,
+      canManage: access.canUpload,
       canDownload: access.canDownload,
       hasPurchased: access.hasPurchased,
       locked: !access.canDownload,

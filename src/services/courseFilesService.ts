@@ -34,6 +34,9 @@ export interface CourseFilesListResponse {
   ok: boolean;
   configured: boolean;
   courseId: string;
+  courseExists?: boolean;
+  canUpload?: boolean;
+  canDelete?: boolean;
   canManage: boolean;
   canDownload: boolean;
   hasPurchased: boolean;

@@ -1279,7 +1279,7 @@ export function CoursesPage({
         <CourseClassroomModal
           course={selectedCourse}
           isEnrolled={enrolledCourseIds.has(selectedCourse.id)}
-          isOwner={user?.uid === selectedCourse.creatorId}
+          isOwner={Boolean(user?.uid && selectedCourse.creatorId && user.uid === selectedCourse.creatorId)}
           isAdmin={isAdmin}
           isPlatformOwner={isOwner}
           isDemo={isDemo}
@@ -1502,6 +1502,7 @@ function CourseCreatorModal({
   const { showToast } = useToast();
   const [stableCourseId] = useState(() => initial?.id || makeId('course'));
 
+  const isCourseCreator = Boolean(creatorId && (!initial || initial.creatorId === creatorId));
   const isEditingApprovedCourse = Boolean(initial && initial.status === 'approved');
   const requiresChangeApproval = Boolean(isEditingApprovedCourse && !isOwner);
   const seedFromPending =
@@ -2071,21 +2072,23 @@ function CourseCreatorModal({
                     <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">{thumbnailName}</p>
                   </div>
                 </div>
-                <label className="inline-flex min-h-[42px] w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] sm:w-auto">
-                  <Upload className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
-                  <span>{uploadingTarget === 'thumbnail' ? `Uploading ${uploadPct}%` : 'Choose image'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    disabled={uploadingTarget !== null}
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = '';
-                      if (f) void handleCourseUpload(f, 'thumbnail');
-                    }}
-                  />
-                </label>
+                {isCourseCreator && (
+                  <label className="inline-flex min-h-[42px] w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] sm:w-auto">
+                    <Upload className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                    <span>{uploadingTarget === 'thumbnail' ? `Uploading ${uploadPct}%` : 'Choose image'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingTarget !== null}
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) void handleCourseUpload(f, 'thumbnail');
+                      }}
+                    />
+                  </label>
+                )}
               </div>
 
               {/* Trailer row */}
@@ -2114,27 +2117,29 @@ function CourseCreatorModal({
                         Remove
                       </button>
                     )}
-                    <label className="inline-flex min-h-[42px] flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] sm:flex-initial">
-                      <Upload className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
-                      <span>
-                        {uploadingTarget === 'preview'
-                          ? `Uploading ${uploadPct}%`
-                          : previewVideoUrl
-                          ? 'Replace trailer'
-                          : 'Upload trailer'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="video/*"
-                        disabled={uploadingTarget !== null}
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          e.target.value = '';
-                          if (f) void handleCourseUpload(f, 'preview');
-                        }}
-                      />
-                    </label>
+                    {isCourseCreator && (
+                      <label className="inline-flex min-h-[42px] flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] sm:flex-initial">
+                        <Upload className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                        <span>
+                          {uploadingTarget === 'preview'
+                            ? `Uploading ${uploadPct}%`
+                            : previewVideoUrl
+                            ? 'Replace trailer'
+                            : 'Upload trailer'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="video/*"
+                          disabled={uploadingTarget !== null}
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) void handleCourseUpload(f, 'preview');
+                          }}
+                        />
+                      </label>
+                    )}
                   </div>
                 </div>
                 {previewVideoUrl && uploadingTarget !== 'preview' && (
@@ -2171,8 +2176,9 @@ function CourseCreatorModal({
             coursePrice={price}
             courseStatus={initial?.status || 'draft'}
             mode="creator"
-            canManage={true}
-            canDownload={true}
+            canUpload={isCourseCreator}
+            canDelete={Boolean(isCourseCreator || isAdmin || isOwner)}
+            canDownload={Boolean(isCourseCreator || isAdmin || isOwner)}
           />
 
           {/* Section 4: Multi-Lesson Curriculum Builder */}
