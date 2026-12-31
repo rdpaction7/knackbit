@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { deleteDoc, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db } from '@/src/lib/firebase';
 import { getPrivateCourseConfig, getSkillSwapConfig, isConfiguredValue } from '@/src/lib/appConfig';
 import { renderCertificatePngBlob } from '@/src/lib/certificatePdf';
@@ -20,6 +20,7 @@ export interface CoursePrivateFileSummary {
   updatedAt: string;
   releaseTag: string;
   url: string;
+  serverLabel?: 'Server 1' | 'Server 2';
 }
 
 export interface CourseStorageStatusResponse {
@@ -623,6 +624,28 @@ async function runParallelMultipartUpload(params: {
 }
 
 async function isArchiveProviderActive(): Promise<boolean> {
+  try {
+    const token = auth?.currentUser ? await getFirebaseAuthToken() : '';
+    if (token) {
+      const res = await fetch(getVideoServerUrl('/api/tigris/status'), {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          provider?: string;
+          archiveReady?: boolean;
+          b2Configured?: boolean;
+        };
+        if (data.provider === 'b2') return false;
+        if (data.archiveReady === false && data.b2Configured) return false;
+        return true;
+      }
+    }
+  } catch {
+    // Fall back to Firestore config check below
+  }
+
   if (!db) return true;
   try {
     const snap = await getDoc(doc(db, 'platformSettings', 'videoServer'));
@@ -700,23 +723,62 @@ async function uploadAnyFileToArchive(params: {
  * On Internet Archive (CF Proxy): streams directly via an expiring HMAC-signed Worker URL (origin & bucket hidden).
  */
 async function uploadVideoToServer(params: {
-  purpose: 'skill_demo' | 'course_file' | 'swap_video';
+  purpose: 'skill_demo' | 'course_file' | 'swap_video' | 'thumbnail' | 'avatar' | 'certificate';
   courseId?: string;
   conversationId?: string;
+  certificateCode?: string;
   file: Blob;
   filename: string;
   onProgress?: (pct: number) => void;
   onProgressDetail?: (info: UploadProgressInfo) => void;
 }): Promise<TigrisPresignUploadResponse> {
   const token = await getFirebaseAuthToken();
-  const contentType = params.file.type || 'video/mp4';
+  const contentType =
+    params.file.type ||
+    (params.purpose === 'skill_demo' || params.purpose === 'swap_video'
+      ? 'video/mp4'
+      : 'application/octet-stream');
   const archiveActive = await isArchiveProviderActive();
 
   if (archiveActive) {
-    return uploadAnyFileToArchive(params);
+    try {
+      return await uploadAnyFileToArchive(params);
+    } catch (archiveErr) {
+      console.warn(
+        'Internet Archive upload failed or throttled (e.g. HTTP 503), falling back to Backblaze B2:',
+        archiveErr
+      );
+      try {
+        return await uploadViaB2(params, token, contentType);
+      } catch (b2Err) {
+        throw archiveErr;
+      }
+    }
   }
 
-  if (params.file.size > MULTIPART_THRESHOLD_BYTES) {
+  return uploadViaB2(params, token, contentType);
+}
+
+async function uploadViaB2(
+  params: {
+    purpose: 'skill_demo' | 'course_file' | 'swap_video' | 'thumbnail' | 'avatar' | 'certificate';
+    courseId?: string;
+    conversationId?: string;
+    certificateCode?: string;
+    file: Blob;
+    filename: string;
+    onProgress?: (pct: number) => void;
+    onProgressDetail?: (info: UploadProgressInfo) => void;
+  },
+  token: string,
+  contentType: string
+): Promise<TigrisPresignUploadResponse> {
+  const supportsMultipart =
+    params.purpose === 'skill_demo' ||
+    params.purpose === 'course_file' ||
+    params.purpose === 'swap_video';
+
+  if (supportsMultipart && params.file.size > MULTIPART_THRESHOLD_BYTES) {
     try {
       const initRes = await fetch(getVideoServerUrl('/api/tigris/multipart'), {
         method: 'POST',
@@ -745,7 +807,7 @@ async function uploadVideoToServer(params: {
       if (initRes.ok) {
         const initData = (await initRes.json()) as TigrisMultipartInitResponse;
         if (initData?.uploadId && initData?.key && Array.isArray(initData.partUrls)) {
-          return runParallelMultipartUpload({
+          return await runParallelMultipartUpload({
             token,
             init: initData,
             file: params.file,
@@ -756,7 +818,6 @@ async function uploadVideoToServer(params: {
       } else if (initRes.status === 400 || initRes.status === 401 || initRes.status === 403 || initRes.status === 413) {
         throw await parseErrorResponse(initRes, 'Unable to initialize video upload to server.');
       }
-      // For 404/500/502/504 from multipart init, seamlessly fall back to single presigned PUT below.
     } catch (err) {
       if (
         err instanceof CourseFilesApiError &&
@@ -779,9 +840,11 @@ async function uploadVideoToServer(params: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
+      provider: 'b2',
       purpose: params.purpose,
       courseId: params.courseId || undefined,
       conversationId: params.conversationId || undefined,
+      certificateCode: params.certificateCode || undefined,
       filename: params.filename,
       contentType,
       size: params.file.size,
@@ -805,25 +868,6 @@ async function uploadVideoToServer(params: {
     throw await parseErrorResponse(res, 'Unable to initialize video upload to server.');
   }
   const presign = (await res.json()) as TigrisPresignUploadResponse;
-
-  if (presign?.provider === 'archive') {
-    if (!presign.uploadUrl || !presign.key) {
-      throw new CourseFilesApiError(
-        502,
-        'Storage server did not return a valid Cloudflare Worker upload URL.',
-        'ARCHIVE_INVALID_RESPONSE'
-      );
-    }
-    await sendXhrPutRaw({
-      url: presign.uploadUrl,
-      method: 'PUT',
-      file: params.file,
-      contentType: presign.contentType || contentType,
-      onProgress: params.onProgress,
-      onProgressDetail: params.onProgressDetail,
-    });
-    return presign;
-  }
 
   if (!presign?.uploadUrl || !presign?.key) {
     throw new CourseFilesApiError(
@@ -904,11 +948,6 @@ export async function runVideoServerTest(
     throw await parseErrorResponse(res, 'Unable to run storage server diagnostics.');
   }
   return (await res.json()) as VideoServerTestResponse;
-}
-
-function isVideoUploadFile(file: File | Blob, filename: string): boolean {
-  if (/\.(mp4|webm|mov|m4v|mkv)$/i.test(filename || '')) return true;
-  return (file.type || '').toLowerCase().startsWith('video/');
 }
 
 const verifiedClaimUids = new Set<string>();
@@ -1069,36 +1108,29 @@ export async function uploadPrivateCourseFile(
   onProgressDetail?: (info: UploadProgressInfo) => void
 ): Promise<CoursePrivateFileSummary> {
   const filename = file.name || `course_file_${Date.now()}.bin`;
-  // Route ALL course files to Internet Archive when active, and videos to Backblaze B2.
-  if (isVideoUploadFile(file, filename) || (await isArchiveProviderActive())) {
-    const result = await uploadVideoToServer({
-      purpose: 'course_file',
-      courseId,
-      file,
-      filename,
-      onProgress,
-      onProgressDetail,
-    });
-    const nowIso = new Date().toISOString();
-    return {
-      id: Date.now(),
-      name: result.key,
-      displayName: result.filename,
-      size: result.size,
-      contentType: result.contentType,
-      kind: inferClientKind(result.filename),
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      releaseTag: result.provider === 'archive' ? 'archive' : 'server',
-      url: result.accessUrl,
-    };
-  }
-
-  throw new CourseFilesApiError(
-    410,
-    'Non-video course files require Internet Archive storage. Switch via /serverswitch archive <worker-url>.',
-    'STORAGE_NOT_CONFIGURED'
-  );
+  const result = await uploadVideoToServer({
+    purpose: 'course_file',
+    courseId,
+    file,
+    filename,
+    onProgress,
+    onProgressDetail,
+  });
+  const nowIso = new Date().toISOString();
+  const releaseTag = result.provider === 'archive' ? 'archive' : 'server';
+  return {
+    id: Date.now(),
+    name: result.key,
+    displayName: result.filename,
+    size: result.size,
+    contentType: result.contentType,
+    kind: inferClientKind(result.filename),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    releaseTag,
+    url: result.accessUrl,
+    serverLabel: getStorageServerLabel(releaseTag, result.accessUrl),
+  };
 }
 
 function inferClientKind(filename: string): CoursePrivateFileKind {
@@ -1193,35 +1225,29 @@ export async function replacePrivateCourseFile(
   onProgressDetail?: (info: UploadProgressInfo) => void
 ): Promise<CoursePrivateFileSummary> {
   const filename = file.name || `course_file_${Date.now()}.bin`;
-  if (isVideoUploadFile(file, filename) || (await isArchiveProviderActive())) {
-    const result = await uploadVideoToServer({
-      purpose: 'course_file',
-      courseId,
-      file,
-      filename,
-      onProgress,
-      onProgressDetail,
-    });
-    const nowIso = new Date().toISOString();
-    return {
-      id: Date.now(),
-      name: result.key,
-      displayName: result.filename,
-      size: result.size,
-      contentType: result.contentType,
-      kind: inferClientKind(result.filename),
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      releaseTag: result.provider === 'archive' ? 'archive' : 'server',
-      url: result.accessUrl,
-    };
-  }
-
-  throw new CourseFilesApiError(
-    410,
-    'Non-video course files require Internet Archive storage. Switch via /serverswitch archive <worker-url>.',
-    'STORAGE_NOT_CONFIGURED'
-  );
+  const result = await uploadVideoToServer({
+    purpose: 'course_file',
+    courseId,
+    file,
+    filename,
+    onProgress,
+    onProgressDetail,
+  });
+  const nowIso = new Date().toISOString();
+  const releaseTag = result.provider === 'archive' ? 'archive' : 'server';
+  return {
+    id: Date.now(),
+    name: result.key,
+    displayName: result.filename,
+    size: result.size,
+    contentType: result.contentType,
+    kind: inferClientKind(result.filename),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    releaseTag,
+    url: result.accessUrl,
+    serverLabel: getStorageServerLabel(releaseTag, result.accessUrl),
+  };
 }
 
 export function toCoursePrivateFileDocId(storageKeyOrName: string): string {
@@ -1304,6 +1330,77 @@ export async function deleteCoursePrivateFileRecord(
     await deleteDoc(doc(db, 'courses', courseId, 'privateFiles', docId));
   } catch {
     // Ignore if metadata record wasn't persisted separately (e.g. legacy B2 object)
+  }
+}
+
+export function getStorageServerLabel(
+  releaseTagOrProvider?: string,
+  url?: string
+): 'Server 1' | 'Server 2' {
+  const tag = (releaseTagOrProvider || '').trim().toLowerCase();
+  const rawUrl = (url || '').trim().toLowerCase();
+  if (
+    tag === 'archive' ||
+    tag === 'server 1' ||
+    tag.includes('archive') ||
+    rawUrl.includes('/f?t=') ||
+    rawUrl.includes('archive.org')
+  ) {
+    return 'Server 1';
+  }
+  return 'Server 2';
+}
+
+export function subscribeToCoursePrivateFiles(
+  courseId: string,
+  onFiles: (files: CoursePrivateFileSummary[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  if (!db || !courseId) return () => {};
+  try {
+    const colRef = collection(db, 'courses', courseId, 'privateFiles');
+    return onSnapshot(
+      colRef,
+      (snapshot) => {
+        const items: CoursePrivateFileSummary[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          const displayName = (data.displayName || data.storageKey || 'course_file').trim();
+          const releaseTag = (data.releaseTag || 'server').trim();
+          const url = (data.url || '').trim();
+          const kind = (data.kind || inferClientKind(displayName)) as CoursePrivateFileKind;
+          const createdAt = data.createdAt?.toDate?.()
+            ? data.createdAt.toDate().toISOString()
+            : typeof data.createdAt === 'string'
+            ? data.createdAt
+            : new Date().toISOString();
+          const updatedAt = data.updatedAt?.toDate?.()
+            ? data.updatedAt.toDate().toISOString()
+            : typeof data.updatedAt === 'string'
+            ? data.updatedAt
+            : createdAt;
+          return {
+            id: Number(d.id.replace(/\D/g, '').slice(0, 9)) || Date.now(),
+            name: (data.storageKey || d.id).trim(),
+            displayName,
+            size: Number(data.size) || 0,
+            contentType: (data.contentType || 'application/octet-stream').trim(),
+            kind,
+            createdAt,
+            updatedAt,
+            releaseTag,
+            url,
+            serverLabel: getStorageServerLabel(releaseTag, url),
+          };
+        });
+        onFiles(items);
+      },
+      (err) => {
+        onError?.(err);
+      }
+    );
+  } catch (err) {
+    onError?.(err instanceof Error ? err : new Error(String(err)));
+    return () => {};
   }
 }
 
@@ -1409,29 +1506,20 @@ export async function uploadPublicImageToSkillswpa(
     ('name' in file && typeof (file as File).name === 'string' && (file as File).name) ||
     `${kind}_${Date.now()}${inferredExt}`;
 
-  // When Internet Archive (CF Proxy) is active, route thumbnails, avatars, and certificates there.
-  if (await isArchiveProviderActive()) {
-    const result = await uploadAnyFileToArchive({
-      purpose: kind,
-      courseId: options?.courseId,
-      certificateCode: options?.certificateCode,
-      file,
-      filename: rawName,
-      onProgress: options?.onProgress,
-    });
-    return {
-      url: result.accessUrl,
-      filename: result.filename,
-      releaseTag: 'archive',
-      publicKind: kind,
-    };
-  }
-
-  throw new CourseFilesApiError(
-    410,
-    'Image uploads (thumbnails, avatars, certificates) require Internet Archive storage. Switch via /serverswitch archive <worker-url>.',
-    'STORAGE_NOT_CONFIGURED'
-  );
+  const result = await uploadVideoToServer({
+    purpose: kind,
+    courseId: options?.courseId,
+    certificateCode: options?.certificateCode,
+    file,
+    filename: rawName,
+    onProgress: options?.onProgress,
+  });
+  return {
+    url: result.accessUrl,
+    filename: result.filename,
+    releaseTag: result.provider === 'archive' ? 'archive' : 'server',
+    publicKind: kind,
+  };
 }
 
 export async function uploadThumbnailToSkillswpa(

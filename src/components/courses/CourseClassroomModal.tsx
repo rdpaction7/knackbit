@@ -853,20 +853,20 @@ export function CourseClassroomModal({
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-umber)]">
                 <span>By {course.creatorName}</span>
                 {canInspectCourseId && (
-                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                     <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
                     <button
                       type="button"
                       onClick={() => void copyToClipboard(course.id, 'Course ID')}
-                      title="Click to copy Course ID"
-                      className="font-mono-tabular inline-flex items-center gap-1 text-[var(--brand-pine)] hover:underline"
+                      title={`Course ID: ${course.id} (click to copy)`}
+                      className="font-mono-tabular inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--brand-pine)] hover:bg-[var(--lg-surface-hover)] transition-colors"
                     >
                       {copiedText === course.id ? (
                         <Check className="h-3 w-3 text-[var(--brand-mint-ink)]" />
                       ) : (
-                        <Copy className="h-3 w-3" />
+                        <Copy className="h-3 w-3 text-[var(--text-muted)]" />
                       )}
-                      <span>{course.id}</span>
+                      <span>ID</span>
                     </button>
                   </span>
                 )}
@@ -986,36 +986,18 @@ export function CourseClassroomModal({
                       <h3 className="mt-1 break-words font-serif-display text-lg font-semibold leading-snug text-[var(--text-espresso)] sm:text-xl">
                         {activeLesson.title}
                       </h3>
-                      {!activeLesson.lockedPlaceholder &&
-                        (canInspectCourseId || ((isAdmin || isOwner) && !isEmbeddedCourseId(course.id))) && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                            {canInspectCourseId && (
-                              <button
-                                type="button"
-                                onClick={() => void copyToClipboard(activeLesson.id, 'Lesson ID')}
-                                title="Click to copy Lesson ID"
-                                className="font-mono-tabular inline-flex items-center gap-1 text-[var(--text-muted)] transition-colors hover:text-[var(--text-espresso)]"
-                              >
-                                {copiedText === activeLesson.id ? (
-                                  <Check className="h-3 w-3 text-[var(--brand-mint-ink)]" />
-                                ) : (
-                                  <Copy className="h-3 w-3" />
-                                )}
-                                <span>{activeLesson.id}</span>
-                              </button>
-                            )}
-                            {(isAdmin || isOwner) && !isEmbeddedCourseId(course.id) && (
-                              <button
-                                type="button"
-                                onClick={() => setDeletingLesson(activeLesson)}
-                                className="inline-flex items-center gap-1 font-medium text-[var(--lg-danger-text)] hover:underline"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                                <span>Delete lesson</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
+                      {!activeLesson.lockedPlaceholder && (isAdmin || isOwner) && !isEmbeddedCourseId(course.id) && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setDeletingLesson(activeLesson)}
+                            className="inline-flex items-center gap-1 font-medium text-[var(--lg-danger-text)] hover:underline"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>Delete lesson</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -1341,49 +1323,37 @@ export function CourseClassroomModal({
                       )}
 
                       {/* Study Notes */}
-                      <section className="min-w-0 border-t border-[var(--lg-border)] pt-4">
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <h4 className="font-serif-display text-sm font-semibold text-[var(--text-espresso)]">
-                            Lesson {activeLesson.order} Notes
-                          </h4>
-                          <span className="text-xs text-[var(--text-muted)]">
-                            {lessonTypeLabel(activeLesson.contentType)}
-                          </span>
-                        </div>
-                        <p className="mt-2 max-w-prose whitespace-pre-line break-words text-sm leading-relaxed text-[var(--text-umber)]">
-                          {activeLesson.notes || cleanDescription}
-                        </p>
-                      </section>
+                      {Boolean(activeLesson.notes && activeLesson.notes.trim() !== cleanDescription.trim()) && (
+                        <section className="min-w-0 border-t border-[var(--lg-border)] pt-4">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <h4 className="font-serif-display text-sm font-semibold text-[var(--text-espresso)]">
+                              Lesson {activeLesson.order} Notes
+                            </h4>
+                            <span className="text-xs text-[var(--text-muted)]">
+                              {lessonTypeLabel(activeLesson.contentType)}
+                            </span>
+                          </div>
+                          <p className="mt-2 max-w-prose whitespace-pre-line break-words text-sm leading-relaxed text-[var(--text-umber)]">
+                            {activeLesson.notes}
+                          </p>
+                        </section>
+                      )}
                     </div>
                   )}
                 </>
               ) : null}
 
               {/* About This Course */}
-              <section className="min-w-0 border-t border-[var(--lg-border)] pt-5">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
+              {Boolean(cleanDescription && cleanDescription.trim()) && (
+                <section className="min-w-0 border-t border-[var(--lg-border)] pt-5">
                   <h4 className="font-serif-display text-sm font-semibold text-[var(--text-espresso)]">
                     About this course
                   </h4>
-                  {canInspectCourseId && (
-                    <button
-                      type="button"
-                      onClick={() => void copyToClipboard(course.id, 'Course ID')}
-                      className="font-mono-tabular inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-espresso)]"
-                    >
-                      {copiedText === course.id ? (
-                        <Check className="h-3 w-3 text-[var(--brand-mint-ink)]" />
-                      ) : (
-                        <Copy className="h-3 w-3" />
-                      )}
-                      <span>{course.id}</span>
-                    </button>
-                  )}
-                </div>
-                <p className="mt-2 max-w-prose whitespace-pre-line break-words text-sm leading-relaxed text-[var(--text-umber)]">
-                  {cleanDescription}
-                </p>
-              </section>
+                  <p className="mt-2 max-w-prose whitespace-pre-line break-words text-sm leading-relaxed text-[var(--text-umber)]">
+                    {cleanDescription}
+                  </p>
+                </section>
+              )}
 
               {/* Private Course Release Files */}
               {!isEmbeddedCourseId(course.id) && (

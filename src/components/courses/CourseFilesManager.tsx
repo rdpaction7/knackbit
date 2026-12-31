@@ -27,11 +27,13 @@ import {
   deleteCoursePrivateFileRecord,
   deletePrivateCourseFile,
   formatUploadStatsLabel,
+  getStorageServerLabel,
   getUploadSizeLimitInfo,
   listPrivateCourseFiles,
   parseTigrisDownloadRef,
   replacePrivateCourseFile,
   saveCoursePrivateFileRecord,
+  subscribeToCoursePrivateFiles,
   uploadPrivateCourseFile,
   type CoursePrivateFileKind,
   type CoursePrivateFileSummary,
@@ -167,13 +169,25 @@ export function CourseFilesManager({
     setErrorMsg(null);
     try {
       const res = await listPrivateCourseFiles(courseId);
-      setFiles(Array.isArray(res.files) ? res.files : []);
+      setFiles((prev) => {
+        const fetched = Array.isArray(res.files) ? res.files : [];
+        if (fetched.length === 0 && prev.length > 0) {
+          return prev;
+        }
+        const fetchedKeys = new Set(
+          fetched.map((f) => (f.name || f.displayName || '').toLowerCase().trim())
+        );
+        const keptLocal = prev.filter(
+          (f) => !fetchedKeys.has((f.name || f.displayName || '').toLowerCase().trim())
+        );
+        return [...keptLocal, ...fetched];
+      });
       setServerCanManage(Boolean(res.canManage));
       setServerCanDownload(Boolean(res.canDownload));
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load private course files.';
       setErrorMsg(msg);
-      setFiles([]);
+      // Retain existing state on network errors
     } finally {
       setLoading(false);
     }
@@ -183,6 +197,30 @@ export function CourseFilesManager({
     clearPreview();
     void loadFiles();
   }, [loadFiles, canManage, canDownload, clearPreview]);
+
+  useEffect(() => {
+    if (!isSignedIn || !courseId) return;
+    const unsub = subscribeToCoursePrivateFiles(
+      courseId,
+      (firestoreFiles) => {
+        if (firestoreFiles && firestoreFiles.length > 0) {
+          setFiles((prev) => {
+            const fsKeys = new Set(
+              firestoreFiles.map((f) => (f.name || f.displayName || '').toLowerCase().trim())
+            );
+            const remaining = prev.filter(
+              (f) => !fsKeys.has((f.name || f.displayName || '').toLowerCase().trim())
+            );
+            return [...firestoreFiles, ...remaining];
+          });
+        }
+      },
+      (err) => {
+        console.warn('Live course files subscription notice:', err);
+      }
+    );
+    return () => unsub();
+  }, [courseId, isSignedIn]);
 
   const effectiveCanManage = canManage || serverCanManage;
   const effectiveCanDownload = effectiveCanManage || (canDownload && serverCanDownload);
@@ -201,10 +239,20 @@ export function CourseFilesManager({
         setProgressPct,
         setUploadStats
       );
-      await saveCoursePrivateFileRecord(courseId, uploaded).catch(() => {});
-      setFiles((prev) => [uploaded, ...prev.filter((item) => item.name !== uploaded.name)]);
-      showToast(`Uploaded "${uploaded.displayName}" to private course vault.`, 'success');
-      await loadFiles();
+      try {
+        await saveCoursePrivateFileRecord(courseId, uploaded);
+      } catch (saveErr) {
+        console.warn('saveCoursePrivateFileRecord note:', saveErr);
+      }
+      setFiles((prev) => [
+        uploaded,
+        ...prev.filter(
+          (item) => item.name !== uploaded.name && item.displayName !== uploaded.displayName
+        ),
+      ]);
+      const serverLabel = getStorageServerLabel(uploaded.releaseTag, uploaded.url);
+      showToast(`Uploaded "${uploaded.displayName}" to ${serverLabel}.`, 'success');
+      void loadFiles();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Course file upload failed.';
       setErrorMsg(msg);
@@ -229,7 +277,11 @@ export function CourseFilesManager({
         setProgressPct,
         setUploadStats
       );
-      await saveCoursePrivateFileRecord(courseId, replaced).catch(() => {});
+      try {
+        await saveCoursePrivateFileRecord(courseId, replaced);
+      } catch (saveErr) {
+        console.warn('saveCoursePrivateFileRecord note:', saveErr);
+      }
       if (target.name && target.name !== replaced.name) {
         await deletePrivateCourseFile(courseId, target.id, target.name).catch(() => {});
         await deleteCoursePrivateFileRecord(courseId, target.name);
@@ -237,8 +289,12 @@ export function CourseFilesManager({
       if (preview?.file.id === target.id) {
         clearPreview();
       }
-      showToast(`Replaced "${target.displayName}" with "${replaced.displayName}".`, 'success');
-      await loadFiles();
+      const serverLabel = getStorageServerLabel(replaced.releaseTag, replaced.url);
+      showToast(
+        `Replaced "${target.displayName}" with "${replaced.displayName}" on ${serverLabel}.`,
+        'success'
+      );
+      void loadFiles();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to replace course file.';
       setErrorMsg(msg);
@@ -599,10 +655,14 @@ export function CourseFilesManager({
                       >
                         {file.displayName}
                       </p>
-                      <p className="mt-0.5 font-mono-tabular truncate text-[11px] text-[var(--text-muted)]">
+                      <p className="mt-0.5 font-mono-tabular truncate text-[11px] text-[var(--text-muted)] flex items-center gap-1.5 flex-wrap">
                         <span>{kindLabel(file.kind)}</span>
                         <span aria-hidden="true"> · </span>
                         <span>{formatFileSize(file.size)}</span>
+                        <span aria-hidden="true"> · </span>
+                        <span className="inline-flex items-center rounded border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-umber)]">
+                          {getStorageServerLabel(file.releaseTag, file.url)}
+                        </span>
                         {file.updatedAt && (
                           <>
                             <span aria-hidden="true"> · </span>

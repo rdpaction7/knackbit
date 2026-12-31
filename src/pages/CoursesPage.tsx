@@ -43,6 +43,8 @@ import {
 import { EMBEDDED_COURSES, isEmbeddedCourseId } from '@/src/lib/embeddedCourses';
 import { parseCourseMetaFromDescription } from '@/src/lib/courseMeta';
 import {
+  getStorageServerLabel,
+  saveCoursePrivateFileRecord,
   uploadPrivateCourseFile,
   uploadThumbnailToSkillswpa,
 } from '@/src/services/courseFilesService';
@@ -1382,10 +1384,12 @@ function CourseCreatorModal({
           title.trim(),
           setUploadPct
         );
+        void saveCoursePrivateFileRecord(stableCourseId, uploaded).catch(() => {});
         setPreviewVideoUrl(uploaded.url);
         setPreviewVideoName(uploaded.displayName);
+        const serverLabel = getStorageServerLabel(uploaded.releaseTag, uploaded.url);
         showToast(
-          `Uploaded trailer "${uploaded.displayName}" to the server.`,
+          `Uploaded trailer "${uploaded.displayName}" to ${serverLabel}.`,
           'success'
         );
       }
@@ -1415,6 +1419,7 @@ function CourseCreatorModal({
         title.trim(),
         setUploadPct
       );
+      void saveCoursePrivateFileRecord(stableCourseId, uploaded).catch(() => {});
       setLessons((prev) =>
         prev.map((l) => {
           if (l.localKey !== localKey) return l;
@@ -1434,8 +1439,9 @@ function CourseCreatorModal({
           };
         })
       );
+      const serverLabel = getStorageServerLabel(uploaded.releaseTag, uploaded.url);
       showToast(
-        `Uploaded "${uploaded.displayName}" to the server.`,
+        `Uploaded "${uploaded.displayName}" to ${serverLabel}.`,
         'success'
       );
     } catch (err) {
@@ -1460,6 +1466,7 @@ function CourseCreatorModal({
         title.trim(),
         setUploadPct
       );
+      void saveCoursePrivateFileRecord(stableCourseId, uploaded).catch(() => {});
       const inferredType = inferLessonTypeFromFilename(uploaded.displayName, uploaded.url);
       const newAsset: LessonAsset = {
         id: `asset_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,

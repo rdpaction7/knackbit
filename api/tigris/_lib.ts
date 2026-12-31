@@ -14,10 +14,11 @@ export { handleOptions };
 
 const OWNER_EMAIL = 'tanishqlalwani202@gmail.com';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
-const SAFE_OBJECT_KEY_RE = /^(skill-demos|courses|swap-videos)\/[a-zA-Z0-9._/-]{1,260}$/;
+const SAFE_OBJECT_KEY_RE = /^(skill-demos|courses|swap-videos|thumbnails|avatars|certificates)\/[a-zA-Z0-9._/-]{1,260}$/;
 const SAFE_ARCHIVE_OBJECT_KEY_RE = /^(skill-demos|courses|swap-videos|thumbnails|avatars|certificates)\/[a-zA-Z0-9._/-]{1,260}$/;
 const ARCHIVE_OBJECT_KEY_RE = /^(skill-demos|courses|swap-videos|thumbnails|avatars|certificates)\/([^/]+)\/ia_([a-zA-Z0-9._-]{1,200})$/;
 const PUBLIC_IMAGE_ARCHIVE_KEY_RE = /^(thumbnails|avatars|certificates)\/([^/]+)\/ia_([a-zA-Z0-9._-]{1,200})\.(png|jpe?g|webp|gif)$/i;
+const PUBLIC_IMAGE_ANY_KEY_RE = /^(thumbnails|avatars|certificates)\/([^/]+)\/([a-zA-Z0-9._-]{1,200})\.(png|jpe?g|webp|gif)$/i;
 
 const ALLOWED_VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.mkv']);
 const ALLOWED_ARCHIVE_EXTENSIONS = new Set([
@@ -339,17 +340,22 @@ export function validateUploadFile(
     throw new HttpError(400, 'File size must be a positive number.');
   }
 
-  // Only video files are stored on the video media server.
-  if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
+  if (purpose === 'skill_demo' || purpose === 'swap_video') {
+    if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
+      throw new HttpError(400, 'Video must be an MP4, WebM, MOV, M4V, or MKV file.');
+    }
+  } else if (purpose === 'thumbnail' || purpose === 'avatar' || purpose === 'certificate') {
+    if (!ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
+      throw new HttpError(400, 'Image must be a PNG, JPG, JPEG, WebP, or GIF file.');
+    }
+  } else if (!ALLOWED_ARCHIVE_EXTENSIONS.has(ext)) {
     throw new HttpError(
       400,
-      purpose === 'skill_demo'
-        ? 'Demo video must be an MP4, WebM, MOV, M4V, or MKV file.'
-        : 'Only video files (MP4, WebM, MOV, M4V, MKV) are stored on the video server.'
+      'Unsupported file type. Allowed: videos, audio, images, PDF, ZIP, Office docs, TXT, CSV, and Markdown.'
     );
   }
   if (size > MAX_SINGLE_PUT_BYTES) {
-    throw new HttpError(413, 'Video exceeds the 5 GB single-upload limit.');
+    throw new HttpError(413, 'File exceeds the 5 GB single-upload limit.');
   }
 
   return { safeFilename, ext, mimeType: inferMimeType(safeFilename, contentType) };
@@ -362,13 +368,20 @@ function buildGeneratedObjectKey(
   safeFilename: string
 ): string {
   const stamp = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-  if (purpose === 'skill_demo') {
-    return `skill-demos/${uid}/${stamp}_${safeFilename}`;
+  switch (purpose) {
+    case 'skill_demo':
+      return `skill-demos/${uid}/${stamp}_${safeFilename}`;
+    case 'swap_video':
+      return `swap-videos/${scopeId}/${stamp}_${safeFilename}`;
+    case 'thumbnail':
+      return `thumbnails/${scopeId || uid}/${stamp}_${safeFilename}`;
+    case 'avatar':
+      return `avatars/${uid}/${stamp}_${safeFilename}`;
+    case 'certificate':
+      return `certificates/${scopeId || uid}/${stamp}_${safeFilename}`;
+    default:
+      return `courses/${scopeId}/${stamp}_${safeFilename}`;
   }
-  if (purpose === 'swap_video') {
-    return `swap-videos/${scopeId}/${stamp}_${safeFilename}`;
-  }
-  return `courses/${scopeId}/${stamp}_${safeFilename}`;
 }
 
 export function buildTigrisAccessPath(key: string, filename?: string): string {
@@ -409,6 +422,11 @@ export function isArchiveObjectKey(key: string): boolean {
 export function isPublicArchiveImageKey(key: string): boolean {
   const trimmed = (key || '').trim();
   return isSafeArchiveObjectKey(trimmed) && PUBLIC_IMAGE_ARCHIVE_KEY_RE.test(trimmed);
+}
+
+export function isPublicImageObjectKey(key: string): boolean {
+  const trimmed = (key || '').trim();
+  return isSafeArchiveObjectKey(trimmed) && PUBLIC_IMAGE_ANY_KEY_RE.test(trimmed);
 }
 
 export function buildArchiveObjectKey(
@@ -548,6 +566,18 @@ export function buildArchiveProxyUrl(
   const base = normalizeHttpsBaseUrlServer(cfWorkerBaseUrl);
   const route = mode === 'p' ? '/u' : mode === 'x' ? '/d' : '/f';
   return `${base}${route}?t=${encodeURIComponent(token)}`;
+}
+
+export function resolveEffectiveStorageProvider(
+  active: ActiveVideoServerConfig,
+  tigrisConfig: TigrisConfig = resolveTigrisConfig()
+): VideoServerProvider {
+  if (active.provider === 'b2') return 'b2';
+  const archiveReady = Boolean(active.cfWorkerBaseUrl && getArchiveProxySecret());
+  if (!archiveReady && tigrisConfig.configured) {
+    return 'b2';
+  }
+  return 'archive';
 }
 
 export async function readActiveVideoServerConfig(idToken: string): Promise<ActiveVideoServerConfig> {
@@ -1039,16 +1069,18 @@ export async function handleTigrisStatus(req: Request): Promise<Response> {
     }
     const archiveConfigured = Boolean(active.cfWorkerBaseUrl);
     const archiveReady = archiveConfigured && Boolean(getArchiveProxySecret());
+    const effectiveProvider = resolveEffectiveStorageProvider(active, config);
     return jsonResponse(req, {
       ok: true,
-      provider: active.provider,
-      configured: active.provider === 'archive' ? archiveReady : config.configured,
+      provider: effectiveProvider,
+      configuredProvider: active.provider,
+      configured: effectiveProvider === 'archive' ? archiveReady : config.configured,
       b2Configured: config.configured,
       archiveConfigured,
       archiveReady,
       cfWorkerBaseUrl: active.cfWorkerBaseUrl,
       linkTtlSeconds: getArchiveLinkTtlSeconds(),
-      bucket: active.provider === 'archive' ? 'archive' : 'server',
+      bucket: effectiveProvider === 'archive' ? 'archive' : 'server',
       maxUploadMb: 5120,
     });
   } catch (err) {
@@ -1116,8 +1148,15 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
     }
 
     const fileSize = Number(body.size);
+    const b2Config = resolveTigrisConfig();
+    const requestedProvider = typeof (body as { provider?: unknown })?.provider === 'string'
+      ? String((body as { provider?: unknown }).provider).trim().toLowerCase()
+      : '';
+    const effectiveProvider = requestedProvider === 'b2'
+      ? 'b2'
+      : resolveEffectiveStorageProvider(active, b2Config);
 
-    if (active.provider === 'archive') {
+    if (effectiveProvider === 'archive') {
       if (!active.cfWorkerBaseUrl) {
         return jsonResponse(
           req,
@@ -1136,7 +1175,7 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
           {
             ok: false,
             code: 'ARCHIVE_SECRET_MISSING',
-            error: 'Add PROXY (or CF_ARCHIVE_PROXY_SECRET) matching your Cloudflare Worker secret to your server secrets and restart/redeploy.',
+            error: 'Add PROXY (or CF_ARCHIVE_PROXY_SECRET) matching your Cloudflare Worker secret to this server\'s environment secrets and restart/redeploy.',
           },
           503
         );
@@ -1184,11 +1223,7 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
       });
     }
 
-    // Backblaze B2 handles videos only on /api/tigris/*
-    if (purpose !== 'skill_demo' && purpose !== 'course_file' && purpose !== 'swap_video') {
-      throw new HttpError(400, 'Only video uploads are routed to Backblaze B2 here.');
-    }
-
+    // Backblaze B2 handles course files, videos, and images when active
     const { safeFilename, mimeType } = validateUploadFile(
       purpose,
       typeof body.filename === 'string' ? body.filename : '',
@@ -1209,7 +1244,12 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
       );
     }
 
-    const scopeId = purpose === 'swap_video' ? rawConversationId : rawCourseId;
+    const scopeId =
+      purpose === 'swap_video'
+        ? rawConversationId
+        : purpose === 'certificate'
+          ? rawCourseId || (SAFE_ID_RE.test(rawCertCode) ? rawCertCode : caller.uid)
+          : rawCourseId || caller.uid;
     const key = buildGeneratedObjectKey(purpose, caller.uid, scopeId, safeFilename);
     await ensureB2BucketCors(config).catch(() => {});
     const uploadUrl = createTigrisPresignedUrl({
@@ -1218,6 +1258,11 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
       key,
       expiresInSeconds: UPLOAD_EXPIRES_SECONDS,
     });
+    const isPublicImage =
+      purpose === 'thumbnail' || purpose === 'avatar' || purpose === 'certificate';
+    const accessUrl = isPublicImage
+      ? buildPublicImageAccessPath(key, safeFilename)
+      : buildTigrisAccessPath(key, safeFilename);
 
     return jsonResponse(req, {
       ok: true,
@@ -1229,7 +1274,7 @@ export async function handleTigrisPresignUpload(req: Request): Promise<Response>
       size: fileSize,
       expiresIn: UPLOAD_EXPIRES_SECONDS,
       uploadUrl,
-      accessUrl: buildTigrisAccessPath(key, safeFilename),
+      accessUrl,
     });
   } catch (err) {
     return formatError(req, err);
@@ -1246,26 +1291,41 @@ export async function handleTigrisPublicImage(req: Request): Promise<Response> {
     const rawFilename = (url.searchParams.get('filename') || key.split('/').pop() || 'image.png').trim();
     const safeFilename = sanitizeUploadFilename(rawFilename);
 
-    if (!isPublicArchiveImageKey(key)) {
+    if (!isPublicImageObjectKey(key)) {
       throw new HttpError(400, 'Invalid public image key.');
     }
 
-    const active = await readActiveVideoServerConfig('');
-    const proxySecret = getArchiveProxySecret();
-    if (!active.cfWorkerBaseUrl || !proxySecret) {
-      throw new HttpError(503, 'Internet Archive Cloudflare Worker proxy is not configured.');
-    }
+    let signedUrl = '';
+    if (isArchiveObjectKey(key)) {
+      const active = await readActiveVideoServerConfig('');
+      const proxySecret = getArchiveProxySecret();
+      if (!active.cfWorkerBaseUrl || !proxySecret) {
+        throw new HttpError(503, 'Internet Archive Cloudflare Worker proxy is not configured.');
+      }
 
-    const ttlSeconds = getArchiveLinkTtlSeconds();
-    const { token } = createArchiveProxyToken(proxySecret, {
-      m: 'g',
-      k: key,
-      fn: safeFilename,
-      d: 'inline',
-      ct: inferMimeType(safeFilename),
-      ttlSeconds,
-    });
-    const signedUrl = buildArchiveProxyUrl(active.cfWorkerBaseUrl, 'g', token);
+      const ttlSeconds = getArchiveLinkTtlSeconds();
+      const { token } = createArchiveProxyToken(proxySecret, {
+        m: 'g',
+        k: key,
+        fn: safeFilename,
+        d: 'inline',
+        ct: inferMimeType(safeFilename),
+        ttlSeconds,
+      });
+      signedUrl = buildArchiveProxyUrl(active.cfWorkerBaseUrl, 'g', token);
+    } else {
+      const config = resolveTigrisConfig();
+      if (!config.configured) {
+        throw new HttpError(503, 'Storage server is not configured yet.');
+      }
+      signedUrl = await createAuthorizedVideoDownloadUrl({
+        config,
+        key,
+        disposition: 'inline',
+        safeFilename,
+        expiresInSeconds: DOWNLOAD_EXPIRES_SECONDS,
+      });
+    }
 
     return new Response(null, {
       status: 302,
@@ -2396,13 +2456,11 @@ export async function getCourseStorageAvailability(idToken: string): Promise<{
   const b2Config = resolveTigrisConfig();
   const active = await readActiveVideoServerConfig(idToken);
   const archiveReady = Boolean(active.cfWorkerBaseUrl && getArchiveProxySecret());
-  const configured =
-    (active.provider === 'archive' ? archiveReady : b2Config.configured) ||
-    archiveReady ||
-    b2Config.configured;
+  const effectiveProvider = resolveEffectiveStorageProvider(active, b2Config);
+  const configured = archiveReady || b2Config.configured;
   return {
     configured,
-    provider: active.provider,
+    provider: effectiveProvider,
     b2Configured: b2Config.configured,
     archiveReady,
   };

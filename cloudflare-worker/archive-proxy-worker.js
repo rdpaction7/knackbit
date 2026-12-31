@@ -286,6 +286,7 @@ async function handleUpload(request, url, env, corsHeaders) {
     Authorization: `LOW ${ia.accessKey}:${ia.secretKey}`,
     'Content-Type': contentType,
     'x-amz-auto-make-bucket': '1',
+    'x-archive-meta-collection': 'opensource_media',
     'x-archive-meta-mediatype': 'data',
     'x-archive-meta-noindex': 'true',
     'x-archive-queue-derive': '0',
@@ -300,9 +301,13 @@ async function handleUpload(request, url, env, corsHeaders) {
   });
 
   if (!upstream.ok) {
+    const upstreamBody = await upstream.text().catch(() => '');
+    const codeMatch = upstreamBody.match(/<Code>([^<]+)<\/Code>/i)?.[1]?.trim();
+    const msgMatch = upstreamBody.match(/<Message>([^<]+)<\/Message>/i)?.[1]?.trim();
+    const detail = codeMatch || msgMatch ? `${codeMatch || ''}${codeMatch && msgMatch ? ': ' : ''}${msgMatch || ''}` : '';
     return jsonReply(
-      { ok: false, error: `Archive upload failed (HTTP ${upstream.status}).` },
-      502,
+      { ok: false, error: `Archive upload failed (HTTP ${upstream.status}${detail ? ` - ${detail}` : ''}).` },
+      upstream.status === 400 ? 400 : 502,
       corsHeaders
     );
   }

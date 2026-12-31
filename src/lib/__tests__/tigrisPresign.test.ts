@@ -16,6 +16,7 @@ import {
   isSafeUploadId,
   normalizeHttpsBaseUrlServer,
   parseMultipartUploadId,
+  resolveEffectiveStorageProvider,
   resolveTigrisConfig,
   sanitizeUploadFilename,
   validateArchiveUploadFile,
@@ -103,18 +104,19 @@ test('SigV4 presigner creates deterministic virtual-hosted presigned PUT/GET URL
   assert.ok(cdnAttachment.includes('b2ContentDisposition=attachment'));
 });
 
-test('Object key validator blocks traversal and non-video namespaces', () => {
+test('Object key validator blocks traversal and unsupported namespaces while allowing media & asset namespaces', () => {
   assert.equal(isSafeTigrisObjectKey('skill-demos/uid_1/123_demo.mp4'), true);
   assert.equal(isSafeTigrisObjectKey('courses/course_9/123_lesson.webm'), true);
-  assert.equal(isSafeTigrisObjectKey('thumbnails/course_9/123_cover.png'), false);
-  assert.equal(isSafeTigrisObjectKey('avatars/uid_1/123_pic.jpg'), false);
+  assert.equal(isSafeTigrisObjectKey('thumbnails/course_9/123_cover.png'), true);
+  assert.equal(isSafeTigrisObjectKey('avatars/uid_1/123_pic.jpg'), true);
+  assert.equal(isSafeTigrisObjectKey('certificates/course_9/123_cert.png'), true);
   assert.equal(isSafeTigrisObjectKey('skill-demos/../secret/file.mp4'), false);
   assert.equal(isSafeTigrisObjectKey('/skill-demos/uid_1/demo.mp4'), false);
   assert.equal(isSafeTigrisObjectKey('skill-demos//uid_1/demo.mp4'), false);
   assert.equal(isSafeTigrisObjectKey('private-root/uid_1/demo.mp4'), false);
 });
 
-test('Upload validation accepts only video files (including > 4.5 MB) and rejects non-videos', () => {
+test('Upload validation accepts course files, videos, and thumbnails up to 5 GB while blocking unsafe extensions', () => {
   const validDemo = validateUploadFile('skill_demo', 'my demo video.mp4', 85 * 1024 * 1024, 'video/mp4');
   assert.equal(validDemo.safeFilename, 'my_demo_video.mp4');
   assert.equal(validDemo.mimeType, 'video/mp4');
@@ -122,11 +124,14 @@ test('Upload validation accepts only video files (including > 4.5 MB) and reject
   const validCourseVideo = validateUploadFile('course_file', 'lecture_01.mov', 120 * 1024 * 1024, 'video/quicktime');
   assert.equal(validCourseVideo.mimeType, 'video/quicktime');
 
+  assert.equal(validateUploadFile('course_file', 'notes.pdf', 1024, 'application/pdf').mimeType, 'application/pdf');
+  assert.equal(validateUploadFile('course_file', 'archive.zip', 1024, 'application/zip').mimeType, 'application/zip');
+  assert.equal(validateUploadFile('thumbnail', 'cover.png', 1024, 'image/png').mimeType, 'image/png');
+
   assert.throws(() => validateUploadFile('skill_demo', 'evil.html', 1024, 'text/html'));
   assert.throws(() => validateUploadFile('skill_demo', 'vector.svg', 1024, 'image/svg+xml'));
-  assert.throws(() => validateUploadFile('course_file', 'notes.pdf', 1024, 'application/pdf'));
-  assert.throws(() => validateUploadFile('course_file', 'archive.zip', 1024, 'application/zip'));
-  assert.throws(() => validateUploadFile('course_file', 'cover.png', 1024, 'image/png'));
+  assert.throws(() => validateUploadFile('skill_demo', 'notes.pdf', 1024, 'application/pdf'));
+  assert.throws(() => validateUploadFile('thumbnail', 'clip.mp4', 1024, 'video/mp4'));
   assert.throws(() => validateUploadFile('course_file', 'empty.mp4', 0, 'video/mp4'));
   assert.equal(sanitizeUploadFilename('../../quoted"name.mp4'), 'quoted_name.mp4');
 });
@@ -261,4 +266,45 @@ test('Internet Archive key builders, all-storage validation, and 2-3h expiring C
     nowSeconds: 1_700_000_000,
   });
   assert.equal(capped.expiresIn, 10_800); // 3h hard cap
+});
+
+test('resolveEffectiveStorageProvider falls back to b2 when PROXY secret is absent and keeps archive when PROXY is set', () => {
+  const prevProxy = process.env.PROXY;
+  const prevCfSecret = process.env.CF_ARCHIVE_PROXY_SECRET;
+  const prevLegacy = process.env.PROXY_SECRET;
+  const fakeB2 = {
+    configured: true,
+    accessKeyId: 'key',
+    secretAccessKey: 'secret',
+    bucket: 'bucket',
+    endpoint: 'https://s3.us-east-005.backblazeb2.com',
+    region: 'us-east-005',
+    cdnBaseUrl: 'https://cdn.luffi.tech',
+  };
+  try {
+    delete process.env.PROXY;
+    delete process.env.CF_ARCHIVE_PROXY_SECRET;
+    delete process.env.PROXY_SECRET;
+    assert.equal(
+      resolveEffectiveStorageProvider({ provider: 'archive', cfWorkerBaseUrl: 'https://example.workers.dev' }, fakeB2),
+      'b2'
+    );
+
+    process.env.PROXY = 'test-proxy-secret';
+    assert.equal(
+      resolveEffectiveStorageProvider({ provider: 'archive', cfWorkerBaseUrl: 'https://example.workers.dev' }, fakeB2),
+      'archive'
+    );
+    assert.equal(
+      resolveEffectiveStorageProvider({ provider: 'b2', cfWorkerBaseUrl: 'https://example.workers.dev' }, fakeB2),
+      'b2'
+    );
+  } finally {
+    if (prevProxy === undefined) delete process.env.PROXY;
+    else process.env.PROXY = prevProxy;
+    if (prevCfSecret === undefined) delete process.env.CF_ARCHIVE_PROXY_SECRET;
+    else process.env.CF_ARCHIVE_PROXY_SECRET = prevCfSecret;
+    if (prevLegacy === undefined) delete process.env.PROXY_SECRET;
+    else process.env.PROXY_SECRET = prevLegacy;
+  }
 });
