@@ -15,7 +15,27 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { useAuthorizedPrivateMediaUrl } from '@/src/services/courseFilesService';
+import {
+  detectSourceServerNumber,
+  useAuthorizedPrivateMediaUrl,
+} from '@/src/services/courseFilesService';
+import {
+  clampTimeRangesToDuration,
+  computeWatchedRatio,
+  getMaxWatchedEnd,
+  MEDIA_COMPLETION_RATIO,
+  mergeTimeRanges,
+  SEEK_AHEAD_TOLERANCE_SEC,
+  type TimeRange,
+} from '@/src/lib/lessonWatchProgress';
+
+export interface MediaWatchSnapshot {
+  watchedRatio: number;
+  watchedSeconds: number;
+  duration: number;
+  currentTime: number;
+  ranges: TimeRange[];
+}
 
 export interface ProtectedVideoPlayerProps {
   src: string;
@@ -23,7 +43,13 @@ export interface ProtectedVideoPlayerProps {
   poster?: string;
   title?: string;
   viewerLabel?: string;
+  sourceHint?: string;
   compact?: boolean;
+  preventSkipAhead?: boolean;
+  initialWatchedRanges?: TimeRange[];
+  initialResumeTime?: number;
+  onWatchProgress?: (snapshot: MediaWatchSnapshot) => void;
+  onVerifiedComplete?: (snapshot: MediaWatchSnapshot) => void;
   onFirstPlay?: () => void;
   onEnded?: () => void;
 }
@@ -128,15 +154,36 @@ export function ProtectedVideoPlayer({
   altSrc,
   poster,
   title,
+  sourceHint,
   compact = false,
+  preventSkipAhead = false,
+  initialWatchedRanges,
+  initialResumeTime = 0,
+  onWatchProgress,
+  onVerifiedComplete,
   onFirstPlay,
   onEnded,
 }: ProtectedVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const skipNoticeTimerRef = useRef<number | null>(null);
   const pendingRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const reportedPlayRef = useRef(false);
+
+  // Verified watch-time tracking refs
+  const watchedRangesRef = useRef<TimeRange[]>(initialWatchedRanges ? [...initialWatchedRanges] : []);
+  const lastTrackedTimeRef = useRef<number | null>(null);
+  const lastTrackedWallRef = useRef<number>(0);
+  const lastProgressEmitRef = useRef<number>(0);
+  const verifiedCompleteFiredRef = useRef<boolean>(false);
+  const resumedOnceRef = useRef<boolean>(false);
+  const currentDurationRef = useRef<number>(0);
+  const currentPosRef = useRef<number>(0);
+  const onWatchProgressRef = useRef(onWatchProgress);
+  onWatchProgressRef.current = onWatchProgress;
+  const onVerifiedCompleteRef = useRef(onVerifiedComplete);
+  onVerifiedCompleteRef.current = onVerifiedComplete;
 
   const [hasStarted, setHasStarted] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -144,6 +191,10 @@ export function ProtectedVideoPlayer({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [maxWatchedEnd, setMaxWatchedEnd] = useState(() =>
+    initialWatchedRanges ? getMaxWatchedEnd(initialWatchedRanges) : 0
+  );
+  const [skipNotice, setSkipNotice] = useState(false);
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
@@ -173,6 +224,10 @@ export function ProtectedVideoPlayer({
 
   const activeAuth = useAlt ? altAuth : primaryAuth;
   const activeSourceUrl = activeAuth.resolvedUrl;
+  const serverNumber = useMemo(
+    () => detectSourceServerNumber(activeSourceUrl, rawActiveSourceUrl, sourceHint),
+    [activeSourceUrl, rawActiveSourceUrl, sourceHint]
+  );
 
   const qualityChoices = useMemo(() => {
     const detectedShort = nativeHeight > 0 ? classifyResolutionShort(nativeHeight) : 'HD';
@@ -216,6 +271,53 @@ export function ProtectedVideoPlayer({
     return () => clearHideTimer();
   }, [isPlaying, settingsView, isScrubbing, scheduleHideControls, clearHideTimer]);
 
+  const flashSkipNotice = useCallback(() => {
+    setSkipNotice(true);
+    if (skipNoticeTimerRef.current !== null) {
+      window.clearTimeout(skipNoticeTimerRef.current);
+    }
+    skipNoticeTimerRef.current = window.setTimeout(() => {
+      setSkipNotice(false);
+    }, 1800);
+  }, []);
+
+  const buildWatchSnapshot = useCallback((dur: number, pos: number): MediaWatchSnapshot => {
+    const safeRanges = dur > 0 ? clampTimeRangesToDuration(watchedRangesRef.current, dur) : watchedRangesRef.current;
+    const ratio = computeWatchedRatio(safeRanges, dur);
+    return {
+      watchedRatio: ratio,
+      watchedSeconds: ratio * dur,
+      duration: dur,
+      currentTime: pos,
+      ranges: safeRanges,
+    };
+  }, []);
+
+  const emitWatchProgress = useCallback(
+    (dur: number, pos: number, force = false) => {
+      if (dur <= 0 || !onWatchProgressRef.current) return;
+      const now = performance.now();
+      if (!force && now - lastProgressEmitRef.current < 850) return;
+      lastProgressEmitRef.current = now;
+      onWatchProgressRef.current(buildWatchSnapshot(dur, pos));
+    },
+    [buildWatchSnapshot]
+  );
+
+  // Flush progress on unmount
+  useEffect(() => {
+    return () => {
+      if (skipNoticeTimerRef.current !== null) {
+        window.clearTimeout(skipNoticeTimerRef.current);
+      }
+      if (currentDurationRef.current > 0 && onWatchProgressRef.current) {
+        onWatchProgressRef.current(
+          buildWatchSnapshot(currentDurationRef.current, currentPosRef.current)
+        );
+      }
+    };
+  }, [buildWatchSnapshot]);
+
   // Reset player state when source changes (switching lesson)
   useEffect(() => {
     setHasStarted(false);
@@ -230,10 +332,21 @@ export function ProtectedVideoPlayer({
     setControlsVisible(true);
     setIsScrubbing(false);
     setScrubPreviewTime(null);
+    setSkipNotice(false);
     isScrubbingRef.current = false;
     scrubPreviewRef.current = null;
     pendingRestoreRef.current = null;
     reportedPlayRef.current = false;
+    watchedRangesRef.current = initialWatchedRanges ? [...initialWatchedRanges] : [];
+    setMaxWatchedEnd(initialWatchedRanges ? getMaxWatchedEnd(initialWatchedRanges) : 0);
+    lastTrackedTimeRef.current = null;
+    lastTrackedWallRef.current = 0;
+    lastProgressEmitRef.current = 0;
+    verifiedCompleteFiredRef.current = false;
+    resumedOnceRef.current = false;
+    currentDurationRef.current = 0;
+    currentPosRef.current = 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src]);
 
   useEffect(() => {
@@ -328,18 +441,37 @@ export function ProtectedVideoPlayer({
     return 0;
   }, []);
 
+  const getMaxAllowedSeek = useCallback(
+    (maxDur: number): number => {
+      if (!preventSkipAhead) return maxDur;
+      const maxWatched = getMaxWatchedEnd(watchedRangesRef.current);
+      return Math.min(maxDur, Math.max(0, maxWatched + SEEK_AHEAD_TOLERANCE_SEC));
+    },
+    [preventSkipAhead]
+  );
+
   const seekBy = useCallback(
     (deltaSeconds: number) => {
       const el = videoRef.current;
       if (!el) return;
       const maxDur = resolveMediaDuration(el) || duration;
       if (!maxDur) return;
-      const next = Math.max(0, Math.min(maxDur, el.currentTime + deltaSeconds));
+      let next = Math.max(0, Math.min(maxDur, el.currentTime + deltaSeconds));
+      if (preventSkipAhead && deltaSeconds > 0) {
+        const cap = getMaxAllowedSeek(maxDur);
+        if (next > cap + 0.25) {
+          next = cap;
+          flashSkipNotice();
+        }
+      }
       el.currentTime = next;
+      lastTrackedTimeRef.current = next;
+      lastTrackedWallRef.current = performance.now();
       setCurrentTime(next);
+      currentPosRef.current = next;
       revealControls();
     },
-    [duration, resolveMediaDuration, revealControls]
+    [duration, flashSkipNotice, getMaxAllowedSeek, preventSkipAhead, resolveMediaDuration, revealControls]
   );
 
   const computeTimeFromPointer = useCallback(
@@ -351,9 +483,17 @@ export function ProtectedVideoPlayer({
       const rect = track.getBoundingClientRect();
       const ratio = (clientX - rect.left) / Math.max(1, rect.width);
       const clamped = Math.max(0, Math.min(1, ratio));
-      return clamped * maxDur;
+      let target = clamped * maxDur;
+      if (preventSkipAhead) {
+        const cap = getMaxAllowedSeek(maxDur);
+        if (target > cap + 0.25) {
+          target = cap;
+          flashSkipNotice();
+        }
+      }
+      return target;
     },
-    [duration, resolveMediaDuration]
+    [duration, flashSkipNotice, getMaxAllowedSeek, preventSkipAhead, resolveMediaDuration]
   );
 
   const handleScrubPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -411,7 +551,10 @@ export function ProtectedVideoPlayer({
 
     if (resolved !== null && videoRef.current) {
       videoRef.current.currentTime = resolved;
+      lastTrackedTimeRef.current = resolved;
+      lastTrackedWallRef.current = performance.now();
       setCurrentTime(resolved);
+      currentPosRef.current = resolved;
     }
     revealControls();
   };
@@ -562,6 +705,11 @@ export function ProtectedVideoPlayer({
             const v = e.currentTarget;
             const dur = resolveMediaDuration(v);
             setDuration(dur);
+            currentDurationRef.current = dur;
+            if (dur > 0) {
+              watchedRangesRef.current = clampTimeRangesToDuration(watchedRangesRef.current, dur);
+              setMaxWatchedEnd(getMaxWatchedEnd(watchedRangesRef.current));
+            }
             if (v.videoHeight > 0) setNativeHeight(v.videoHeight);
             v.playbackRate = playbackSpeed;
             v.volume = isMuted ? 0 : volume;
@@ -571,30 +719,115 @@ export function ProtectedVideoPlayer({
               const { time, shouldPlay } = pendingRestoreRef.current;
               pendingRestoreRef.current = null;
               v.currentTime = Math.min(time, dur || time);
+              lastTrackedTimeRef.current = v.currentTime;
+              lastTrackedWallRef.current = performance.now();
               if (shouldPlay) {
                 void v.play().catch(() => {});
+              }
+            } else if (!resumedOnceRef.current && initialResumeTime > 1 && dur > 0 && initialResumeTime < dur - 2) {
+              resumedOnceRef.current = true;
+              const safeResume = preventSkipAhead
+                ? Math.min(initialResumeTime, getMaxWatchedEnd(watchedRangesRef.current) || initialResumeTime)
+                : initialResumeTime;
+              if (safeResume > 1) {
+                v.currentTime = safeResume;
+                setCurrentTime(safeResume);
+                currentPosRef.current = safeResume;
+                lastTrackedTimeRef.current = safeResume;
+                lastTrackedWallRef.current = performance.now();
               }
             }
           }}
           onDurationChange={(e) => {
             const dur = resolveMediaDuration(e.currentTarget);
-            if (dur > 0) setDuration(dur);
+            if (dur > 0) {
+              setDuration(dur);
+              currentDurationRef.current = dur;
+            }
+          }}
+          onSeeking={(e) => {
+            const v = e.currentTarget;
+            const maxDur = resolveMediaDuration(v) || duration;
+            if (preventSkipAhead && maxDur > 0) {
+              const cap = getMaxAllowedSeek(maxDur);
+              if (v.currentTime > cap + 1.5) {
+                v.currentTime = getMaxWatchedEnd(watchedRangesRef.current);
+                flashSkipNotice();
+              }
+            }
+            lastTrackedTimeRef.current = v.currentTime;
+            lastTrackedWallRef.current = performance.now();
+          }}
+          onSeeked={(e) => {
+            const v = e.currentTarget;
+            lastTrackedTimeRef.current = v.currentTime;
+            lastTrackedWallRef.current = performance.now();
+            currentPosRef.current = v.currentTime;
           }}
           onTimeUpdate={(e) => {
             const v = e.currentTarget;
+            const curr = v.currentTime || 0;
+            currentPosRef.current = curr;
             if (!isScrubbingRef.current) {
-              setCurrentTime(v.currentTime || 0);
+              setCurrentTime(curr);
             }
             const dur = resolveMediaDuration(v);
-            if (dur > 0) setDuration(dur);
+            if (dur > 0) {
+              setDuration(dur);
+              currentDurationRef.current = dur;
+            }
             if (v.buffered && v.buffered.length > 0) {
               setBufferedEnd(v.buffered.end(v.buffered.length - 1));
             }
+
+            // Anti-cheat real-time watched interval tracking
+            const now = performance.now();
+            const prevTime = lastTrackedTimeRef.current;
+            const prevWall = lastTrackedWallRef.current;
+            if (!v.seeking && !v.paused && prevTime !== null && prevWall > 0 && dur > 0) {
+              const delta = curr - prevTime;
+              const wallDelta = Math.max(0.05, (now - prevWall) / 1000);
+              const maxLegitDelta = Math.max(1.5, wallDelta * (v.playbackRate || 1) * 1.6);
+
+              if (preventSkipAhead && delta > maxLegitDelta && curr > getMaxAllowedSeek(dur) + 1.5) {
+                v.currentTime = getMaxWatchedEnd(watchedRangesRef.current);
+                lastTrackedTimeRef.current = v.currentTime;
+                lastTrackedWallRef.current = now;
+                flashSkipNotice();
+                return;
+              }
+
+              if (delta > 0 && delta <= maxLegitDelta) {
+                watchedRangesRef.current = mergeTimeRanges([
+                  ...watchedRangesRef.current,
+                  [prevTime, curr],
+                ]);
+                const nextMax = getMaxWatchedEnd(watchedRangesRef.current);
+                setMaxWatchedEnd(nextMax);
+                emitWatchProgress(dur, curr);
+
+                const snap = buildWatchSnapshot(dur, curr);
+                if (
+                  !verifiedCompleteFiredRef.current &&
+                  snap.watchedRatio >= MEDIA_COMPLETION_RATIO &&
+                  curr >= dur - 1.5
+                ) {
+                  verifiedCompleteFiredRef.current = true;
+                  onWatchProgressRef.current?.(snap);
+                  onVerifiedCompleteRef.current?.(snap);
+                }
+              }
+            }
+            lastTrackedTimeRef.current = curr;
+            lastTrackedWallRef.current = now;
           }}
           onProgress={(e) => {
             const v = e.currentTarget;
             const dur = resolveMediaDuration(v);
-            if (dur > 0) setDuration(dur);
+            if (dur > 0) {
+              setDuration(dur);
+              currentDurationRef.current = dur;
+            }
             if (v.buffered && v.buffered.length > 0) {
               setBufferedEnd(v.buffered.end(v.buffered.length - 1));
             }
@@ -603,6 +836,8 @@ export function ProtectedVideoPlayer({
             setHasStarted(true);
             setIsPlaying(true);
             setIsBuffering(false);
+            lastTrackedTimeRef.current = videoRef.current?.currentTime ?? 0;
+            lastTrackedWallRef.current = performance.now();
             if (!reportedPlayRef.current) {
               reportedPlayRef.current = true;
               onFirstPlay?.();
@@ -611,12 +846,32 @@ export function ProtectedVideoPlayer({
           onPause={() => {
             setIsPlaying(false);
             setControlsVisible(true);
+            lastTrackedTimeRef.current = null;
+            if (currentDurationRef.current > 0) {
+              emitWatchProgress(currentDurationRef.current, currentPosRef.current, true);
+            }
           }}
           onWaiting={() => setIsBuffering(true)}
           onCanPlay={() => setIsBuffering(false)}
           onEnded={() => {
+            const v = videoRef.current;
+            const dur = v ? resolveMediaDuration(v) || currentDurationRef.current : currentDurationRef.current;
+            const prevTime = lastTrackedTimeRef.current;
+            if (dur > 0 && prevTime !== null && dur - prevTime > 0 && dur - prevTime <= 3) {
+              watchedRangesRef.current = mergeTimeRanges([...watchedRangesRef.current, [prevTime, dur]]);
+              setMaxWatchedEnd(getMaxWatchedEnd(watchedRangesRef.current));
+            }
             setIsPlaying(false);
             setControlsVisible(true);
+            lastTrackedTimeRef.current = null;
+            if (dur > 0) {
+              const snap = buildWatchSnapshot(dur, dur);
+              onWatchProgressRef.current?.(snap);
+              if (!verifiedCompleteFiredRef.current && snap.watchedRatio >= MEDIA_COMPLETION_RATIO) {
+                verifiedCompleteFiredRef.current = true;
+                onVerifiedCompleteRef.current?.(snap);
+              }
+            }
             onEnded?.();
           }}
           onError={() => {
@@ -662,6 +917,18 @@ export function ProtectedVideoPlayer({
               </span>
             )}
           </button>
+        )}
+
+        {/* Tiny Auto-Hiding Server Number (1 = IA, 2 = B2) */}
+        {hasStarted && !mediaError && !activeAuth.error && serverNumber && (
+          <span
+            aria-hidden="true"
+            className={`font-mono-tabular pointer-events-none absolute right-2.5 top-2 z-20 select-none text-[9px] font-medium leading-none text-white/35 transition-opacity duration-200 ${
+              hudShowing ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            {serverNumber}
+          </span>
         )}
 
         {/* Quiet Title Header (Fullscreen / Theater only) */}
@@ -713,6 +980,15 @@ export function ProtectedVideoPlayer({
           </div>
         ) : null}
 
+        {/* Brief Anti-Skip Feedback */}
+        {skipNotice && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-16 z-30 flex justify-center px-3">
+            <span className="rounded-full bg-black/75 px-3 py-1 text-[11px] font-medium text-white/90 backdrop-blur-sm">
+              Watch full lesson to skip ahead
+            </span>
+          </div>
+        )}
+
         {/* Minimal Bottom Scrubber + Control Bar */}
         {hasStarted && (
           <div
@@ -760,6 +1036,14 @@ export function ProtectedVideoPlayer({
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0 h-full w-full [&::-moz-progress-bar]:bg-white/30 [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-white/30"
                   />
+                  {preventSkipAhead && duration > 0 && maxWatchedEnd > 0 && maxWatchedEnd < duration && (
+                    <progress
+                      max={duration}
+                      value={maxWatchedEnd}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 h-full w-full [&::-moz-progress-bar]:bg-white/45 [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-white/45"
+                    />
+                  )}
                   <progress
                     max={duration || 1}
                     value={Math.min(scrubPreviewTime ?? currentTime, duration || 1)}

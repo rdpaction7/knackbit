@@ -1649,7 +1649,7 @@ function CourseCreatorModal({
                   : 'Publish a Course'}
               </h2>
               <p className="mt-1 max-w-xl text-xs leading-relaxed text-[var(--text-umber)]">
-                Add lessons, upload videos or PDFs, and attach downloadable files. Everything stays organized inside SkillSwap.
+                Add lessons, upload videos or PDFs, and attach course files. Everything stays organized inside SkillSwap.
               </p>
               {(isAdmin || isOwner) && initial?.id && (
                 <button

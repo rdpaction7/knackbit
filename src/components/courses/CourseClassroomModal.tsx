@@ -26,7 +26,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { ProtectedVideoPlayer } from '@/src/components/ui/ProtectedVideoPlayer';
+import { ProtectedVideoPlayer, type MediaWatchSnapshot } from '@/src/components/ui/ProtectedVideoPlayer';
 import { ConfirmDialog } from '@/src/components/ui/ConfirmDialog';
 import { CourseFilesManager } from '@/src/components/courses/CourseFilesManager';
 import { CertificatePreviewModal } from '@/src/components/certificates/CertificatePreviewCard';
@@ -37,8 +37,22 @@ import { GENERATED_IMAGES } from '@/src/lib/constants';
 import { EMBEDDED_COURSE_LESSONS, isEmbeddedCourseId } from '@/src/lib/embeddedCourses';
 import { parseCourseMetaFromDescription } from '@/src/lib/courseMeta';
 import { downloadCertificatePdf } from '@/src/lib/certificatePdf';
+import {
+  clampTimeRangesToDuration,
+  computeRequiredReadingSeconds,
+  computeWatchedRatio,
+  getMaxWatchedEnd,
+  loadLessonWatchState,
+  MEDIA_COMPLETION_RATIO,
+  mergeTimeRanges,
+  saveLessonWatchState,
+  SEEK_AHEAD_TOLERANCE_SEC,
+  type SavedLessonWatchState,
+  type TimeRange,
+} from '@/src/lib/lessonWatchProgress';
 import { resolveInlineMediaUrl } from '@/src/services/apiService';
 import {
+  detectSourceServerNumber,
   useAuthorizedPrivateMediaUrl,
   type CoursePrivateFileSummary,
 } from '@/src/services/courseFilesService';
@@ -290,13 +304,45 @@ function LessonTypeIcon({ type }: { type: LessonContentType }) {
   return <BookOpen className="h-3.5 w-3.5 shrink-0" />;
 }
 
-function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
+function ProtectedAudioPlayer({
+  src,
+  title,
+  preventSkipAhead = false,
+  initialWatchedRanges,
+  initialResumeTime = 0,
+  onWatchProgress,
+  onVerifiedComplete,
+}: {
+  src: string;
+  title: string;
+  preventSkipAhead?: boolean;
+  initialWatchedRanges?: TimeRange[];
+  initialResumeTime?: number;
+  onWatchProgress?: (snapshot: MediaWatchSnapshot) => void;
+  onVerifiedComplete?: (snapshot: MediaWatchSnapshot) => void;
+}) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const { resolvedUrl, loading: resolvingAudio, error: audioAuthError } = useAuthorizedPrivateMediaUrl(src);
+  const serverNum = useMemo(() => detectSourceServerNumber(resolvedUrl, src), [resolvedUrl, src]);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [speed, setSpeed] = useState(1);
+  const [skipNotice, setSkipNotice] = useState(false);
+
+  const watchedRangesRef = useRef<TimeRange[]>(initialWatchedRanges ? [...initialWatchedRanges] : []);
+  const lastTrackedTimeRef = useRef<number | null>(null);
+  const lastTrackedWallRef = useRef<number>(0);
+  const lastEmitRef = useRef<number>(0);
+  const verifiedFiredRef = useRef<boolean>(false);
+  const resumedOnceRef = useRef<boolean>(false);
+  const skipTimerRef = useRef<number | null>(null);
+  const durRef = useRef<number>(0);
+  const posRef = useRef<number>(0);
+  const onWatchProgressRef = useRef(onWatchProgress);
+  onWatchProgressRef.current = onWatchProgress;
+  const onVerifiedCompleteRef = useRef(onVerifiedComplete);
+  onVerifiedCompleteRef.current = onVerifiedComplete;
 
   const fmt = (sec: number) => {
     if (!Number.isFinite(sec) || sec < 0) return '0:00';
@@ -305,11 +351,49 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
     return `${m}:${String(s).padStart(2, '0')}`;
   };
 
+  const flashSkip = () => {
+    setSkipNotice(true);
+    if (skipTimerRef.current !== null) window.clearTimeout(skipTimerRef.current);
+    skipTimerRef.current = window.setTimeout(() => setSkipNotice(false), 1800);
+  };
+
+  const buildSnap = (dur: number, pos: number): MediaWatchSnapshot => {
+    const safeRanges = dur > 0 ? clampTimeRangesToDuration(watchedRangesRef.current, dur) : watchedRangesRef.current;
+    const ratio = computeWatchedRatio(safeRanges, dur);
+    return {
+      watchedRatio: ratio,
+      watchedSeconds: ratio * dur,
+      duration: dur,
+      currentTime: pos,
+      ranges: safeRanges,
+    };
+  };
+
   useEffect(() => {
     setPlaying(false);
     setCurrent(0);
     setDuration(0);
+    setSkipNotice(false);
+    watchedRangesRef.current = initialWatchedRanges ? [...initialWatchedRanges] : [];
+    lastTrackedTimeRef.current = null;
+    lastTrackedWallRef.current = 0;
+    lastEmitRef.current = 0;
+    verifiedFiredRef.current = false;
+    resumedOnceRef.current = false;
+    durRef.current = 0;
+    posRef.current = 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src, resolvedUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (skipTimerRef.current !== null) window.clearTimeout(skipTimerRef.current);
+      if (durRef.current > 0 && onWatchProgressRef.current) {
+        onWatchProgressRef.current(buildSnap(durRef.current, posRef.current));
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.playbackRate = speed;
@@ -325,6 +409,25 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
     }
   };
 
+  const seekToClamped = (nextVal: number) => {
+    const el = audioRef.current;
+    const maxDur = el?.duration || duration;
+    if (!el || !maxDur) return;
+    let clamped = Math.max(0, Math.min(maxDur, nextVal));
+    if (preventSkipAhead) {
+      const cap = Math.min(maxDur, getMaxWatchedEnd(watchedRangesRef.current) + SEEK_AHEAD_TOLERANCE_SEC);
+      if (clamped > cap + 0.25) {
+        clamped = cap;
+        flashSkip();
+      }
+    }
+    el.currentTime = clamped;
+    lastTrackedTimeRef.current = clamped;
+    lastTrackedWallRef.current = performance.now();
+    posRef.current = clamped;
+    setCurrent(clamped);
+  };
+
   return (
     <div
       onContextMenu={(e) => e.preventDefault()}
@@ -336,13 +439,115 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
         preload="metadata"
         controlsList="nodownload noplaybackrate"
         onLoadedMetadata={(e) => {
-          setDuration(e.currentTarget.duration || 0);
-          e.currentTarget.playbackRate = speed;
+          const el = e.currentTarget;
+          const dur = el.duration || 0;
+          setDuration(dur);
+          durRef.current = dur;
+          el.playbackRate = speed;
+          if (dur > 0) {
+            watchedRangesRef.current = clampTimeRangesToDuration(watchedRangesRef.current, dur);
+          }
+          if (!resumedOnceRef.current && initialResumeTime > 1 && dur > 0 && initialResumeTime < dur - 2) {
+            resumedOnceRef.current = true;
+            const safeResume = preventSkipAhead
+              ? Math.min(initialResumeTime, getMaxWatchedEnd(watchedRangesRef.current) || initialResumeTime)
+              : initialResumeTime;
+            if (safeResume > 1) {
+              el.currentTime = safeResume;
+              setCurrent(safeResume);
+              posRef.current = safeResume;
+              lastTrackedTimeRef.current = safeResume;
+              lastTrackedWallRef.current = performance.now();
+            }
+          }
         }}
-        onTimeUpdate={(e) => setCurrent(e.currentTarget.currentTime || 0)}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
+        onSeeking={(e) => {
+          const el = e.currentTarget;
+          const dur = el.duration || duration;
+          if (preventSkipAhead && dur > 0) {
+            const cap = Math.min(dur, getMaxWatchedEnd(watchedRangesRef.current) + SEEK_AHEAD_TOLERANCE_SEC);
+            if (el.currentTime > cap + 1.5) {
+              el.currentTime = getMaxWatchedEnd(watchedRangesRef.current);
+              flashSkip();
+            }
+          }
+          lastTrackedTimeRef.current = el.currentTime;
+          lastTrackedWallRef.current = performance.now();
+        }}
+        onSeeked={(e) => {
+          lastTrackedTimeRef.current = e.currentTarget.currentTime;
+          lastTrackedWallRef.current = performance.now();
+          posRef.current = e.currentTarget.currentTime;
+        }}
+        onTimeUpdate={(e) => {
+          const el = e.currentTarget;
+          const curr = el.currentTime || 0;
+          const dur = el.duration || durRef.current;
+          setCurrent(curr);
+          posRef.current = curr;
+          if (dur > 0) durRef.current = dur;
+
+          const now = performance.now();
+          const prev = lastTrackedTimeRef.current;
+          const prevWall = lastTrackedWallRef.current;
+          if (!el.seeking && !el.paused && prev !== null && prevWall > 0 && dur > 0) {
+            const delta = curr - prev;
+            const wallDelta = Math.max(0.05, (now - prevWall) / 1000);
+            const maxLegit = Math.max(1.5, wallDelta * (el.playbackRate || 1) * 1.6);
+            if (preventSkipAhead && delta > maxLegit && curr > getMaxWatchedEnd(watchedRangesRef.current) + SEEK_AHEAD_TOLERANCE_SEC + 1.5) {
+              el.currentTime = getMaxWatchedEnd(watchedRangesRef.current);
+              lastTrackedTimeRef.current = el.currentTime;
+              lastTrackedWallRef.current = now;
+              flashSkip();
+              return;
+            }
+            if (delta > 0 && delta <= maxLegit) {
+              watchedRangesRef.current = mergeTimeRanges([...watchedRangesRef.current, [prev, curr]]);
+              const snap = buildSnap(dur, curr);
+              if (now - lastEmitRef.current >= 850) {
+                lastEmitRef.current = now;
+                onWatchProgressRef.current?.(snap);
+              }
+              if (!verifiedFiredRef.current && snap.watchedRatio >= MEDIA_COMPLETION_RATIO && curr >= dur - 1.5) {
+                verifiedFiredRef.current = true;
+                onWatchProgressRef.current?.(snap);
+                onVerifiedCompleteRef.current?.(snap);
+              }
+            }
+          }
+          lastTrackedTimeRef.current = curr;
+          lastTrackedWallRef.current = now;
+        }}
+        onPlay={() => {
+          setPlaying(true);
+          lastTrackedTimeRef.current = audioRef.current?.currentTime ?? 0;
+          lastTrackedWallRef.current = performance.now();
+        }}
+        onPause={() => {
+          setPlaying(false);
+          lastTrackedTimeRef.current = null;
+          if (durRef.current > 0) {
+            onWatchProgressRef.current?.(buildSnap(durRef.current, posRef.current));
+          }
+        }}
+        onEnded={() => {
+          const el = audioRef.current;
+          const dur = el?.duration || durRef.current;
+          const prev = lastTrackedTimeRef.current;
+          if (dur > 0 && prev !== null && dur - prev > 0 && dur - prev <= 3) {
+            watchedRangesRef.current = mergeTimeRanges([...watchedRangesRef.current, [prev, dur]]);
+          }
+          setPlaying(false);
+          lastTrackedTimeRef.current = null;
+          if (dur > 0) {
+            const snap = buildSnap(dur, dur);
+            onWatchProgressRef.current?.(snap);
+            if (!verifiedFiredRef.current && snap.watchedRatio >= MEDIA_COMPLETION_RATIO) {
+              verifiedFiredRef.current = true;
+              onVerifiedCompleteRef.current?.(snap);
+            }
+          }
+        }}
       />
 
       <div className="flex items-center justify-between gap-3">
@@ -350,10 +555,20 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
           <Headphones className="h-4 w-4 shrink-0 text-[var(--brand-pine)]" />
           <p className="truncate text-sm font-semibold text-[var(--text-espresso)]">{title}</p>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--text-muted)]">
-          <ShieldCheck className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
-          In-App Audio
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          {serverNum && (
+            <span
+              aria-hidden="true"
+              className="font-mono-tabular select-none text-[9px] font-medium leading-none text-[var(--text-muted)] opacity-60"
+            >
+              {serverNum}
+            </span>
+          )}
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--text-muted)]">
+            <ShieldCheck className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+            In-App Audio
+          </span>
+        </div>
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2.5">
@@ -368,9 +583,7 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
 
         <button
           type="button"
-          onClick={() => {
-            if (audioRef.current) audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 10);
-          }}
+          onClick={() => seekToClamped((audioRef.current?.currentTime || 0) - 10)}
           aria-label="Back 10 seconds"
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
         >
@@ -379,11 +592,7 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
 
         <button
           type="button"
-          onClick={() => {
-            if (audioRef.current) {
-              audioRef.current.currentTime = Math.min(duration || 0, audioRef.current.currentTime + 10);
-            }
-          }}
+          onClick={() => seekToClamped((audioRef.current?.currentTime || 0) + 10)}
           aria-label="Forward 10 seconds"
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
         >
@@ -396,11 +605,7 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
           max={duration > 0 ? duration : 1}
           step={0.1}
           value={Math.min(current, duration > 0 ? duration : 1)}
-          onChange={(e) => {
-            const val = Number(e.target.value);
-            if (audioRef.current) audioRef.current.currentTime = val;
-            setCurrent(val);
-          }}
+          onChange={(e) => seekToClamped(Number(e.target.value))}
           aria-label="Audio seek timeline"
           className="min-w-[120px] flex-1 cursor-pointer accent-[#00D68F]"
         />
@@ -422,6 +627,11 @@ function ProtectedAudioPlayer({ src, title }: { src: string; title: string }) {
           <span className="font-mono-tabular">{speed}x</span>
         </button>
       </div>
+      {skipNotice && (
+        <p className="mt-2.5 text-xs font-medium text-[var(--brand-pine)]">
+          Listen to full lesson to skip ahead.
+        </p>
+      )}
       {resolvingAudio && (
         <p className="mt-2.5 text-xs text-[var(--text-muted)]">Authorizing private audio stream...</p>
       )}
@@ -442,6 +652,7 @@ function ProtectedCourseImage({
   className: string;
 }) {
   const { resolvedUrl, loading, error } = useAuthorizedPrivateMediaUrl(src);
+  const serverNum = useMemo(() => detectSourceServerNumber(resolvedUrl, src), [resolvedUrl, src]);
   if (loading) {
     return (
       <div className="flex h-52 items-center justify-center bg-[var(--lg-surface-subtle)] text-xs text-[var(--text-muted)]">
@@ -457,14 +668,24 @@ function ProtectedCourseImage({
     );
   }
   return (
-    <img
-      src={resolvedUrl}
-      alt={alt}
-      draggable={false}
-      referrerPolicy="no-referrer"
-      onContextMenu={(e) => e.preventDefault()}
-      className={className}
-    />
+    <div className="relative">
+      <img
+        src={resolvedUrl}
+        alt={alt}
+        draggable={false}
+        referrerPolicy="no-referrer"
+        onContextMenu={(e) => e.preventDefault()}
+        className={className}
+      />
+      {serverNum && (
+        <span
+          aria-hidden="true"
+          className="font-mono-tabular pointer-events-none absolute right-2 top-1.5 z-10 select-none text-[9px] font-medium leading-none text-white/40"
+        >
+          {serverNum}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -499,6 +720,11 @@ function ProtectedDocumentStage({ mediaUrl, filename, title }: { mediaUrl: strin
     return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(inlineUrl)}`;
   }, [inlineUrl, isLocalOrProxy, isPdf]);
 
+  const serverNum = useMemo(
+    () => detectSourceServerNumber(authorizedUrl, mediaUrl),
+    [authorizedUrl, mediaUrl]
+  );
+
   if (!mediaUrl) return null;
 
   return (
@@ -513,10 +739,20 @@ function ProtectedDocumentStage({ mediaUrl, filename, title }: { mediaUrl: strin
             {filename || title}
           </span>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--text-muted)]">
-          <ShieldCheck className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
-          In-Site Reader
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          {serverNum && (
+            <span
+              aria-hidden="true"
+              className="font-mono-tabular select-none text-[9px] font-medium leading-none text-[var(--text-muted)] opacity-60"
+            >
+              {serverNum}
+            </span>
+          )}
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--text-muted)]">
+            <ShieldCheck className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+            In-Site Reader
+          </span>
+        </div>
       </div>
 
       {authorizingDoc ? (
@@ -721,6 +957,34 @@ export function CourseClassroomModal({
     };
   }, [course.id, course.status, userId, isDemo, canAccessAll, previewBanner]);
 
+  const activeStageInfo = useMemo(() => {
+    if (!activeLesson) {
+      return { stageMediaUrl: '', stageFilename: '', stageType: 'article' as LessonContentType };
+    }
+    const firstVaultVideo = vaultFiles.find((f) => f.kind === 'video' && Boolean(f.url));
+    const firstVaultPlayable =
+      firstVaultVideo || vaultFiles.find((f) => f.kind !== 'zip' && Boolean(f.url));
+    const fallbackVaultItem =
+      !activeLesson.mediaUrl && safeIndex === 0 ? firstVaultPlayable : undefined;
+    const stageMediaUrl = activeLesson.mediaUrl || fallbackVaultItem?.url || '';
+    const stageFilename = activeLesson.filename || fallbackVaultItem?.displayName || '';
+    if (!stageMediaUrl) {
+      return { stageMediaUrl: '', stageFilename: '', stageType: 'article' as LessonContentType };
+    }
+    const explicitKind = detectExplicitMediaKind(stageFilename, stageMediaUrl);
+    const stageType: LessonContentType =
+      fallbackVaultItem?.kind === 'video' || explicitKind === 'video' || activeLesson.contentType === 'video'
+        ? 'video'
+        : fallbackVaultItem?.kind === 'audio' || explicitKind === 'audio' || activeLesson.contentType === 'audio'
+        ? 'audio'
+        : fallbackVaultItem?.kind === 'pdf' || explicitKind === 'document' || activeLesson.contentType === 'document'
+        ? 'document'
+        : fallbackVaultItem?.kind === 'image' || explicitKind === 'image' || activeLesson.contentType === 'image'
+        ? 'image'
+        : 'article';
+    return { stageMediaUrl, stageFilename, stageType };
+  }, [activeLesson, vaultFiles, safeIndex]);
+
   const completedSet = useMemo(
     () => new Set(courseProgress?.completedLessonIds || []),
     [courseProgress?.completedLessonIds]
@@ -731,16 +995,33 @@ export function CourseClassroomModal({
   const isCourseCompleted = Boolean(courseProgress?.completed) || completedCount >= totalLessonsCount;
   const isActiveLessonCompleted = Boolean(activeLesson && completedSet.has(activeLesson.id));
 
-  const handleToggleLessonComplete = async (lesson: CourseLesson, nextCompleted: boolean) => {
-    if (!userId || isDemo) {
-      onOpenAuth?.();
-      return;
+  // Per-lesson verified watch & active reading progress state (persisted in localStorage)
+  const [lessonWatchMap, setLessonWatchMap] = useState<Record<string, SavedLessonWatchState>>({});
+  const [tabVisible, setTabVisible] = useState(() =>
+    typeof document === 'undefined' ? true : !document.hidden
+  );
+  const completingLessonIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVis = () => setTabVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  useEffect(() => {
+    if (!userId || isDemo || lessons.length === 0) return;
+    const nextMap: Record<string, SavedLessonWatchState> = {};
+    for (const lesson of lessons) {
+      nextMap[lesson.id] = loadLessonWatchState(userId, course.id, lesson.id);
     }
-    if (!canTrackCompletion || savingCompletion) return;
-    if (!nextCompleted && earnedCert) {
-      showToast('Lessons stay marked completed after your certificate has been issued.', 'info');
-      return;
-    }
+    setLessonWatchMap(nextMap);
+  }, [userId, isDemo, course.id, lessons]);
+
+  const handleVerifiedLessonComplete = async (lesson: CourseLesson) => {
+    if (!userId || isDemo || !canTrackCompletion) return;
+    if (completedSet.has(lesson.id) || completingLessonIdsRef.current.has(lesson.id)) return;
+    completingLessonIdsRef.current.add(lesson.id);
     setSavingCompletion(true);
     try {
       const result = await markLessonCompletedAndMaybeIssueCertificate({
@@ -749,7 +1030,7 @@ export function CourseClassroomModal({
         studentName: studentName || viewerLabel || 'SkillSwap Learner',
         lessonId: lesson.id,
         totalLessons: totalLessonsCount,
-        markCompleted: nextCompleted,
+        markCompleted: true,
       });
       setCourseProgress(result.progress);
       setCertEnabled(result.certificateEnabled);
@@ -763,15 +1044,126 @@ export function CourseClassroomModal({
         );
       } else if (result.progress.completed && !result.certificateEnabled) {
         showToast('Course completed! (Certificates are currently disabled for this course.)', 'success');
-      } else if (nextCompleted) {
-        showToast(`Lesson ${lesson.order} marked complete.`, 'success');
+      } else {
+        showToast(`Lesson ${lesson.order} completed.`, 'success');
       }
     } catch (err) {
+      completingLessonIdsRef.current.delete(lesson.id);
       showToast(err instanceof Error ? err.message : 'Unable to save lesson progress.', 'error');
     } finally {
       setSavingCompletion(false);
     }
   };
+
+  const handleMediaWatchProgress = (lessonId: string, snapshot: MediaWatchSnapshot) => {
+    if (!userId || isDemo) return;
+    setLessonWatchMap((prev) => {
+      const prevState = prev[lessonId] || {
+        ranges: [],
+        duration: 0,
+        lastPosition: 0,
+        readingSeconds: 0,
+        updatedAt: 0,
+      };
+      const merged: SavedLessonWatchState = {
+        ...prevState,
+        ranges: snapshot.ranges,
+        duration: snapshot.duration,
+        lastPosition: snapshot.currentTime,
+        updatedAt: Date.now(),
+      };
+      saveLessonWatchState(userId, course.id, lessonId, merged);
+      return { ...prev, [lessonId]: merged };
+    });
+  };
+
+  const activeWatchState = activeLesson ? lessonWatchMap[activeLesson.id] : undefined;
+  const initialActiveWatch = useMemo(
+    () =>
+      userId && !isDemo && activeLesson
+        ? loadLessonWatchState(userId, course.id, activeLesson.id)
+        : undefined,
+    [userId, isDemo, course.id, activeLesson?.id]
+  );
+  const isMediaLesson =
+    Boolean(activeStageInfo.stageMediaUrl) &&
+    (activeStageInfo.stageType === 'video' || activeStageInfo.stageType === 'audio');
+
+  const requiredReadingSeconds = useMemo(() => {
+    if (!activeLesson || isMediaLesson) return 0;
+    const type =
+      activeStageInfo.stageType === 'document' || activeStageInfo.stageType === 'image'
+        ? activeStageInfo.stageType
+        : 'article';
+    return computeRequiredReadingSeconds(type, activeLesson.notes || cleanDescription || '');
+  }, [activeLesson, isMediaLesson, activeStageInfo.stageType, cleanDescription]);
+
+  const activeReadingSeconds = activeWatchState?.readingSeconds || 0;
+  const readingRemainingSeconds = Math.max(0, Math.ceil(requiredReadingSeconds - activeReadingSeconds));
+
+  const activeMediaWatchedPct = useMemo(() => {
+    if (!activeWatchState || activeWatchState.duration <= 0) return 0;
+    return Math.min(100, Math.round(computeWatchedRatio(activeWatchState.ranges, activeWatchState.duration) * 100));
+  }, [activeWatchState]);
+
+  // Active reading timer for non-video/non-audio lessons (only ticks while tab is visible)
+  useEffect(() => {
+    if (
+      !canTrackCompletion ||
+      !activeLesson ||
+      !isActiveLessonUnlocked ||
+      isActiveLessonCompleted ||
+      isMediaLesson ||
+      requiredReadingSeconds <= 0 ||
+      loadingLessons ||
+      !tabVisible ||
+      !userId ||
+      isDemo
+    ) {
+      return;
+    }
+
+    const lesson = activeLesson;
+    const timer = window.setInterval(() => {
+      setLessonWatchMap((prev) => {
+        const cur = prev[lesson.id] || {
+          ranges: [],
+          duration: 0,
+          lastPosition: 0,
+          readingSeconds: 0,
+          updatedAt: 0,
+        };
+        const nextSec = Math.min(requiredReadingSeconds, cur.readingSeconds + 1);
+        const updated: SavedLessonWatchState = {
+          ...cur,
+          readingSeconds: nextSec,
+          updatedAt: Date.now(),
+        };
+        saveLessonWatchState(userId, course.id, lesson.id, updated);
+        if (nextSec >= requiredReadingSeconds && !completedSet.has(lesson.id)) {
+          queueMicrotask(() => {
+            void handleVerifiedLessonComplete(lesson);
+          });
+        }
+        return { ...prev, [lesson.id]: updated };
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    canTrackCompletion,
+    activeLesson?.id,
+    isActiveLessonUnlocked,
+    isActiveLessonCompleted,
+    isMediaLesson,
+    requiredReadingSeconds,
+    loadingLessons,
+    tabVisible,
+    userId,
+    isDemo,
+    course.id,
+  ]);
 
   const handleClaimDelayedCertificate = async () => {
     if (!userId || isDemo || savingCompletion) return;
@@ -1002,27 +1394,35 @@ export function CourseClassroomModal({
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       {canTrackCompletion && isActiveLessonUnlocked && (
-                        <button
-                          type="button"
-                          disabled={savingCompletion || (isActiveLessonCompleted && Boolean(earnedCert))}
-                          onClick={() =>
-                            void handleToggleLessonComplete(activeLesson, !isActiveLessonCompleted)
-                          }
-                          className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
-                            isActiveLessonCompleted
-                              ? 'border border-[var(--lg-success-border)] bg-[var(--lg-success-bg)] text-[var(--lg-success-text)]'
-                              : 'bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]'
-                          }`}
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>
-                            {savingCompletion
-                              ? 'Saving...'
-                              : isActiveLessonCompleted
-                              ? 'Completed'
-                              : 'Mark complete'}
+                        isActiveLessonCompleted ? (
+                          <span className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-success-border)] bg-[var(--lg-success-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-success-text)]">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>Completed</span>
                           </span>
-                        </button>
+                        ) : savingCompletion ? (
+                          <span className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-1.5 text-xs font-medium text-[var(--text-umber)]">
+                            <span>Saving...</span>
+                          </span>
+                        ) : isMediaLesson ? (
+                          <span
+                            title={`Watch at least ${Math.round(MEDIA_COMPLETION_RATIO * 100)}% of this ${activeStageInfo.stageType} to complete`}
+                            className="font-mono-tabular inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-1.5 text-xs font-medium text-[var(--text-umber)]"
+                          >
+                            <Circle className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                            <span>
+                              {activeMediaWatchedPct}% {activeStageInfo.stageType === 'audio' ? 'listened' : 'watched'}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="font-mono-tabular inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-1.5 text-xs font-medium text-[var(--text-umber)]">
+                            <Circle className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                            <span>
+                              {!tabVisible
+                                ? 'Paused · return to tab'
+                                : `Reading · ${readingRemainingSeconds}s left`}
+                            </span>
+                          </span>
+                        )
                       )}
                       <div className="flex items-center gap-1.5">
                         <button
@@ -1192,43 +1592,37 @@ export function CourseClassroomModal({
                           })()}
                         </div>
                       ) : (() => {
-                        const firstVaultVideo = vaultFiles.find((f) => f.kind === 'video' && Boolean(f.url));
-                        const firstVaultPlayable =
-                          firstVaultVideo || vaultFiles.find((f) => f.kind !== 'zip' && Boolean(f.url));
-                        const fallbackVaultItem =
-                          !activeLesson.mediaUrl && safeIndex === 0 ? firstVaultPlayable : undefined;
-                        const stageMediaUrl = activeLesson.mediaUrl || fallbackVaultItem?.url || '';
-                        const stageFilename = activeLesson.filename || fallbackVaultItem?.displayName || '';
+                        const { stageMediaUrl, stageFilename, stageType } = activeStageInfo;
                         if (!stageMediaUrl) return null;
-
-                        const explicitKind = detectExplicitMediaKind(stageFilename, stageMediaUrl);
-                        const stageType: LessonContentType =
-                          fallbackVaultItem?.kind === 'video' || explicitKind === 'video' || activeLesson.contentType === 'video'
-                            ? 'video'
-                            : fallbackVaultItem?.kind === 'audio' || explicitKind === 'audio' || activeLesson.contentType === 'audio'
-                            ? 'audio'
-                            : fallbackVaultItem?.kind === 'pdf' || explicitKind === 'document' || activeLesson.contentType === 'document'
-                            ? 'document'
-                            : fallbackVaultItem?.kind === 'image' || explicitKind === 'image' || activeLesson.contentType === 'image'
-                            ? 'image'
-                            : 'article';
 
                         if (stageType === 'video') {
                           return (
                             <ProtectedVideoPlayer
+                              key={activeLesson.id}
                               src={stageMediaUrl}
                               altSrc={activeLesson.altMediaUrl}
                               poster={course.thumbnailUrl || GENERATED_IMAGES.designCraft}
                               title={`Lesson ${activeLesson.order}: ${activeLesson.title}`}
                               viewerLabel={viewerLabel}
+                              preventSkipAhead={canTrackCompletion && !isActiveLessonCompleted}
+                              initialWatchedRanges={initialActiveWatch?.ranges}
+                              initialResumeTime={initialActiveWatch?.lastPosition || 0}
+                              onWatchProgress={(snap) => handleMediaWatchProgress(activeLesson.id, snap)}
+                              onVerifiedComplete={() => void handleVerifiedLessonComplete(activeLesson)}
                             />
                           );
                         }
                         if (stageType === 'audio') {
                           return (
                             <ProtectedAudioPlayer
+                              key={activeLesson.id}
                               src={stageMediaUrl}
                               title={`Lesson ${activeLesson.order}: ${activeLesson.title}`}
+                              preventSkipAhead={canTrackCompletion && !isActiveLessonCompleted}
+                              initialWatchedRanges={initialActiveWatch?.ranges}
+                              initialResumeTime={initialActiveWatch?.lastPosition || 0}
+                              onWatchProgress={(snap) => handleMediaWatchProgress(activeLesson.id, snap)}
+                              onVerifiedComplete={() => void handleVerifiedLessonComplete(activeLesson)}
                             />
                           );
                         }
@@ -1412,6 +1806,11 @@ export function CourseClassroomModal({
                     const unlocked =
                       !lesson.lockedPlaceholder && (canAccessAll || lesson.isFreePreview);
                     const isDone = completedSet.has(lesson.id);
+                    const rowWatch = lessonWatchMap[lesson.id];
+                    const rowPct =
+                      !isDone && rowWatch && rowWatch.duration > 0
+                        ? Math.min(99, Math.round(computeWatchedRatio(rowWatch.ranges, rowWatch.duration) * 100))
+                        : 0;
                     return (
                       <button
                         key={lesson.id}
@@ -1456,7 +1855,7 @@ export function CourseClassroomModal({
                                 <Circle className="h-3.5 w-3.5 shrink-0 text-[var(--lg-border)]" />
                               )
                             ) : (
-                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--brand-mint-ink)]" />
+                              <Play className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                             )}
                           </div>
                           <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
@@ -1466,6 +1865,14 @@ export function CourseClassroomModal({
                               <>
                                 <span aria-hidden="true">·</span>
                                 <span>{lesson.durationLabel}</span>
+                              </>
+                            )}
+                            {canTrackCompletion && rowPct > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono-tabular font-medium text-[var(--brand-mint-ink)]">
+                                  {rowPct}%
+                                </span>
                               </>
                             )}
                             {lesson.isFreePreview && !canAccessAll && (
@@ -1522,7 +1929,7 @@ export function CourseClassroomModal({
                     </p>
                   ) : (
                     <p className="mt-1.5 leading-relaxed text-[var(--text-umber)]">
-                      Complete all {lessons.length} {lessons.length === 1 ? 'lesson' : 'lessons'} to generate your PDF certificate.
+                      Watch and complete all {lessons.length} full {lessons.length === 1 ? 'lesson' : 'lessons'} to generate your PDF certificate.
                     </p>
                   )}
                 </div>

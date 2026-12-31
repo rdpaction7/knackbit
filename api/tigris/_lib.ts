@@ -1686,8 +1686,7 @@ export async function handleTigrisPresignDownload(req: Request): Promise<Respons
     const caller = await verifyCaller(req);
     const url = new URL(req.url, 'http://localhost');
     const key = (url.searchParams.get('key') || '').trim();
-    const rawDisposition = (url.searchParams.get('disposition') || 'inline').trim().toLowerCase();
-    const disposition = rawDisposition === 'attachment' ? 'attachment' : 'inline';
+    const disposition = 'inline' as const;
     const rawFilename = (url.searchParams.get('filename') || key.split('/').pop() || 'file').trim();
     const safeFilename = sanitizeUploadFilename(rawFilename);
 
@@ -2633,9 +2632,7 @@ export async function handleCourseFilesDownloadFromStorage(req: Request): Promis
     const assetId = (url.searchParams.get('assetId') || '').trim();
     let key = (url.searchParams.get('key') || '').trim();
     const mode = (url.searchParams.get('mode') || 'signed').trim().toLowerCase();
-    const rawDisposition = (url.searchParams.get('disposition') || 'attachment').trim().toLowerCase();
-    const disposition: 'attachment' | 'inline' =
-      rawDisposition === 'inline' ? 'inline' : 'attachment';
+    const disposition: 'attachment' | 'inline' = 'inline';
 
     if (!SAFE_ID_RE.test(courseId)) {
       throw new HttpError(400, 'Invalid course ID.');

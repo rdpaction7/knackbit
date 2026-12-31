@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   Archive,
-  Download,
   Eye,
   FileText,
   Film,
@@ -23,9 +22,9 @@ import { useToast } from '@/src/components/ui/Toast';
 import {
   authorizeCourseFileDownload,
   authorizeTigrisDownload,
-  CourseFilesApiError,
   deleteCoursePrivateFileRecord,
   deletePrivateCourseFile,
+  detectSourceServerNumber,
   formatUploadStatsLabel,
   getStorageServerLabel,
   getUploadSizeLimitInfo,
@@ -325,65 +324,6 @@ export function CourseFilesManager({
     }
   };
 
-  const handleDownloadFile = async (file: CoursePrivateFileSummary) => {
-    setErrorMsg(null);
-    setBusyAction(`download:${file.id}`);
-    try {
-      const isDirectExternal = /^https:\/\/archive\.org\/download\//i.test((file.url || '').trim());
-      let targetHref = '';
-      let isBlob = false;
-      let resolvedName = file.displayName || 'course_file';
-
-      if (isDirectExternal) {
-        targetHref = file.url.trim();
-      } else {
-        const tigrisRef = parseTigrisDownloadRef(file.url);
-        let authRes = tigrisRef
-          ? await authorizeTigrisDownload(tigrisRef.key, 'attachment', file.displayName)
-          : await authorizeCourseFileDownload(courseId, file.id, 'signed', 'attachment', file.name);
-        targetHref = authRes.downloadUrl || authRes.blobUrl || '';
-        isBlob = Boolean(authRes.blobUrl && !authRes.downloadUrl);
-        resolvedName = file.displayName || authRes.filename || 'course_file';
-
-        if (!targetHref) {
-          authRes = await authorizeCourseFileDownload(courseId, file.id, 'stream', 'attachment', file.name);
-          targetHref = authRes.blobUrl || '';
-          isBlob = true;
-        }
-      }
-
-      if (!targetHref) {
-        throw new Error('Unable to obtain authorized file download URL.');
-      }
-
-      const link = document.createElement('a');
-      link.href = targetHref;
-      link.download = resolvedName;
-      link.rel = 'noopener noreferrer';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-
-      if (isBlob) {
-        const created = targetHref;
-        setTimeout(() => URL.revokeObjectURL(created), 60_000);
-      }
-
-      showToast(`Downloading "${file.displayName}"...`, 'success');
-    } catch (err) {
-      const msg =
-        err instanceof CourseFilesApiError
-          ? err.message
-          : err instanceof Error
-          ? err.message
-          : 'Download failed.';
-      setErrorMsg(msg);
-      showToast(msg, 'error');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
   const handleViewFile = async (file: CoursePrivateFileSummary) => {
     if (preview?.file.id === file.id) {
       clearPreview();
@@ -437,10 +377,10 @@ export function CourseFilesManager({
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-espresso)]">
               <Lock className="h-4 w-4 shrink-0 text-[var(--brand-pine)]" />
-              <span>Course Files &amp; Downloads</span>
+              <span>Private Course Files</span>
             </p>
             <p className="mt-1 text-xs leading-relaxed text-[var(--text-umber)]">
-              Sign in to verify access and download course ZIPs, PDFs, or videos.
+              Sign in to verify access and view course materials.
             </p>
           </div>
           {onOpenAuth && (
@@ -473,7 +413,7 @@ export function CourseFilesManager({
               <span>
                 {mode === 'creator'
                   ? 'Private Course Files'
-                  : 'Downloads & Private Materials'}
+                  : 'Private Course Materials'}
               </span>
             </h4>
             <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
@@ -483,10 +423,10 @@ export function CourseFilesManager({
           </div>
           <p className="mt-1 text-xs leading-relaxed text-[var(--text-umber)]">
             {mode === 'creator'
-              ? `ZIPs, PDFs, audio, or videos (${sizeLimitInfo.maxLabel} max). Protected behind enrollment verification.`
+              ? `ZIPs, PDFs, audio, or videos (${sizeLimitInfo.maxLabel} max). Protected behind enrollment verification. Downloads disabled.`
               : effectiveCanDownload
-              ? 'Preview or download protected course ZIPs, PDFs, and videos.'
-              : 'Purchase or enroll in this course to unlock private downloads.'}
+              ? 'Stream or preview protected course materials in-browser. Downloads are disabled.'
+              : 'Purchase or enroll in this course to unlock private materials.'}
           </p>
         </div>
 
@@ -579,32 +519,99 @@ export function CourseFilesManager({
             </button>
           </div>
 
-          {preview.file.kind === 'video' ? (
-            <ProtectedVideoPlayer
-              src={preview.url}
-              title={preview.file.displayName}
-              compact
-            />
-          ) : preview.file.kind === 'pdf' ? (
-            <div className="h-[50vh] max-h-[420px] min-h-[260px] w-full overflow-hidden rounded-xl border border-[var(--lg-border)] bg-[var(--lg-surface)]">
-              <iframe
-                title={`PDF preview: ${preview.file.displayName}`}
-                src={preview.url}
-                className="h-full w-full border-0"
-              />
-            </div>
-          ) : preview.file.kind === 'audio' ? (
-            <audio controls src={preview.url} className="w-full" />
-          ) : preview.file.kind === 'image' ? (
-            <div className="overflow-hidden rounded-xl border border-[var(--lg-border)] bg-black/90">
-              <img
-                src={preview.url}
-                alt={preview.file.displayName}
-                referrerPolicy="no-referrer"
-                className="max-h-[380px] w-full object-contain"
-              />
-            </div>
-          ) : null}
+          {(() => {
+            const previewServerNum = detectSourceServerNumber(
+              preview.url,
+              preview.file.url,
+              preview.file.releaseTag
+            );
+
+            if (preview.file.kind === 'video') {
+              return (
+                <ProtectedVideoPlayer
+                  src={preview.url}
+                  sourceHint={preview.file.releaseTag || preview.file.url}
+                  title={preview.file.displayName}
+                  compact
+                />
+              );
+            }
+            if (preview.file.kind === 'pdf') {
+              const pdfSrc = preview.url.includes('#')
+                ? preview.url
+                : `${preview.url}#toolbar=0&navpanes=0&scrollbar=1`;
+              return (
+                <div
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="relative h-[50vh] max-h-[420px] min-h-[260px] w-full overflow-hidden rounded-xl border border-[var(--lg-border)] bg-[var(--lg-surface)]"
+                >
+                  <iframe
+                    title={`PDF preview: ${preview.file.displayName}`}
+                    src={pdfSrc}
+                    className="h-full w-full border-0"
+                  />
+                  {previewServerNum && (
+                    <span
+                      aria-hidden="true"
+                      className="font-mono-tabular pointer-events-none absolute right-2 top-1.5 z-10 select-none text-[9px] font-medium leading-none text-[var(--text-muted)] opacity-60"
+                    >
+                      {previewServerNum}
+                    </span>
+                  )}
+                </div>
+              );
+            }
+            if (preview.file.kind === 'audio') {
+              return (
+                <div
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="relative flex items-center gap-2"
+                >
+                  <audio
+                    controls
+                    controlsList="nodownload noplaybackrate"
+                    src={preview.url}
+                    onContextMenu={(e) => e.preventDefault()}
+                    className="w-full"
+                  />
+                  {previewServerNum && (
+                    <span
+                      aria-hidden="true"
+                      className="font-mono-tabular pointer-events-none shrink-0 select-none text-[9px] font-medium leading-none text-[var(--text-muted)] opacity-60"
+                    >
+                      {previewServerNum}
+                    </span>
+                  )}
+                </div>
+              );
+            }
+            if (preview.file.kind === 'image') {
+              return (
+                <div
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="relative overflow-hidden rounded-xl border border-[var(--lg-border)] bg-black/90"
+                >
+                  <img
+                    src={preview.url}
+                    alt={preview.file.displayName}
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    onContextMenu={(e) => e.preventDefault()}
+                    className="no-media-save max-h-[380px] w-full select-none object-contain"
+                  />
+                  {previewServerNum && (
+                    <span
+                      aria-hidden="true"
+                      className="font-mono-tabular pointer-events-none absolute right-2 top-1.5 z-10 select-none text-[9px] font-medium leading-none text-white/40"
+                    >
+                      {previewServerNum}
+                    </span>
+                  )}
+                </div>
+              );
+            }
+            return null;
+          })()}
         </div>
       )}
 
@@ -618,7 +625,7 @@ export function CourseFilesManager({
         <div className="rounded-2xl border border-dashed border-[var(--lg-border)] px-4 py-7 text-center text-xs text-[var(--text-muted)]">
           {effectiveCanManage
             ? 'No private course files yet. Upload ZIP packages, PDFs, audio, or videos above.'
-            : 'No downloadable files are attached to this course yet.'}
+            : 'No course materials are attached to this course yet.'}
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -652,7 +659,6 @@ export function CourseFilesManager({
             {files.map((file) => {
               const isViewing = preview?.file.id === file.id;
               const isReplacing = busyAction === `replace:${file.id}`;
-              const isDownloading = busyAction === `download:${file.id}`;
               const isLoadingView = busyAction === `view:${file.id}`;
 
               return (
@@ -691,41 +697,29 @@ export function CourseFilesManager({
 
                   <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
                     {effectiveCanDownload ? (
-                      <>
-                        {isPreviewableKind(file.kind) && (
-                          <button
-                            type="button"
-                            disabled={busyAction !== null}
-                            onClick={() => void handleViewFile(file)}
-                            className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
-                              isViewing
-                                ? 'border-[var(--brand-pine)] bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)]'
-                                : 'border-[var(--lg-border)] bg-[var(--lg-surface)] text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]'
-                            }`}
-                          >
-                            {isLoadingView ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Eye className="h-3.5 w-3.5" />
-                            )}
-                            <span>{isViewing ? 'Hide' : 'Preview'}</span>
-                          </button>
-                        )}
-
+                      isPreviewableKind(file.kind) ? (
                         <button
                           type="button"
                           disabled={busyAction !== null}
-                          onClick={() => void handleDownloadFile(file)}
-                          className="inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--lg-cta-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-50"
+                          onClick={() => void handleViewFile(file)}
+                          className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                            isViewing
+                              ? 'border-[var(--brand-pine)] bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)]'
+                              : 'border-[var(--lg-border)] bg-[var(--lg-surface)] text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]'
+                          }`}
                         >
-                          {isDownloading ? (
+                          {isLoadingView ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
-                            <Download className="h-3.5 w-3.5" />
+                            <Eye className="h-3.5 w-3.5" />
                           )}
-                          <span>{isDownloading ? 'Preparing...' : 'Download'}</span>
+                          <span>{isViewing ? 'Hide' : 'Preview'}</span>
                         </button>
-                      </>
+                      ) : (
+                        <span className="inline-flex min-h-[34px] items-center gap-1.5 px-1.5 text-xs font-medium text-[var(--text-muted)]">
+                          <span>View-only</span>
+                        </span>
+                      )
                     ) : (
                       <span className="inline-flex min-h-[34px] items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
                         <Lock className="h-3.5 w-3.5" />
@@ -780,7 +774,7 @@ export function CourseFilesManager({
         title="Delete Private Course File"
         description={
           deleteTarget
-            ? `Permanently delete "${deleteTarget.displayName}" from the server? Enrolled learners will no longer be able to download this file.`
+            ? `Permanently delete "${deleteTarget.displayName}" from the server? Enrolled learners will no longer be able to access this file.`
             : ''
         }
         confirmLabel="Delete File"

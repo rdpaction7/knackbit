@@ -1333,22 +1333,52 @@ export async function deleteCoursePrivateFileRecord(
   }
 }
 
+export function detectSourceServerNumber(
+  activeUrl?: string,
+  rawUrl?: string,
+  releaseTagOrProvider?: string
+): '1' | '2' | null {
+  const tag = (releaseTagOrProvider || '').trim().toLowerCase();
+  if (tag === 'archive' || tag === 'server 1' || tag.includes('archive') || tag === 'ia') {
+    return '1';
+  }
+  const candidates = [activeUrl, rawUrl]
+    .map((u) => (u || '').trim().toLowerCase())
+    .filter(Boolean);
+  for (const u of candidates) {
+    if (
+      u.includes('archive.org') ||
+      u.includes('/f?t=') ||
+      u.includes('.workers.dev/') ||
+      /\/ia_[^/?&#]+/i.test(u) ||
+      /key=[^&]*%2fia_/i.test(u)
+    ) {
+      return '1';
+    }
+  }
+  if (tag === 'server' || tag === 'b2' || tag === 'staged' || tag === 'server 2') {
+    return '2';
+  }
+  for (const u of candidates) {
+    if (
+      u.includes('backblazeb2.com') ||
+      u.includes('cdn.luffi.tech') ||
+      u.includes('/api/tigris/') ||
+      u.includes('/api/course-files/')
+    ) {
+      return '2';
+    }
+  }
+  return null;
+}
+
 export function getStorageServerLabel(
   releaseTagOrProvider?: string,
   url?: string
 ): 'Server 1' | 'Server 2' {
-  const tag = (releaseTagOrProvider || '').trim().toLowerCase();
-  const rawUrl = (url || '').trim().toLowerCase();
-  if (
-    tag === 'archive' ||
-    tag === 'server 1' ||
-    tag.includes('archive') ||
-    rawUrl.includes('/f?t=') ||
-    rawUrl.includes('archive.org')
-  ) {
-    return 'Server 1';
-  }
-  return 'Server 2';
+  return detectSourceServerNumber(url, undefined, releaseTagOrProvider) === '1'
+    ? 'Server 1'
+    : 'Server 2';
 }
 
 export function subscribeToCoursePrivateFiles(
