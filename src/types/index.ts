@@ -705,6 +705,8 @@ export interface AvailabilityBooking {
 // Study Groups & Topic Circles
 // ---------------------------------------------------------------------------
 
+export type StudyGroupInvitePolicy = 'anyone' | 'owner_only' | 'disabled';
+
 export interface StudyGroup {
   id: string;
   slug: string;
@@ -718,6 +720,7 @@ export interface StudyGroup {
   lastMessage: string;
   lastSenderName: string;
   inviteCode?: string;
+  invitePolicy?: StudyGroupInvitePolicy;
   active: boolean;
   createdAt: unknown;
   updatedAt: unknown;

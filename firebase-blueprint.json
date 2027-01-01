@@ -906,6 +906,7 @@
         "lastMessage": { "type": "string", "maxLength": 240 },
         "lastSenderName": { "type": "string", "maxLength": 80 },
         "inviteCode": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invitePolicy": { "type": "string", "enum": ["anyone", "owner_only", "disabled"] },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

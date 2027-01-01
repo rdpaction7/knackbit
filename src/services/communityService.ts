@@ -33,6 +33,7 @@ import type {
   SkillBounty,
   StudyGroup,
   StudyGroupInvite,
+  StudyGroupInvitePolicy,
   StudyGroupMember,
   StudyGroupMessage,
   UserStudyGroupRef,
@@ -924,6 +925,7 @@ export async function createStudyGroup(params: {
       lastMessage: '',
       lastSenderName: '',
       inviteCode,
+      invitePolicy: 'anyone' as StudyGroupInvitePolicy,
       active: true,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -991,6 +993,7 @@ export async function rotateStudyGroupInvite(group: StudyGroup): Promise<string>
         });
       }
     }
+    const shouldBeActive = (group.invitePolicy || 'anyone') !== 'disabled';
     batch.set(newInviteRef, {
       inviteCode: newCode,
       groupId: group.id,
@@ -999,7 +1002,7 @@ export async function rotateStudyGroupInvite(group: StudyGroup): Promise<string>
       description: clamp(group.description, 400),
       creatorId: group.creatorId,
       creatorName: clamp(group.creatorName, 80) || 'Member',
-      active: true,
+      active: shouldBeActive,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1009,6 +1012,84 @@ export async function rotateStudyGroupInvite(group: StudyGroup): Promise<string>
     });
     await batch.commit();
     return newCode;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `studyGroups/${group.id}`);
+  }
+}
+
+export async function updateStudyGroupInvitePolicy(params: {
+  group: StudyGroup;
+  policy: StudyGroupInvitePolicy;
+}): Promise<{ policy: StudyGroupInvitePolicy; inviteCode: string }> {
+  const firestore = requireDb();
+  const { group, policy } = params;
+  const groupRef = doc(firestore, 'studyGroups', group.id);
+  const currentCode =
+    group.inviteCode && INVITE_CODE_RE.test(group.inviteCode) ? group.inviteCode : '';
+
+  try {
+    const batch = writeBatch(firestore);
+    let activeCode = currentCode;
+
+    if (policy === 'disabled') {
+      if (currentCode) {
+        const inviteRef = doc(firestore, 'studyGroupInvites', currentCode);
+        const inviteSnap = await getDoc(inviteRef).catch(() => null);
+        if (inviteSnap?.exists()) {
+          batch.update(inviteRef, {
+            active: false,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      batch.update(groupRef, {
+        invitePolicy: 'disabled',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      let updatedExisting = false;
+      if (currentCode) {
+        const inviteRef = doc(firestore, 'studyGroupInvites', currentCode);
+        const inviteSnap = await getDoc(inviteRef).catch(() => null);
+        if (inviteSnap?.exists()) {
+          batch.update(inviteRef, {
+            active: true,
+            updatedAt: serverTimestamp(),
+          });
+          updatedExisting = true;
+        }
+      }
+
+      if (!updatedExisting) {
+        activeCode = generateInviteCode();
+        const newInviteRef = doc(firestore, 'studyGroupInvites', activeCode);
+        batch.set(newInviteRef, {
+          inviteCode: activeCode,
+          groupId: group.id,
+          groupName: clamp(group.name, 80),
+          topic: clamp(group.topic, 60) || 'General',
+          description: clamp(group.description, 400),
+          creatorId: group.creatorId,
+          creatorName: clamp(group.creatorName, 80) || 'Member',
+          active: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(groupRef, {
+          invitePolicy: policy,
+          inviteCode: activeCode,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.update(groupRef, {
+          invitePolicy: policy,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+    return { policy, inviteCode: activeCode };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `studyGroups/${group.id}`);
   }

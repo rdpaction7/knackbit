@@ -10,6 +10,7 @@ import {
   LogOut,
   RefreshCw,
   Send,
+  Settings,
   Sparkles,
   Trash2,
   Users,
@@ -33,8 +34,14 @@ import {
   rotateStudyGroupInvite,
   sendStudyGroupMessage,
   subscribeToStudyGroupMessages,
+  updateStudyGroupInvitePolicy,
 } from '@/src/services/communityService';
-import type { StudyGroup, StudyGroupMember, StudyGroupMessage } from '@/src/types';
+import type {
+  StudyGroup,
+  StudyGroupInvitePolicy,
+  StudyGroupMember,
+  StudyGroupMessage,
+} from '@/src/types';
 
 function formatMessageTime(ts: unknown): string {
   if (!ts) return '';
@@ -96,9 +103,14 @@ export function StudyGroupRoom({
   const [aiThinkingGroupId, setAiThinkingGroupId] = useState<string | null>(null);
   const [showMembers, setShowMembers] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [rotatingInvite, setRotatingInvite] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState<StudyGroupInvitePolicy | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [localInviteCode, setLocalInviteCode] = useState(group.inviteCode || '');
+  const [localInvitePolicy, setLocalInvitePolicy] = useState<StudyGroupInvitePolicy>(
+    group.invitePolicy || 'anyone'
+  );
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLInputElement | null>(null);
@@ -115,8 +127,13 @@ export function StudyGroupRoom({
   }, [group.id, group.inviteCode]);
 
   useEffect(() => {
+    setLocalInvitePolicy(group.invitePolicy || 'anyone');
+  }, [group.id, group.invitePolicy]);
+
+  useEffect(() => {
     setShowMembers(false);
     setShowInvite(false);
+    setShowSettings(false);
     setCopiedInvite(false);
     setDraft('');
   }, [group.id]);
@@ -196,6 +213,45 @@ export function StudyGroupRoom({
       showToast(err instanceof Error ? err.message : 'Unable to update invite link.', 'error');
     } finally {
       setRotatingInvite(false);
+    }
+  };
+
+  const handleChangeInvitePolicy = async (policy: StudyGroupInvitePolicy) => {
+    if (!user || user.uid !== group.creatorId || savingPolicy || policy === localInvitePolicy) {
+      return;
+    }
+    const previousPolicy = localInvitePolicy;
+    setLocalInvitePolicy(policy);
+    setSavingPolicy(policy);
+    try {
+      const res = await updateStudyGroupInvitePolicy({
+        group: {
+          ...group,
+          inviteCode: localInviteCode || group.inviteCode,
+          invitePolicy: previousPolicy,
+        },
+        policy,
+      });
+      setLocalInvitePolicy(res.policy);
+      if (res.inviteCode) {
+        setLocalInviteCode(res.inviteCode);
+      }
+      if (res.policy === 'disabled') {
+        setShowInvite(false);
+      }
+      await onGroupUpdated?.(group.id);
+      const toastMsg =
+        res.policy === 'anyone'
+          ? 'Anyone in the circle can now invite others.'
+          : res.policy === 'owner_only'
+          ? 'Only you can view and share the invite link now.'
+          : 'Invites disabled for this circle.';
+      showToast(toastMsg, 'success');
+    } catch (err) {
+      setLocalInvitePolicy(previousPolicy);
+      showToast(err instanceof Error ? err.message : 'Unable to update invite settings.', 'error');
+    } finally {
+      setSavingPolicy(null);
     }
   };
 
@@ -307,7 +363,38 @@ export function StudyGroupRoom({
 
   const isGroupOwner = Boolean(user && user.uid === group.creatorId);
   const canAccessRoom = Boolean(user && !isDemo && (membership || isAdmin));
+  const canShareInvite =
+    canAccessRoom &&
+    (localInvitePolicy === 'anyone' || (localInvitePolicy === 'owner_only' && isGroupOwner));
   const inviteUrl = localInviteCode ? buildStudyGroupInviteUrl(localInviteCode) : '';
+  const policyBadgeLabel =
+    localInvitePolicy === 'disabled'
+      ? 'Invites disabled'
+      : localInvitePolicy === 'owner_only'
+      ? 'Owner-only invite'
+      : 'Invite-only';
+
+  const invitePolicyOptions: Array<{
+    value: StudyGroupInvitePolicy;
+    label: string;
+    description: string;
+  }> = [
+    {
+      value: 'anyone',
+      label: 'Anyone can invite',
+      description: 'All members can view and share the invite link.',
+    },
+    {
+      value: 'owner_only',
+      label: 'Owner only invite',
+      description: 'Only you can view, copy, or reset the invite link.',
+    },
+    {
+      value: 'disabled',
+      label: 'Disable invites',
+      description: 'Pause the invite link so nobody new can join.',
+    },
+  ];
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -330,21 +417,22 @@ export function StudyGroupRoom({
           <div className="min-w-0">
             <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-[var(--text-espresso)] sm:text-base">
               <span className="truncate">{group.name}</span>
-              <Lock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" aria-label="Invite-only" />
+              <Lock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" aria-label={policyBadgeLabel} />
             </h3>
             <p className="truncate text-[11px] text-[var(--text-muted)]">
-              {group.topic} · Invite-only · <span className="font-mono-tabular">{group.membersCount}</span> members
+              {group.topic} · {policyBadgeLabel} · <span className="font-mono-tabular">{group.membersCount}</span> members
             </p>
           </div>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          {canAccessRoom && (
+          {canShareInvite && (
             <button
               type="button"
               onClick={() => {
                 setShowInvite((v) => !v);
                 setShowMembers(false);
+                setShowSettings(false);
               }}
               className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                 showInvite
@@ -362,8 +450,13 @@ export function StudyGroupRoom({
               onClick={() => {
                 setShowMembers((v) => !v);
                 setShowInvite(false);
+                setShowSettings(false);
               }}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--lg-border)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                showMembers
+                  ? 'border-[var(--brand-mint)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
+                  : 'border-[var(--lg-border)] text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]'
+              }`}
             >
               <Users className="h-3.5 w-3.5" />
               <span>Members</span>
@@ -380,6 +473,26 @@ export function StudyGroupRoom({
               <span>Leave</span>
             </button>
           )}
+          {isGroupOwner && (
+            <button
+              type="button"
+              aria-label="Circle invite settings"
+              title="Circle settings"
+              aria-expanded={showSettings}
+              onClick={() => {
+                setShowSettings((v) => !v);
+                setShowInvite(false);
+                setShowMembers(false);
+              }}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                showSettings
+                  ? 'border-[var(--brand-mint)] bg-[var(--lg-surface-subtle)] text-[var(--brand-mint-ink)]'
+                  : 'border-[var(--lg-border)] text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]'
+              }`}
+            >
+              <Settings className="h-3.5 w-3.5" />
+            </button>
+          )}
           {(isAdmin || isGroupOwner) && (
             <button
               type="button"
@@ -393,8 +506,63 @@ export function StudyGroupRoom({
         </div>
       </div>
 
+      {/* Owner-only Circle Settings Drawer */}
+      {showSettings && isGroupOwner && (
+        <div className="shrink-0 border-b border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-3 sm:px-5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-[var(--text-espresso)]">
+                Invite permissions
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Choose who can invite new members to #{group.name}.
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close settings"
+              onClick={() => setShowSettings(false)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--text-muted)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
+            {invitePolicyOptions.map((option) => {
+              const isSelected = localInvitePolicy === option.value;
+              const isSaving = savingPolicy === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  disabled={savingPolicy !== null}
+                  onClick={() => void handleChangeInvitePolicy(option.value)}
+                  className={`flex flex-col items-start rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-60 ${
+                    isSelected
+                      ? 'border-[var(--brand-mint)] bg-[var(--lg-surface)]'
+                      : 'border-[var(--lg-border)] bg-transparent hover:bg-[var(--lg-surface-hover)]'
+                  }`}
+                >
+                  <span className="flex w-full items-center justify-between gap-1.5 text-xs font-medium text-[var(--text-espresso)]">
+                    <span>{option.label}</span>
+                    {isSaving ? (
+                      <RefreshCw className="h-3 w-3 shrink-0 animate-spin text-[var(--brand-mint-ink)]" />
+                    ) : isSelected ? (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-[var(--brand-mint-ink)]" />
+                    ) : null}
+                  </span>
+                  <span className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
+                    {option.description}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Invite Link Drawer */}
-      {showInvite && canAccessRoom && (
+      {showInvite && canShareInvite && (
         <div className="shrink-0 border-b border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-3 sm:px-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-medium text-[var(--text-espresso)]">
@@ -439,7 +607,9 @@ export function StudyGroupRoom({
             </p>
           )}
           <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-            Only people with this active link can view and join #{group.name}. Resetting revokes the old link immediately.
+            {localInvitePolicy === 'owner_only'
+              ? `Owner-only mode is on. Only you can view this link, and anyone you share it with can join #${group.name}.`
+              : `Only people with this active link can view and join #${group.name}. Resetting revokes the old link immediately.`}
           </p>
         </div>
       )}
@@ -501,7 +671,8 @@ export function StudyGroupRoom({
             </div>
             {messages.length === 0 ? (
               <p className="py-10 text-center text-sm text-[var(--text-muted)]">
-                Say hello and kick off the conversation in #{group.name}. Share the invite link above to bring others in.
+                Say hello and kick off the conversation in #{group.name}.
+                {canShareInvite ? ' Share the invite link above to bring others in.' : ''}
               </p>
             ) : (
               messages.map((msg) => {

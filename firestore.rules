@@ -1399,7 +1399,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'slug', 'name', 'topic', 'description', 'creatorId', 'creatorName',
           'membersCount', 'messagesCount', 'lastMessage', 'lastSenderName',
-          'inviteCode', 'active', 'createdAt', 'updatedAt'
+          'inviteCode', 'invitePolicy', 'active', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 60 && data.slug.matches('^[a-z0-9\\-]+$') &&
@@ -1413,6 +1413,7 @@ service cloud.firestore {
         data.lastMessage is string && data.lastMessage.size() <= 240 &&
         data.lastSenderName is string && data.lastSenderName.size() <= 80 &&
         (!('inviteCode' in data.keys()) || isValidInviteCode(data.inviteCode)) &&
+        data.get('invitePolicy', 'anyone') in ['anyone', 'owner_only', 'disabled'] &&
         data.active is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -1472,6 +1473,47 @@ service cloud.firestore {
         (!('aiModel' in data.keys()) || (data.aiModel is string && data.aiModel.size() <= 64)) &&
         (!('replyToSender' in data.keys()) || (data.replyToSender is string && data.replyToSender.size() <= 80)) &&
         data.createdAt is timestamp;
+    }
+
+    function isStudyGroupMemberMutation(groupId) {
+      let mPath = /databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid);
+      return isNotSuspended() &&
+        existing().active == true && (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['membersCount', 'updatedAt']) &&
+            (
+              (
+                incoming().membersCount == existing().membersCount + 1 &&
+                !exists(mPath) &&
+                existsAfter(mPath)
+              ) ||
+              (
+                incoming().membersCount == existing().membersCount - 1 &&
+                incoming().membersCount >= 0 &&
+                exists(mPath) &&
+                !existsAfter(mPath)
+              )
+            )
+          ) ||
+          (
+            exists(mPath) &&
+            incoming().messagesCount == existing().messagesCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'messagesCount', 'lastMessage', 'lastSenderName', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    function canJoinStudyGroupViaInvite(groupId, data) {
+      let invPath = /databases/$(database)/documents/studyGroupInvites/$(data.inviteCode);
+      let grpPath = /databases/$(database)/documents/studyGroups/$(groupId);
+      return data.role == 'member' &&
+        'inviteCode' in data.keys() &&
+        exists(invPath) &&
+        get(invPath).data.groupId == groupId &&
+        get(invPath).data.active == true &&
+        get(grpPath).data.get('invitePolicy', 'anyone') != 'disabled';
     }
 
     // -------------------------------------------------------------------------
@@ -3563,36 +3605,10 @@ service cloud.firestore {
             incoming().membersCount == existing().membersCount &&
             incoming().messagesCount == existing().messagesCount &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'topic', 'description', 'inviteCode', 'active', 'updatedAt'
+              'name', 'topic', 'description', 'inviteCode', 'invitePolicy', 'active', 'updatedAt'
             ])
           ) ||
-          (
-            isNotSuspended() &&
-            existing().active == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['membersCount', 'updatedAt']) &&
-            (
-              (
-                incoming().membersCount == existing().membersCount + 1 &&
-                !exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid)) &&
-                existsAfter(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
-              ) ||
-              (
-                incoming().membersCount == existing().membersCount - 1 &&
-                incoming().membersCount >= 0 &&
-                exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid)) &&
-                !existsAfter(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
-              )
-            )
-          ) ||
-          (
-            isNotSuspended() &&
-            existing().active == true &&
-            exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid)) &&
-            incoming().messagesCount == existing().messagesCount + 1 &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'messagesCount', 'lastMessage', 'lastSenderName', 'updatedAt'
-            ])
-          )
+          isStudyGroupMemberMutation(groupId)
         );
       allow delete: if isValidId(groupId) && (isOwner(existing().creatorId) || isAdmin());
 
@@ -3622,13 +3638,7 @@ service cloud.firestore {
               incoming().role == 'owner' &&
               getAfter(/databases/$(database)/documents/studyGroups/$(groupId)).data.creatorId == request.auth.uid
             ) ||
-            (
-              incoming().role == 'member' &&
-              'inviteCode' in incoming().keys() &&
-              exists(/databases/$(database)/documents/studyGroupInvites/$(incoming().inviteCode)) &&
-              get(/databases/$(database)/documents/studyGroupInvites/$(incoming().inviteCode)).data.groupId == groupId &&
-              get(/databases/$(database)/documents/studyGroupInvites/$(incoming().inviteCode)).data.active == true
-            )
+            canJoinStudyGroupViaInvite(groupId, incoming())
           );
         allow update: if false;
         allow delete: if isValidId(groupId) && isValidId(memberId) && (
