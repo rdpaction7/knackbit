@@ -1,4 +1,5 @@
 import {
+  Timestamp,
   collection,
   deleteDoc,
   doc,
@@ -32,6 +33,8 @@ import type {
   MentorAvailability,
   SkillBounty,
   StudyGroup,
+  StudyGroupAuditFlag,
+  StudyGroupDailyAudit,
   StudyGroupInvite,
   StudyGroupInvitePolicy,
   StudyGroupMember,
@@ -64,13 +67,18 @@ function toMillis(ts: unknown): number {
     const parsed = Date.parse(ts);
     return Number.isNaN(parsed) ? 0 : parsed;
   }
-  if (typeof ts === 'object' && ts !== null && 'toMillis' in ts) {
-    const fn = (ts as { toMillis?: () => number }).toMillis;
-    if (typeof fn === 'function') return fn();
-  }
-  if (typeof ts === 'object' && ts !== null && 'seconds' in ts) {
-    const sec = (ts as { seconds?: number }).seconds;
-    if (typeof sec === 'number') return sec * 1000;
+  if (typeof ts === 'object' && ts !== null) {
+    const obj = ts as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') {
+      try {
+        return obj.toMillis();
+      } catch {
+        // fall through to seconds check
+      }
+    }
+    if (typeof obj.seconds === 'number') {
+      return obj.seconds * 1000;
+    }
   }
   return 0;
 }
@@ -956,8 +964,28 @@ export async function createStudyGroup(params: {
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
-    const snap = await getDoc(groupRef);
-    return snap.data() as StudyGroup;
+    const snap = await getDoc(groupRef).catch(() => null);
+    if (snap?.exists()) {
+      return snap.data() as StudyGroup;
+    }
+    return {
+      id,
+      slug,
+      name,
+      topic,
+      description,
+      creatorId: params.creatorId,
+      creatorName: cleanCreatorName,
+      membersCount: 1,
+      messagesCount: 0,
+      lastMessage: '',
+      lastSenderName: '',
+      inviteCode,
+      invitePolicy: 'anyone',
+      active: true,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `studyGroups/${id}`);
   }
@@ -1133,6 +1161,9 @@ export async function joinStudyGroupViaInvite(params: {
   const groupId = params.invite.groupId;
   const existingMem = await getStudyGroupMembership(groupId, params.userId);
   if (existingMem) {
+    if (existingMem.suspended) {
+      throw new Error('You have been suspended from this study circle.');
+    }
     // Ensure user index doc exists even if joined earlier
     const userGroupRef = doc(firestore, 'users', params.userId, 'studyGroups', groupId);
     const idxSnap = await getDoc(userGroupRef).catch(() => null);
@@ -1226,7 +1257,9 @@ export async function sendStudyGroupMessage(params: {
   text: string;
   isAi?: boolean;
   aiModel?: string;
+  replyToId?: string;
   replyToSender?: string;
+  replyToText?: string;
 }): Promise<void> {
   const firestore = requireDb();
   const cleanText = clamp(params.text, 1200);
@@ -1246,7 +1279,9 @@ export async function sendStudyGroupMessage(params: {
   };
   if (params.isAi) messageDoc.isAi = true;
   if (params.aiModel) messageDoc.aiModel = clamp(params.aiModel, 64);
+  if (params.replyToId) messageDoc.replyToId = clamp(params.replyToId, 128);
   if (params.replyToSender) messageDoc.replyToSender = clamp(params.replyToSender, 80);
+  if (params.replyToText) messageDoc.replyToText = clamp(params.replyToText, 240);
 
   try {
     await runTransaction(firestore, async (tx) => {
@@ -1426,6 +1461,191 @@ export async function askEduhelpAi(params: {
   params.onChunk?.(reply, model);
 
   return { reply, model };
+}
+
+export function getTodayAuditWindow(nowDate = new Date()): {
+  dateKey: string;
+  dayStartMs: number;
+  dayEndMs: number;
+} {
+  const year = nowDate.getFullYear();
+  const month = String(nowDate.getMonth() + 1).padStart(2, '0');
+  const day = String(nowDate.getDate()).padStart(2, '0');
+  const dateKey = `${year}-${month}-${day}`;
+  const start = new Date(year, nowDate.getMonth(), nowDate.getDate(), 0, 0, 0, 0).getTime();
+  const end = new Date(year, nowDate.getMonth(), nowDate.getDate(), 23, 59, 59, 999).getTime();
+  return { dateKey, dayStartMs: start, dayEndMs: end };
+}
+
+export async function getStudyGroupById(groupId: string): Promise<StudyGroup | null> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDoc(doc(firestore, 'studyGroups', groupId));
+    return snap.exists() ? (snap.data() as StudyGroup) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getStudyGroupDailyAudit(
+  groupId: string,
+  dateKey: string
+): Promise<StudyGroupDailyAudit | null> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDoc(doc(firestore, 'studyGroups', groupId, 'dailyAudits', dateKey));
+    return snap.exists() ? (snap.data() as StudyGroupDailyAudit) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function runStudyGroupDailyAudit(params: {
+  idToken: string;
+  groupId: string;
+}): Promise<StudyGroupDailyAudit> {
+  const firestore = requireDb();
+  const { dateKey, dayStartMs, dayEndMs } = getTodayAuditWindow();
+  const endpoint = resolveEduhelpEndpoint('/api/eduhelp');
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${params.idToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      mode: 'daily_audit',
+      groupId: params.groupId,
+      dateKey,
+      dayStartMs,
+      dayEndMs,
+    }),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    dateKey?: unknown;
+    checkedMessagesCount?: unknown;
+    summary?: unknown;
+    flaggedUsers?: unknown;
+    model?: unknown;
+    error?: unknown;
+  };
+
+  if (!response.ok) {
+    throw new Error(
+      typeof data.error === 'string' && data.error.trim()
+        ? data.error
+        : `Daily AI check failed (HTTP ${response.status}).`
+    );
+  }
+
+  const flaggedUsers: StudyGroupAuditFlag[] = Array.isArray(data.flaggedUsers)
+    ? data.flaggedUsers
+        .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
+        .slice(0, 50)
+        .map((f): StudyGroupAuditFlag => {
+          const severity: StudyGroupAuditFlag['severity'] =
+            f.severity === 'high' ? 'high' : f.severity === 'medium' ? 'medium' : 'low';
+          return {
+            userId: clamp(String(f.userId || ''), 128),
+            displayName: clamp(String(f.displayName || ''), 80) || 'Member',
+            severity,
+            reason: clamp(String(f.reason || ''), 240),
+            sampleMessages: Array.isArray(f.sampleMessages)
+              ? f.sampleMessages.map((s) => clamp(String(s || ''), 140)).filter(Boolean).slice(0, 3)
+              : [],
+          };
+        })
+        .filter((f) => Boolean(f.userId && f.reason))
+    : [];
+
+  const auditPayload = {
+    id: dateKey,
+    groupId: params.groupId,
+    dateKey,
+    checkedMessagesCount: Math.max(0, Number(data.checkedMessagesCount) || 0),
+    summary: clamp(String(data.summary || 'Today’s chat check complete.'), 600),
+    flaggedUsers,
+    model: clamp(String(data.model || 'gemma-4-26b-a4b-it'), 64) || 'none',
+    auditedAt: serverTimestamp(),
+  };
+
+  await setDoc(doc(firestore, 'studyGroups', params.groupId, 'dailyAudits', dateKey), auditPayload);
+
+  return {
+    ...auditPayload,
+    auditedAt: Date.now(),
+  };
+}
+
+export async function moderateStudyGroupMember(params: {
+  groupId: string;
+  memberId: string;
+  muteMinutes?: number | null;
+  suspended?: boolean;
+  reason?: string;
+}): Promise<void> {
+  const firestore = requireDb();
+  const memberRef = doc(firestore, 'studyGroups', params.groupId, 'members', params.memberId);
+  const updates: Record<string, unknown> = {
+    moderatedAt: serverTimestamp(),
+  };
+
+  if (params.muteMinutes !== undefined) {
+    updates.mutedUntil =
+      params.muteMinutes && params.muteMinutes > 0
+        ? Timestamp.fromMillis(Date.now() + params.muteMinutes * 60_000)
+        : null;
+  }
+  if (typeof params.suspended === 'boolean') {
+    updates.suspended = params.suspended;
+  }
+  if (params.reason !== undefined) {
+    updates.moderationReason = clamp(params.reason, 240);
+  }
+
+  try {
+    await updateDoc(memberRef, updates);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `studyGroups/${params.groupId}/members/${params.memberId}`
+    );
+  }
+}
+
+export async function adminModerateStudyGroupChat(params: {
+  groupId: string;
+  chatDisabled?: boolean;
+  muteMinutes?: number | null;
+  note?: string;
+}): Promise<void> {
+  const firestore = requireDb();
+  const groupRef = doc(firestore, 'studyGroups', params.groupId);
+  const updates: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (typeof params.chatDisabled === 'boolean') {
+    updates.chatDisabled = params.chatDisabled;
+  }
+  if (params.muteMinutes !== undefined) {
+    updates.chatMutedUntil =
+      params.muteMinutes && params.muteMinutes > 0
+        ? Timestamp.fromMillis(Date.now() + params.muteMinutes * 60_000)
+        : null;
+  }
+  if (params.note !== undefined) {
+    updates.chatModerationNote = clamp(params.note, 240);
+  }
+
+  try {
+    await updateDoc(groupRef, updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `studyGroups/${params.groupId}`);
+  }
 }
 
 export async function deleteStudyGroup(group: StudyGroup): Promise<void> {

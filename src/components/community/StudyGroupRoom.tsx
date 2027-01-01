@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
+  Ban,
   Check,
+  Clock,
   Copy,
+  Flag,
   Hash,
   Link2,
   Lock,
@@ -11,50 +15,83 @@ import {
   RefreshCw,
   Send,
   Settings,
+  ShieldAlert,
   Sparkles,
   Trash2,
   Users,
+  VolumeX,
   X,
 } from 'lucide-react';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from '@/src/lib/firebase';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
-import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
-import { DEFAULT_CATEGORIES } from '@/src/lib/constants';
+import { TypingIndicator } from '@/src/components/ui/TypingIndicator';
 import {
+  ReplyComposerBar,
+  ReplyQuotePreview,
+  SwipeToReplyWrapper,
+  type ReplyTarget,
+} from '@/src/components/ui/SwipeToReply';
+import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
+import { useChatTyping } from '@/src/hooks/useChatTyping';
+import { DEFAULT_CATEGORIES } from '@/src/lib/constants';
+import { createSafetyReport } from '@/src/services/firestoreService';
+import {
+  adminModerateStudyGroupChat,
   askEduhelpAi,
   buildStudyGroupInviteUrl,
   createStudyGroup,
   deleteStudyGroup,
   extractInviteCode,
+  getStudyGroupDailyAudit,
   getStudyGroupMembership,
+  getTodayAuditWindow,
   leaveStudyGroup,
   listStudyGroupMembers,
+  moderateStudyGroupMember,
   parseEduhelpQuestion,
   rotateStudyGroupInvite,
+  runStudyGroupDailyAudit,
   sendStudyGroupMessage,
   subscribeToStudyGroupMessages,
   updateStudyGroupInvitePolicy,
 } from '@/src/services/communityService';
 import type {
   StudyGroup,
+  StudyGroupDailyAudit,
   StudyGroupInvitePolicy,
   StudyGroupMember,
   StudyGroupMessage,
 } from '@/src/types';
 
-function formatMessageTime(ts: unknown): string {
-  if (!ts) return '';
-  let ms = 0;
+function toEpochMs(ts: unknown): number {
+  if (!ts) return 0;
   if (typeof ts === 'object' && ts !== null && 'toMillis' in ts) {
-    ms = (ts as { toMillis: () => number }).toMillis();
-  } else if (typeof ts === 'object' && ts !== null && 'seconds' in ts) {
-    ms = ((ts as { seconds: number }).seconds || 0) * 1000;
-  } else if (typeof ts === 'number') {
-    ms = ts;
+    return (ts as { toMillis: () => number }).toMillis();
   }
+  if (typeof ts === 'object' && ts !== null && 'seconds' in ts) {
+    return ((ts as { seconds: number }).seconds || 0) * 1000;
+  }
+  if (typeof ts === 'number' && Number.isFinite(ts)) {
+    return ts;
+  }
+  return 0;
+}
+
+function formatMessageTime(ts: unknown): string {
+  const ms = toEpochMs(ts);
   if (!ms) return '';
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatRemainingDuration(untilMs: number, nowMs: number): string {
+  const diffMin = Math.max(1, Math.ceil((untilMs - nowMs) / 60_000));
+  if (diffMin < 60) return `${diffMin}m`;
+  const hrs = Math.floor(diffMin / 60);
+  const mins = diffMin % 60;
+  return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
 }
 
 function renderMessageWithMentions(text: string): React.ReactNode {
@@ -93,6 +130,7 @@ export function StudyGroupRoom({
   const { user, profile, isDemo, isAdmin } = useAuth();
   const { showToast } = useToast();
 
+  const [liveGroup, setLiveGroup] = useState<StudyGroup>(group);
   const [membership, setMembership] = useState<StudyGroupMember | null>(null);
   const [members, setMembers] = useState<StudyGroupMember[]>([]);
   const [messages, setMessages] = useState<StudyGroupMessage[]>([]);
@@ -100,6 +138,10 @@ export function StudyGroupRoom({
   const [leaving, setLeaving] = useState(false);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<ReplyTarget | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
   const [aiThinkingGroupId, setAiThinkingGroupId] = useState<string | null>(null);
   const [streamingAiReply, setStreamingAiReply] = useState<{
     groupId: string;
@@ -107,6 +149,7 @@ export function StudyGroupRoom({
     model?: string;
     replyToSender: string;
   } | null>(null);
+
   const [showMembers, setShowMembers] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -118,8 +161,17 @@ export function StudyGroupRoom({
     group.invitePolicy || 'anyone'
   );
 
+  // Daily AI audit + member/group moderation states
+  const [dailyAudit, setDailyAudit] = useState<StudyGroupDailyAudit | null>(null);
+  const [loadingAudit, setLoadingAudit] = useState(false);
+  const [runningAudit, setRunningAudit] = useState(false);
+  const [moderatingMemberId, setModeratingMemberId] = useState<string | null>(null);
+  const [reportingTargetId, setReportingTargetId] = useState<string | null>(null);
+  const [savingModAction, setSavingModAction] = useState(false);
+
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLInputElement | null>(null);
+  const autoAuditedDateRef = useRef<string | null>(null);
 
   const scrollToLatest = () => {
     requestAnimationFrame(() => {
@@ -128,13 +180,22 @@ export function StudyGroupRoom({
     });
   };
 
-  useEffect(() => {
-    setLocalInviteCode(group.inviteCode || '');
-  }, [group.id, group.inviteCode]);
+  const jumpToMessage = (messageId?: string) => {
+    if (!messageId) return;
+    const el = document.getElementById(`smsg-${messageId}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMsgId(messageId);
+    window.setTimeout(() => {
+      setHighlightedMsgId((prev) => (prev === messageId ? null : prev));
+    }, 1600);
+  };
 
   useEffect(() => {
+    setLiveGroup(group);
+    setLocalInviteCode(group.inviteCode || '');
     setLocalInvitePolicy(group.invitePolicy || 'anyone');
-  }, [group.id, group.invitePolicy]);
+  }, [group]);
 
   useEffect(() => {
     setShowMembers(false);
@@ -142,7 +203,48 @@ export function StudyGroupRoom({
     setShowSettings(false);
     setCopiedInvite(false);
     setDraft('');
+    setReplyingTo(null);
+    setDailyAudit(null);
+    autoAuditedDateRef.current = null;
   }, [group.id]);
+
+  // Periodically tick clock so timed mutes lift cleanly on the UI
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Subscribe to live group doc + own membership doc for instant mute/suspend/lock reflection
+  useEffect(() => {
+    if (!db || !user || isDemo) return;
+    const unsubGrp = onSnapshot(
+      doc(db, 'studyGroups', group.id),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as StudyGroup;
+          setLiveGroup(data);
+          if (data.inviteCode) setLocalInviteCode(data.inviteCode);
+          if (data.invitePolicy) setLocalInvitePolicy(data.invitePolicy);
+        }
+      },
+      () => undefined
+    );
+    const unsubMem = onSnapshot(
+      doc(db, 'studyGroups', group.id, 'members', user.uid),
+      (snap) => {
+        if (snap.exists()) {
+          setMembership(snap.data() as StudyGroupMember);
+        } else {
+          setMembership(null);
+        }
+      },
+      () => undefined
+    );
+    return () => {
+      unsubGrp();
+      unsubMem();
+    };
+  }, [group.id, user?.uid, isDemo]);
 
   useEffect(() => {
     if (!user || isDemo) {
@@ -170,9 +272,34 @@ export function StudyGroupRoom({
     };
   }, [group.id, user?.uid, isDemo]);
 
-  // Real-time chat stream — strictly gated on active membership or admin
+  const isGroupOwner = Boolean(user && user.uid === liveGroup.creatorId);
+  const isSelfSuspended = Boolean(membership?.suspended && !isAdmin && !isGroupOwner);
+  const selfMutedUntilMs = toEpochMs(membership?.mutedUntil);
+  const isSelfMuted = Boolean(!isAdmin && !isGroupOwner && selfMutedUntilMs > nowMs);
+  const groupMutedUntilMs = toEpochMs(liveGroup.chatMutedUntil);
+  const isGroupMuted = Boolean(groupMutedUntilMs > nowMs);
+  const isGroupChatDisabled = Boolean(liveGroup.chatDisabled);
+
+  const canAccessRoom = Boolean(user && !isDemo && ((membership && !isSelfSuspended) || isAdmin));
+  const canSendMessages = Boolean(
+    canAccessRoom && membership && !isSelfSuspended && !isSelfMuted && !isGroupChatDisabled && !isGroupMuted
+  );
+
+  const {
+    typingUsers,
+    notifyTyping,
+    stopTyping,
+  } = useChatTyping({
+    collectionKind: 'studyGroups',
+    targetId: group.id,
+    enabled: canSendMessages,
+    userId: user?.uid,
+    displayName: profile?.displayName || user?.displayName || 'Member',
+  });
+
+  // Real-time chat stream — strictly gated on non-suspended membership or admin
   useEffect(() => {
-    if (!user || isDemo || (!membership && !isAdmin)) {
+    if (!canAccessRoom) {
       setMessages([]);
       return;
     }
@@ -186,7 +313,181 @@ export function StudyGroupRoom({
         setMessages([]);
       }
     );
-  }, [group.id, user?.uid, isDemo, membership?.userId, isAdmin]);
+  }, [group.id, canAccessRoom]);
+
+  // Load saved daily audit for today when owner opens room / settings
+  useEffect(() => {
+    if (!user || isDemo || (!isGroupOwner && !isAdmin)) {
+      setDailyAudit(null);
+      return;
+    }
+    let cancelled = false;
+    const { dateKey } = getTodayAuditWindow();
+    setLoadingAudit(true);
+    void getStudyGroupDailyAudit(group.id, dateKey)
+      .then((saved) => {
+        if (!cancelled) setDailyAudit(saved);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAudit(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [group.id, user?.uid, isDemo, isGroupOwner, isAdmin]);
+
+  // End-of-day automatic check (8 PM+ local time) if owner views circle & un-audited today with today's messages
+  useEffect(() => {
+    if (!user || isDemo || !isGroupOwner || loadingAudit || runningAudit) return;
+    const now = new Date();
+    if (now.getHours() < 20) return;
+    const { dateKey, dayStartMs, dayEndMs } = getTodayAuditWindow(now);
+    if (autoAuditedDateRef.current === dateKey) return;
+
+    const todaysCount = messages.filter((m) => {
+      if (m.isAi) return false;
+      const ms = toEpochMs(m.createdAt);
+      return ms >= dayStartMs && ms <= dayEndMs;
+    }).length;
+    if (todaysCount === 0) return;
+    if (dailyAudit && dailyAudit.dateKey === dateKey && dailyAudit.checkedMessagesCount >= todaysCount) {
+      return;
+    }
+
+    autoAuditedDateRef.current = dateKey;
+    void (async () => {
+      try {
+        setRunningAudit(true);
+        const idToken = await user.getIdToken();
+        const res = await runStudyGroupDailyAudit({ idToken, groupId: group.id });
+        setDailyAudit(res);
+      } catch {
+        // Silent fallback on auto end-of-day check; owner can click manually anytime
+      } finally {
+        setRunningAudit(false);
+      }
+    })();
+  }, [group.id, user?.uid, isDemo, isGroupOwner, loadingAudit, runningAudit, messages, dailyAudit]);
+
+  const refreshMembersList = async () => {
+    try {
+      const memList = await listStudyGroupMembers(group.id);
+      setMembers(memList);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleRunDailyAudit = async () => {
+    if (!user || !isGroupOwner || runningAudit) return;
+    setRunningAudit(true);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await runStudyGroupDailyAudit({ idToken, groupId: group.id });
+      setDailyAudit(res);
+      showToast(
+        res.flaggedUsers.length > 0
+          ? `Found ${res.flaggedUsers.length} member${res.flaggedUsers.length === 1 ? '' : 's'} talking rubbish today.`
+          : 'Today’s chat looks clean!',
+        res.flaggedUsers.length > 0 ? 'info' : 'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to check today’s chat.', 'error');
+    } finally {
+      setRunningAudit(false);
+    }
+  };
+
+  const handleModerateMember = async (params: {
+    memberId: string;
+    displayName: string;
+    muteMinutes?: number | null;
+    suspended?: boolean;
+    reason?: string;
+  }) => {
+    setModeratingMemberId(params.memberId);
+    try {
+      await moderateStudyGroupMember({
+        groupId: group.id,
+        memberId: params.memberId,
+        muteMinutes: params.muteMinutes,
+        suspended: params.suspended,
+        reason: params.reason,
+      });
+      await refreshMembersList();
+      if (params.suspended === true) {
+        showToast(`${params.displayName} suspended from #${liveGroup.name} only.`, 'info');
+      } else if (params.suspended === false) {
+        showToast(`${params.displayName} unsuspended in #${liveGroup.name}.`, 'success');
+      } else if (params.muteMinutes && params.muteMinutes > 0) {
+        showToast(`${params.displayName} muted for ${params.muteMinutes >= 60 ? `${params.muteMinutes / 60}h` : `${params.muteMinutes}m`} in this circle.`, 'info');
+      } else {
+        showToast(`${params.displayName} unmuted in this circle.`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to update member status.', 'error');
+    } finally {
+      setModeratingMemberId(null);
+    }
+  };
+
+  const handleReportToModerator = async (opts?: {
+    flaggedName?: string;
+    reason?: string;
+  }) => {
+    if (!user) return;
+    const key = opts?.flaggedName || liveGroup.id;
+    setReportingTargetId(key);
+    try {
+      await createSafetyReport({
+        reporterId: user.uid,
+        targetType: 'study_group',
+        targetId: liveGroup.id,
+        reason: opts?.flaggedName
+          ? `Circle report: ${opts.flaggedName} in #${liveGroup.name}`
+          : `Study circle escalation: #${liveGroup.name}`,
+        details:
+          opts?.reason ||
+          `Owner requested moderator review for study circle "${liveGroup.name}" (${liveGroup.id}).`,
+      });
+      showToast('Reported to platform moderators for review.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not send report.', 'error');
+    } finally {
+      setReportingTargetId(null);
+    }
+  };
+
+  const handleAdminGroupChatModeration = async (opts: {
+    chatDisabled?: boolean;
+    muteMinutes?: number | null;
+    note?: string;
+  }) => {
+    if (!isAdmin || savingModAction) return;
+    setSavingModAction(true);
+    try {
+      await adminModerateStudyGroupChat({
+        groupId: liveGroup.id,
+        chatDisabled: opts.chatDisabled,
+        muteMinutes: opts.muteMinutes,
+        note: opts.note,
+      });
+      await onGroupUpdated?.(liveGroup.id);
+      if (opts.chatDisabled === true) {
+        showToast(`Disabled all messages in #${liveGroup.name}.`, 'info');
+      } else if (opts.chatDisabled === false) {
+        showToast(`Re-enabled messages in #${liveGroup.name}.`, 'success');
+      } else if (opts.muteMinutes && opts.muteMinutes > 0) {
+        showToast(`Muted whole circle for ${opts.muteMinutes >= 60 ? `${opts.muteMinutes / 60}h` : `${opts.muteMinutes}m`}.`, 'info');
+      } else {
+        showToast(`Unmuted #${liveGroup.name}.`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to update circle chat lock.', 'error');
+    } finally {
+      setSavingModAction(false);
+    }
+  };
 
   const handleCopyInvite = async () => {
     if (!localInviteCode) return;
@@ -202,19 +503,19 @@ export function StudyGroupRoom({
   };
 
   const handleRotateInvite = async () => {
-    if (!user || user.uid !== group.creatorId) return;
+    if (!user || user.uid !== liveGroup.creatorId) return;
     setRotatingInvite(true);
     try {
       const newCode = await rotateStudyGroupInvite({
-        ...group,
-        inviteCode: localInviteCode || group.inviteCode,
+        ...liveGroup,
+        inviteCode: localInviteCode || liveGroup.inviteCode,
       });
       setLocalInviteCode(newCode);
       showToast(
         localInviteCode ? 'New invite link generated. Previous link revoked.' : 'Invite link created.',
         'success'
       );
-      await onGroupUpdated?.(group.id);
+      await onGroupUpdated?.(liveGroup.id);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to update invite link.', 'error');
     } finally {
@@ -223,7 +524,7 @@ export function StudyGroupRoom({
   };
 
   const handleChangeInvitePolicy = async (policy: StudyGroupInvitePolicy) => {
-    if (!user || user.uid !== group.creatorId || savingPolicy || policy === localInvitePolicy) {
+    if (!user || user.uid !== liveGroup.creatorId || savingPolicy || policy === localInvitePolicy) {
       return;
     }
     const previousPolicy = localInvitePolicy;
@@ -232,8 +533,8 @@ export function StudyGroupRoom({
     try {
       const res = await updateStudyGroupInvitePolicy({
         group: {
-          ...group,
-          inviteCode: localInviteCode || group.inviteCode,
+          ...liveGroup,
+          inviteCode: localInviteCode || liveGroup.inviteCode,
           invitePolicy: previousPolicy,
         },
         policy,
@@ -245,7 +546,7 @@ export function StudyGroupRoom({
       if (res.policy === 'disabled') {
         setShowInvite(false);
       }
-      await onGroupUpdated?.(group.id);
+      await onGroupUpdated?.(liveGroup.id);
       const toastMsg =
         res.policy === 'anyone'
           ? 'Anyone in the circle can now invite others.'
@@ -272,7 +573,7 @@ export function StudyGroupRoom({
       setShowInvite(false);
       onMembershipChanged?.(group.id, false);
       await onGroupUpdated?.(group.id);
-      showToast(`Left ${group.name}.`, 'info');
+      showToast(`Left ${liveGroup.name}.`, 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not leave circle.', 'error');
     } finally {
@@ -282,16 +583,19 @@ export function StudyGroupRoom({
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || isDemo || !draft.trim()) return;
+    if (!user || isDemo || !draft.trim() || !canSendMessages) return;
     setSending(true);
+    stopTyping();
     const groupId = group.id;
     const senderName = profile?.displayName || user.displayName || 'Member';
     const text = draft.trim();
+    const activeReply = replyingTo;
     const recentContext = messages.slice(-6).map((m) => ({
       senderName: m.senderName,
       text: m.text,
     }));
     setDraft('');
+    setReplyingTo(null);
     try {
       await sendStudyGroupMessage({
         groupId,
@@ -299,6 +603,9 @@ export function StudyGroupRoom({
         senderName,
         senderAvatarUrl: profile?.avatarUrl || '',
         text,
+        replyToId: activeReply?.id,
+        replyToSender: activeReply?.senderName,
+        replyToText: activeReply?.text,
       });
 
       const eduQuestion = parseEduhelpQuestion(text);
@@ -357,6 +664,7 @@ export function StudyGroupRoom({
       }
     } catch (err) {
       setDraft(text);
+      setReplyingTo(activeReply);
       showToast(err instanceof Error ? err.message : 'Failed to send message.', 'error');
     } finally {
       setSending(false);
@@ -368,24 +676,23 @@ export function StudyGroupRoom({
       if (/@eduhelp\b/i.test(prev)) return prev;
       return prev.trim() ? `@Eduhelp ${prev}` : '@Eduhelp ';
     });
+    notifyTyping(true);
     composerRef.current?.focus();
   };
 
   const handleDeleteGroup = async () => {
     try {
       await deleteStudyGroup({
-        ...group,
-        inviteCode: localInviteCode || group.inviteCode,
+        ...liveGroup,
+        inviteCode: localInviteCode || liveGroup.inviteCode,
       });
-      showToast(`${group.name} removed.`, 'info');
-      await onGroupDeleted?.(group.id);
+      showToast(`${liveGroup.name} removed.`, 'info');
+      await onGroupDeleted?.(liveGroup.id);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to delete circle.', 'error');
     }
   };
 
-  const isGroupOwner = Boolean(user && user.uid === group.creatorId);
-  const canAccessRoom = Boolean(user && !isDemo && (membership || isAdmin));
   const canShareInvite =
     canAccessRoom &&
     (localInvitePolicy === 'anyone' || (localInvitePolicy === 'owner_only' && isGroupOwner));
@@ -419,6 +726,20 @@ export function StudyGroupRoom({
     },
   ];
 
+  const memberById = new Map<string, StudyGroupMember>(members.map((m) => [m.userId, m]));
+  const nonOwnerMembers = members.filter((m) => m.userId !== liveGroup.creatorId);
+  const { dateKey: todayDateKey } = getTodayAuditWindow();
+
+  const chatLockBanner = isGroupChatDisabled
+    ? `Messages in #${liveGroup.name} were disabled by a moderator.${liveGroup.chatModerationNote ? ` Note: ${liveGroup.chatModerationNote}` : ''}`
+    : isGroupMuted
+    ? `Messages in #${liveGroup.name} are muted by a moderator for ${formatRemainingDuration(groupMutedUntilMs, nowMs)}.`
+    : isSelfMuted
+    ? `You are muted in #${liveGroup.name} for ${formatRemainingDuration(selfMutedUntilMs, nowMs)}.`
+    : !membership && isAdmin
+    ? 'Moderator view-only mode (join circle to send messages).'
+    : '';
+
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {/* Room Header */}
@@ -439,11 +760,11 @@ export function StudyGroupRoom({
           </span>
           <div className="min-w-0">
             <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-[var(--text-espresso)] sm:text-base">
-              <span className="truncate">{group.name}</span>
+              <span className="truncate">{liveGroup.name}</span>
               <Lock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" aria-label={policyBadgeLabel} />
             </h3>
             <p className="truncate text-[11px] text-[var(--text-muted)]">
-              {group.topic} · {policyBadgeLabel} · <span className="font-mono-tabular">{group.membersCount}</span> members
+              {liveGroup.topic} · {policyBadgeLabel} · <span className="font-mono-tabular">{liveGroup.membersCount}</span> members
             </p>
           </div>
         </div>
@@ -474,6 +795,7 @@ export function StudyGroupRoom({
                 setShowMembers((v) => !v);
                 setShowInvite(false);
                 setShowSettings(false);
+                void refreshMembersList();
               }}
               className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                 showMembers
@@ -485,7 +807,7 @@ export function StudyGroupRoom({
               <span>Members</span>
             </button>
           )}
-          {user && !isDemo && membership && membership.role !== 'owner' && (
+          {user && !isDemo && membership && membership.role !== 'owner' && !isSelfSuspended && (
             <button
               type="button"
               disabled={leaving}
@@ -496,30 +818,37 @@ export function StudyGroupRoom({
               <span>Leave</span>
             </button>
           )}
-          {isGroupOwner && (
+          {(isGroupOwner || isAdmin) && (
             <button
               type="button"
-              aria-label="Circle invite settings"
+              aria-label="Circle settings"
               title="Circle settings"
               aria-expanded={showSettings}
               onClick={() => {
                 setShowSettings((v) => !v);
                 setShowInvite(false);
                 setShowMembers(false);
+                void refreshMembersList();
               }}
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+              className={`relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
                 showSettings
                   ? 'border-[var(--brand-mint)] bg-[var(--lg-surface-subtle)] text-[var(--brand-mint-ink)]'
                   : 'border-[var(--lg-border)] text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]'
               }`}
             >
               <Settings className="h-3.5 w-3.5" />
+              {dailyAudit && dailyAudit.flaggedUsers.length > 0 && (
+                <span
+                  aria-label="Flagged activity today"
+                  className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[var(--brand-coral)] ring-2 ring-[var(--lg-surface)]"
+                />
+              )}
             </button>
           )}
           {(isAdmin || isGroupOwner) && (
             <button
               type="button"
-              aria-label={`Delete ${group.name}`}
+              aria-label={`Delete ${liveGroup.name}`}
               onClick={() => void handleDeleteGroup()}
               className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--lg-danger-text)] transition-colors hover:bg-[var(--lg-danger-bg)]"
             >
@@ -529,58 +858,460 @@ export function StudyGroupRoom({
         </div>
       </div>
 
-      {/* Owner-only Circle Settings Drawer */}
-      {showSettings && isGroupOwner && (
-        <div className="shrink-0 border-b border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-3 sm:px-5">
-          <div className="flex items-center justify-between gap-2">
+      {/* Owner-only (and Moderator Group Lock) Circle Settings Drawer */}
+      {showSettings && (isGroupOwner || isAdmin) && (
+        <div className="max-h-[58vh] shrink-0 space-y-4 overflow-y-auto overscroll-contain border-b border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-3.5 sm:px-5">
+          {isGroupOwner && (
             <div>
-              <p className="text-xs font-semibold text-[var(--text-espresso)]">
-                Invite permissions
-              </p>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Choose who can invite new members to #{group.name}.
-              </p>
-            </div>
-            <button
-              type="button"
-              aria-label="Close settings"
-              onClick={() => setShowSettings(false)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--text-muted)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
-            {invitePolicyOptions.map((option) => {
-              const isSelected = localInvitePolicy === option.value;
-              const isSaving = savingPolicy === option.value;
-              return (
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-[var(--text-espresso)]">
+                    Invite permissions
+                  </p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Choose who can invite new members to #{liveGroup.name}.
+                  </p>
+                </div>
                 <button
-                  key={option.value}
                   type="button"
-                  disabled={savingPolicy !== null}
-                  onClick={() => void handleChangeInvitePolicy(option.value)}
-                  className={`flex flex-col items-start rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-60 ${
-                    isSelected
-                      ? 'border-[var(--brand-mint)] bg-[var(--lg-surface)]'
-                      : 'border-[var(--lg-border)] bg-transparent hover:bg-[var(--lg-surface-hover)]'
-                  }`}
+                  aria-label="Close settings"
+                  onClick={() => setShowSettings(false)}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--text-muted)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]"
                 >
-                  <span className="flex w-full items-center justify-between gap-1.5 text-xs font-medium text-[var(--text-espresso)]">
-                    <span>{option.label}</span>
-                    {isSaving ? (
-                      <RefreshCw className="h-3 w-3 shrink-0 animate-spin text-[var(--brand-mint-ink)]" />
-                    ) : isSelected ? (
-                      <Check className="h-3.5 w-3.5 shrink-0 text-[var(--brand-mint-ink)]" />
-                    ) : null}
-                  </span>
-                  <span className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
-                    {option.description}
-                  </span>
+                  <X className="h-3.5 w-3.5" />
                 </button>
-              );
-            })}
-          </div>
+              </div>
+              <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
+                {invitePolicyOptions.map((option) => {
+                  const isSelected = localInvitePolicy === option.value;
+                  const isSaving = savingPolicy === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      disabled={savingPolicy !== null}
+                      onClick={() => void handleChangeInvitePolicy(option.value)}
+                      className={`flex flex-col items-start rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-60 ${
+                        isSelected
+                          ? 'border-[var(--brand-mint)] bg-[var(--lg-surface)]'
+                          : 'border-[var(--lg-border)] bg-transparent hover:bg-[var(--lg-surface-hover)]'
+                      }`}
+                    >
+                      <span className="flex w-full items-center justify-between gap-1.5 text-xs font-medium text-[var(--text-espresso)]">
+                        <span>{option.label}</span>
+                        {isSaving ? (
+                          <RefreshCw className="h-3 w-3 shrink-0 animate-spin text-[var(--brand-mint-ink)]" />
+                        ) : isSelected ? (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--brand-mint-ink)]" />
+                        ) : null}
+                      </span>
+                      <span className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
+                        {option.description}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Today-Only AI Chat Audit (Owner-only) */}
+          {isGroupOwner && (
+            <div className="border-t border-[var(--lg-border)] pt-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-espresso)]">
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+                    <span>Today’s AI Chat Check ({todayDateKey})</span>
+                  </p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Checks only today’s member texts and highlights anyone talking rubbish. Runs automatically at end of day.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={runningAudit}
+                  onClick={() => void handleRunDailyAudit()}
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-3.5 py-1 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-55"
+                >
+                  <RefreshCw className={`h-3 w-3 ${runningAudit ? 'animate-spin' : ''}`} />
+                  <span>{runningAudit ? 'Checking today...' : "Check Today's Chat"}</span>
+                </button>
+              </div>
+
+              {loadingAudit ? (
+                <p className="mt-2.5 text-xs text-[var(--text-muted)]">Loading today’s check...</p>
+              ) : dailyAudit ? (
+                <div className="mt-2.5 space-y-2.5 rounded-xl border border-[var(--lg-border)] bg-[var(--lg-surface)] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                    <span>
+                      Checked <strong className="font-mono-tabular text-[var(--text-espresso)]">{dailyAudit.checkedMessagesCount}</strong> messages from today only
+                    </span>
+                    {dailyAudit.model !== 'none' && <span>Gemma 4</span>}
+                  </div>
+                  <p className="text-xs leading-relaxed text-[var(--text-espresso)]">{dailyAudit.summary}</p>
+
+                  {dailyAudit.flaggedUsers.length === 0 ? (
+                    <p className="text-[11px] font-medium text-[var(--brand-mint-ink)]">
+                      All clear — nobody flagged for rubbish or abuse today.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 pt-1">
+                      {dailyAudit.flaggedUsers.map((flagged) => {
+                        const targetMember = memberById.get(flagged.userId);
+                        const memberSuspended = Boolean(targetMember?.suspended);
+                        const memberMutedMs = toEpochMs(targetMember?.mutedUntil);
+                        const memberMuted = memberMutedMs > nowMs;
+                        const busy = moderatingMemberId === flagged.userId;
+
+                        return (
+                          <div
+                            key={flagged.userId}
+                            className="rounded-xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-espresso)]">
+                                <AlertTriangle className="h-3.5 w-3.5 text-[var(--brand-coral-ink)]" />
+                                <span>{flagged.displayName}</span>
+                                <span className="text-[11px] font-normal uppercase text-[var(--brand-coral-ink)]">
+                                  · {flagged.severity}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {memberMuted ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void handleModerateMember({
+                                        memberId: flagged.userId,
+                                        displayName: flagged.displayName,
+                                        muteMinutes: null,
+                                        reason: '',
+                                      })
+                                    }
+                                    className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                                  >
+                                    Unmute ({formatRemainingDuration(memberMutedMs, nowMs)})
+                                  </button>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleModerateMember({
+                                          memberId: flagged.userId,
+                                          displayName: flagged.displayName,
+                                          muteMinutes: 15,
+                                          reason: flagged.reason,
+                                        })
+                                      }
+                                      className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                                    >
+                                      Mute 15m
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleModerateMember({
+                                          memberId: flagged.userId,
+                                          displayName: flagged.displayName,
+                                          muteMinutes: 60,
+                                          reason: flagged.reason,
+                                        })
+                                      }
+                                      className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                                    >
+                                      Mute 1h
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleModerateMember({
+                                          memberId: flagged.userId,
+                                          displayName: flagged.displayName,
+                                          muteMinutes: 24 * 60,
+                                          reason: flagged.reason,
+                                        })
+                                      }
+                                      className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                                    >
+                                      Mute 24h
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void handleModerateMember({
+                                      memberId: flagged.userId,
+                                      displayName: flagged.displayName,
+                                      suspended: !memberSuspended,
+                                      reason: memberSuspended ? '' : flagged.reason,
+                                    })
+                                  }
+                                  className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)] disabled:opacity-50"
+                                >
+                                  {memberSuspended ? 'Unsuspend' : 'Suspend (group)'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={reportingTargetId === flagged.displayName}
+                                  onClick={() =>
+                                    void handleReportToModerator({
+                                      flaggedName: flagged.displayName,
+                                      reason: `Today's AI check flagged ${flagged.displayName} in #${liveGroup.name}: ${flagged.reason}${flagged.sampleMessages[0] ? ` (Sample: "${flagged.sampleMessages[0]}")` : ''}`,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)] disabled:opacity-50"
+                                >
+                                  <Flag className="h-2.5 w-2.5" />
+                                  Report to Mod
+                                </button>
+                              </div>
+                            </div>
+                            <p className="mt-1 text-[11px] text-[var(--text-umber)]">{flagged.reason}</p>
+                            {flagged.sampleMessages.length > 0 && (
+                              <p className="mt-1 truncate text-[11px] italic text-[var(--text-muted)]">
+                                “{flagged.sampleMessages[0]}”
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+                  No check run yet today. Click Check Today&apos;s Chat to inspect today&apos;s messages.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Circle Member Moderation (Owner-only, strictly scoped to this group) */}
+          {isGroupOwner && (
+            <div className="border-t border-[var(--lg-border)] pt-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-[var(--text-espresso)]">
+                    Member controls (this circle only)
+                  </p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Mute or suspend disruptive members from #{liveGroup.name} without affecting their platform account.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={reportingTargetId === liveGroup.id}
+                  onClick={() => void handleReportToModerator()}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--lg-border)] px-3 py-1 text-[11px] font-medium text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)] disabled:opacity-50"
+                >
+                  <Flag className="h-3 w-3" />
+                  Report circle to Mod
+                </button>
+              </div>
+              {nonOwnerMembers.length === 0 ? (
+                <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+                  No other members in this circle yet.
+                </p>
+              ) : (
+                <div className="mt-2 space-y-1.5">
+                  {nonOwnerMembers.map((m) => {
+                    const mutedMs = toEpochMs(m.mutedUntil);
+                    const isMuted = mutedMs > nowMs;
+                    const busy = moderatingMemberId === m.userId;
+                    return (
+                      <div
+                        key={m.userId}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--lg-border)] bg-[var(--lg-surface)] px-3 py-2 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <MemberAvatar
+                            name={m.displayName}
+                            seed={m.userId}
+                            src={m.avatarUrl}
+                            size={24}
+                            interactive={false}
+                          />
+                          <span className="truncate font-medium text-[var(--text-espresso)]">
+                            {m.displayName}
+                          </span>
+                          {m.suspended && (
+                            <span className="text-[11px] font-semibold text-[var(--lg-danger-text)]">
+                              Suspended
+                            </span>
+                          )}
+                          {!m.suspended && isMuted && (
+                            <span className="text-[11px] font-medium text-[var(--brand-coral-ink)]">
+                              Muted {formatRemainingDuration(mutedMs, nowMs)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isMuted ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleModerateMember({
+                                  memberId: m.userId,
+                                  displayName: m.displayName,
+                                  muteMinutes: null,
+                                })
+                              }
+                              className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                            >
+                              Unmute
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleModerateMember({
+                                    memberId: m.userId,
+                                    displayName: m.displayName,
+                                    muteMinutes: 15,
+                                    reason: 'Muted temporarily by circle owner.',
+                                  })
+                                }
+                                className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                              >
+                                Mute 15m
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleModerateMember({
+                                    memberId: m.userId,
+                                    displayName: m.displayName,
+                                    muteMinutes: 60,
+                                    reason: 'Muted temporarily by circle owner.',
+                                  })
+                                }
+                                className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                              >
+                                Mute 1h
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void handleModerateMember({
+                                memberId: m.userId,
+                                displayName: m.displayName,
+                                suspended: !m.suspended,
+                                reason: m.suspended ? '' : 'Suspended from this study circle by owner.',
+                              })
+                            }
+                            className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)] disabled:opacity-50"
+                          >
+                            {m.suspended ? 'Unsuspend' : 'Suspend'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Moderator-only Whole-Group Controls */}
+          {isAdmin && (
+            <div className="border-t border-[var(--lg-border)] pt-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--lg-danger-text)]">
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                    <span>Moderator Group Controls</span>
+                  </p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Disable all messaging or temporarily mute the entire circle.
+                  </p>
+                </div>
+                {!isGroupOwner && (
+                  <button
+                    type="button"
+                    aria-label="Close settings"
+                    onClick={() => setShowSettings(false)}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--text-muted)] hover:bg-[var(--lg-surface-hover)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingModAction}
+                  onClick={() =>
+                    void handleAdminGroupChatModeration({
+                      chatDisabled: !isGroupChatDisabled,
+                      note: !isGroupChatDisabled ? 'Disabled by platform moderator.' : '',
+                    })
+                  }
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-3 py-1 text-xs font-medium text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)] disabled:opacity-50"
+                >
+                  <Ban className="h-3.5 w-3.5" />
+                  {isGroupChatDisabled ? 'Re-enable all messages' : 'Disable whole messages'}
+                </button>
+                {isGroupMuted ? (
+                  <button
+                    type="button"
+                    disabled={savingModAction}
+                    onClick={() =>
+                      void handleAdminGroupChatModeration({ muteMinutes: null })
+                    }
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                  >
+                    Unmute group ({formatRemainingDuration(groupMutedUntilMs, nowMs)})
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={savingModAction}
+                      onClick={() =>
+                        void handleAdminGroupChatModeration({
+                          muteMinutes: 60,
+                          note: 'Circle muted temporarily by moderator.',
+                        })
+                      }
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                    >
+                      <VolumeX className="h-3.5 w-3.5" />
+                      Mute group 1h
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingModAction}
+                      onClick={() =>
+                        void handleAdminGroupChatModeration({
+                          muteMinutes: 24 * 60,
+                          note: 'Circle muted temporarily by moderator.',
+                        })
+                      }
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      Mute group 24h
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -631,8 +1362,8 @@ export function StudyGroupRoom({
           )}
           <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
             {localInvitePolicy === 'owner_only'
-              ? `Owner-only mode is on. Only you can view this link, and anyone you share it with can join #${group.name}.`
-              : `Only people with this active link can view and join #${group.name}. Resetting revokes the old link immediately.`}
+              ? `Owner-only mode is on. Only you can view this link, and anyone you share it with can join #${liveGroup.name}.`
+              : `Only people with this active link can view and join #${liveGroup.name}. Resetting revokes the old link immediately.`}
           </p>
         </div>
       )}
@@ -649,7 +1380,7 @@ export function StudyGroupRoom({
                 size={20}
                 interactive={false}
               />
-              <span>{m.displayName}</span>
+              <span className={m.suspended ? 'line-through opacity-55' : ''}>{m.displayName}</span>
             </span>
           ))}
         </div>
@@ -660,6 +1391,23 @@ export function StudyGroupRoom({
         <div className="flex flex-1 items-center justify-center px-6 py-16 text-xs text-[var(--text-muted)]">
           Checking circle membership...
         </div>
+      ) : isSelfSuspended ? (
+        <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-14 text-center">
+          <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--lg-danger-text)]">
+            <Ban className="h-5 w-5" />
+          </span>
+          <h4 className="mt-4 font-brand-display text-xl font-bold text-[var(--text-espresso)]">
+            Suspended from #{liveGroup.name}
+          </h4>
+          <p className="mt-2 max-w-sm text-sm leading-relaxed text-[var(--text-umber)]">
+            The owner suspended your access to this study circle only. Your SkillSwap account and other circles are unaffected.
+          </p>
+          {membership?.moderationReason && (
+            <p className="mt-2 max-w-sm text-xs text-[var(--text-muted)]">
+              Reason: {membership.moderationReason}
+            </p>
+          )}
+        </div>
       ) : !canAccessRoom ? (
         <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-14 text-center">
           <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--brand-mint-ink)]">
@@ -669,7 +1417,7 @@ export function StudyGroupRoom({
             Invite-only circle
           </h4>
           <p className="mt-2 max-w-sm text-sm leading-relaxed text-[var(--text-umber)]">
-            You need a valid invite link from a member to join #{group.name}.
+            You need a valid invite link from a member to join #{liveGroup.name}.
           </p>
           {(!user || isDemo) && (
             <button
@@ -686,90 +1434,117 @@ export function StudyGroupRoom({
           {/* Messages Stream */}
           <div
             ref={scrollContainerRef}
-            className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5 sm:py-5"
+            className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5 sm:py-5"
           >
-            <div className="border-b border-[var(--lg-border)] pb-3.5 text-xs text-[var(--text-muted)]">
+            <div className="border-b border-[var(--lg-border)] pb-3 text-xs text-[var(--text-muted)]">
               <span className="font-semibold text-[var(--text-espresso)]">Circle brief:</span>{' '}
-              {group.description}
+              {liveGroup.description}
+              {canSendMessages && (
+                <span className="ml-2 text-[11px] opacity-80">· Slide any message right to reply</span>
+              )}
             </div>
             {messages.length === 0 ? (
               <p className="py-10 text-center text-sm text-[var(--text-muted)]">
-                Say hello and kick off the conversation in #{group.name}.
+                Say hello and kick off the conversation in #{liveGroup.name}.
                 {canShareInvite ? ' Share the invite link above to bring others in.' : ''}
               </p>
             ) : (
               messages.map((msg) => {
                 const isMine = msg.senderId === user?.uid;
                 const isAiMsg = Boolean(msg.isAi);
+                const msgDisplayName = isAiMsg ? 'EduHelp AI' : msg.senderName;
                 return (
-                  <div
+                  <SwipeToReplyWrapper
                     key={msg.id}
-                    className={`flex items-start gap-3 ${
-                      isAiMsg ? 'rounded-2xl border px-3.5 py-3' : ''
-                    }`}
-                    style={
-                      isAiMsg
-                        ? {
-                            backgroundColor: 'var(--lg-success-bg)',
-                            borderColor: 'var(--lg-success-border)',
-                          }
-                        : undefined
-                    }
+                    domId={`smsg-${msg.id}`}
+                    highlighted={highlightedMsgId === msg.id}
+                    disabled={!canSendMessages}
+                    onReply={() => {
+                      setReplyingTo({
+                        id: msg.id,
+                        senderName: msgDisplayName,
+                        text: msg.text.slice(0, 220),
+                      });
+                      composerRef.current?.focus();
+                    }}
                   >
-                    {isAiMsg ? (
-                      <span
-                        aria-hidden="true"
-                        className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
-                        style={{
-                          backgroundColor: 'var(--lg-surface)',
-                          borderColor: 'var(--lg-success-border)',
-                          color: 'var(--lg-success-text)',
-                        }}
-                      >
-                        <Sparkles className="h-4 w-4" />
-                      </span>
-                    ) : (
-                      <MemberAvatar
-                        name={msg.senderName}
-                        seed={msg.senderId}
-                        src={msg.senderAvatarUrl}
-                        size={32}
-                        interactive={false}
-                        className="mt-0.5 shrink-0"
-                      />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-baseline gap-2">
+                    <div
+                      className={`flex items-start gap-3 py-1 ${
+                        isAiMsg ? 'rounded-2xl border px-3.5 py-3' : 'px-1'
+                      }`}
+                      style={
+                        isAiMsg
+                          ? {
+                              backgroundColor: 'var(--lg-success-bg)',
+                              borderColor: 'var(--lg-success-border)',
+                            }
+                          : undefined
+                      }
+                    >
+                      {isAiMsg ? (
                         <span
-                          className={`text-xs font-semibold ${
-                            isAiMsg
-                              ? ''
-                              : isMine
-                                ? 'text-[var(--brand-mint-ink)]'
-                                : 'text-[var(--text-espresso)]'
-                          }`}
-                          style={isAiMsg ? { color: 'var(--lg-success-text)' } : undefined}
+                          aria-hidden="true"
+                          className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
+                          style={{
+                            backgroundColor: 'var(--lg-surface)',
+                            borderColor: 'var(--lg-success-border)',
+                            color: 'var(--lg-success-text)',
+                          }}
                         >
-                          {isAiMsg ? 'EduHelp AI' : msg.senderName}
+                          <Sparkles className="h-4 w-4" />
                         </span>
-                        {isAiMsg && (
-                          <span className="text-[11px] text-[var(--text-umber)]">
-                            Gemma 4{msg.replyToSender ? ` · for ${msg.replyToSender}` : ''}
+                      ) : (
+                        <MemberAvatar
+                          name={msg.senderName}
+                          seed={msg.senderId}
+                          src={msg.senderAvatarUrl}
+                          size={32}
+                          interactive={false}
+                          className="mt-0.5 shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1 pr-6">
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <span
+                            className={`text-xs font-semibold ${
+                              isAiMsg
+                                ? ''
+                                : isMine
+                                  ? 'text-[var(--brand-mint-ink)]'
+                                  : 'text-[var(--text-espresso)]'
+                            }`}
+                            style={isAiMsg ? { color: 'var(--lg-success-text)' } : undefined}
+                          >
+                            {msgDisplayName}
                           </span>
+                          {isAiMsg && (
+                            <span className="text-[11px] text-[var(--text-umber)]">
+                              Gemma 4{msg.replyToSender ? ` · for ${msg.replyToSender}` : ''}
+                            </span>
+                          )}
+                          <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                            {formatMessageTime(msg.createdAt)}
+                          </span>
+                        </div>
+                        {msg.replyToText && (
+                          <div className="mt-1">
+                            <ReplyQuotePreview
+                              senderName={msg.replyToSender}
+                              text={msg.replyToText}
+                              onClick={msg.replyToId ? () => jumpToMessage(msg.replyToId) : undefined}
+                            />
+                          </div>
                         )}
-                        <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                          {formatMessageTime(msg.createdAt)}
-                        </span>
+                        <p
+                          className={`mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed ${
+                            isAiMsg ? 'text-[var(--text-espresso)]' : 'text-[var(--text-umber)]'
+                          }`}
+                        >
+                          {isAiMsg ? msg.text : renderMessageWithMentions(msg.text)}
+                        </p>
                       </div>
-                      <p
-                        className={`mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed ${
-                          isAiMsg ? 'text-[var(--text-espresso)]' : 'text-[var(--text-umber)]'
-                        }`}
-                      >
-                        {isAiMsg ? msg.text : renderMessageWithMentions(msg.text)}
-                      </p>
                     </div>
-                  </div>
+                  </SwipeToReplyWrapper>
                 );
               })
             )}
@@ -840,38 +1615,58 @@ export function StudyGroupRoom({
           </div>
 
           {/* Live Message Composer */}
-          <div className="shrink-0 border-t border-[var(--lg-border)] bg-[var(--lg-surface)] px-3.5 py-3 sm:px-5">
-            <form onSubmit={handleSend} className="flex min-w-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={handleInsertEduhelp}
-                title="Tag @Eduhelp AI tutor"
-                className="inline-flex min-h-[40px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--brand-mint-ink)] transition-colors hover:bg-[var(--lg-surface-hover)]"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">@Eduhelp</span>
-              </button>
-              <input
-                ref={composerRef}
-                type="text"
-                maxLength={1200}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder={`Message #${group.name} or @Eduhelp your question`}
-                className="min-h-[42px] min-w-0 flex-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-2 text-sm text-[var(--text-espresso)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)]"
-              />
-              <button
-                type="submit"
-                disabled={sending || !draft.trim()}
-                aria-label="Send message"
-                className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45"
-              >
-                <Send className="h-4 w-4" />
-              </button>
-            </form>
-            <p className="mt-1.5 pl-1 text-[11px] text-[var(--text-muted)]">
-              Tag <span className="font-medium text-[var(--text-umber)]">@Eduhelp</span> followed by any question for an AI reply inside this circle.
-            </p>
+          <div className="shrink-0 border-t border-[var(--lg-border)] bg-[var(--lg-surface)]">
+            <TypingIndicator users={typingUsers} />
+            <ReplyComposerBar replyingTo={replyingTo} onCancel={() => setReplyingTo(null)} />
+            {chatLockBanner && (
+              <div className="flex items-center gap-2 border-b border-[var(--lg-border)] bg-[var(--lg-danger-bg)] px-4 py-2 text-xs font-medium text-[var(--lg-danger-text)]">
+                <VolumeX className="h-3.5 w-3.5 shrink-0" />
+                <span>{chatLockBanner}</span>
+              </div>
+            )}
+            <div className="px-3.5 py-3 sm:px-5">
+              <form onSubmit={handleSend} className="flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!canSendMessages}
+                  onClick={handleInsertEduhelp}
+                  title="Tag @Eduhelp AI tutor"
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--brand-mint-ink)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-45"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">@Eduhelp</span>
+                </button>
+                <input
+                  ref={composerRef}
+                  type="text"
+                  maxLength={1200}
+                  disabled={!canSendMessages}
+                  value={draft}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setDraft(nextVal);
+                    notifyTyping(Boolean(nextVal.trim()));
+                  }}
+                  placeholder={
+                    !canSendMessages
+                      ? 'Messaging is currently paused'
+                      : `Message #${liveGroup.name} or @Eduhelp your question`
+                  }
+                  className="min-h-[42px] min-w-0 flex-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-2 text-sm text-[var(--text-espresso)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)] disabled:opacity-50"
+                />
+                <button
+                  type="submit"
+                  disabled={sending || !draft.trim() || !canSendMessages}
+                  aria-label="Send message"
+                  className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              </form>
+              <p className="mt-1.5 pl-1 text-[11px] text-[var(--text-muted)]">
+                Tag <span className="font-medium text-[var(--text-umber)]">@Eduhelp</span> for an AI reply, or slide any message right to reply.
+              </p>
+            </div>
           </div>
         </>
       )}

@@ -99,6 +99,9 @@ export interface ChatMessage {
   videoFilename?: string;
   videoDurationSec?: number;
   swapTopic?: string;
+  replyToId?: string;
+  replyToSender?: string;
+  replyToText?: string;
   createdAt: unknown;
 }
 
@@ -231,7 +234,7 @@ export interface StreakRecord {
 export interface Report {
   id: string;
   reporterId: string;
-  targetType: 'user' | 'course' | 'skill' | 'message';
+  targetType: 'user' | 'course' | 'skill' | 'message' | 'study_group';
   targetId: string;
   reason: string;
   details: string;
@@ -721,6 +724,9 @@ export interface StudyGroup {
   lastSenderName: string;
   inviteCode?: string;
   invitePolicy?: StudyGroupInvitePolicy;
+  chatDisabled?: boolean;
+  chatMutedUntil?: unknown;
+  chatModerationNote?: string;
   active: boolean;
   createdAt: unknown;
   updatedAt: unknown;
@@ -752,6 +758,10 @@ export interface StudyGroupMember {
   avatarUrl: string;
   role: 'owner' | 'member';
   inviteCode?: string;
+  mutedUntil?: unknown;
+  suspended?: boolean;
+  moderationReason?: string;
+  moderatedAt?: unknown;
   joinedAt: unknown;
 }
 
@@ -764,6 +774,34 @@ export interface StudyGroupMessage {
   text: string;
   isAi?: boolean;
   aiModel?: string;
+  replyToId?: string;
   replyToSender?: string;
+  replyToText?: string;
   createdAt: unknown;
+}
+
+export interface StudyGroupAuditFlag {
+  userId: string;
+  displayName: string;
+  severity: 'low' | 'medium' | 'high';
+  reason: string;
+  sampleMessages: string[];
+}
+
+export interface StudyGroupDailyAudit {
+  id: string; // YYYY-MM-DD
+  groupId: string;
+  dateKey: string;
+  checkedMessagesCount: number;
+  summary: string;
+  flaggedUsers: StudyGroupAuditFlag[];
+  model: string;
+  auditedAt: unknown;
+}
+
+export interface ChatTypingStatus {
+  userId: string;
+  displayName: string;
+  typing: boolean;
+  updatedAt: unknown;
 }

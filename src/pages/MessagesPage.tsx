@@ -18,6 +18,14 @@ import {
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
+import { TypingIndicator } from '@/src/components/ui/TypingIndicator';
+import {
+  ReplyComposerBar,
+  ReplyQuotePreview,
+  SwipeToReplyWrapper,
+  type ReplyTarget,
+} from '@/src/components/ui/SwipeToReply';
+import { useChatTyping } from '@/src/hooks/useChatTyping';
 import {
   MemberNameBadges,
   resolveMemberBadgeState,
@@ -121,8 +129,22 @@ export function MessagesPage({
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [showJoinModal, setShowJoinModal] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<ReplyTarget | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
 
   const dmScrollRef = useRef<HTMLDivElement | null>(null);
+  const dmComposerRef = useRef<HTMLInputElement | null>(null);
+
+  const jumpToDmMessage = (messageId?: string) => {
+    if (!messageId) return;
+    const el = document.getElementById(`dm-${messageId}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMsgId(messageId);
+    window.setTimeout(() => {
+      setHighlightedMsgId((prev) => (prev === messageId ? null : prev));
+    }, 1600);
+  };
 
   const clearInviteUrlParam = useCallback(() => {
     onClearInviteCode?.();
@@ -160,7 +182,21 @@ export function MessagesPage({
           });
         }
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Unable to load study groups.', 'error');
+        showToast(
+          err instanceof Error && err.message.startsWith('{')
+            ? (() => {
+                try {
+                  const p = JSON.parse(err.message) as { error?: string; path?: string };
+                  return p.error ? (p.path ? `${p.error} (${p.path})` : p.error) : err.message;
+                } catch {
+                  return err.message;
+                }
+              })()
+            : err instanceof Error
+              ? err.message
+              : 'Unable to load study groups.',
+          'error'
+        );
       } finally {
         setLoadingGroups(false);
       }
@@ -267,6 +303,7 @@ export function MessagesPage({
   const activeGroupId = activeTarget?.type === 'group' ? activeTarget.id : null;
 
   useEffect(() => {
+    setReplyingTo(null);
     if (!user || isDemo || !activeDmId) {
       setMessages([]);
       setScheduledLessons([]);
@@ -290,6 +327,21 @@ export function MessagesPage({
       unsubLessons();
     };
   }, [user?.uid, isDemo, activeDmId]);
+
+  const activeConvForTyping = activeDmId
+    ? conversations.find((c) => c.id === activeDmId) || null
+    : null;
+  const {
+    typingUsers: dmTypingUsers,
+    notifyTyping: notifyDmTyping,
+    stopTyping: stopDmTyping,
+  } = useChatTyping({
+    collectionKind: 'conversations',
+    targetId: activeDmId,
+    enabled: Boolean(user && !isDemo && activeDmId && activeConvForTyping && !activeConvForTyping.blockedBy),
+    userId: user?.uid,
+    displayName: profile?.displayName || user?.displayName || 'Member',
+  });
 
   const handleAcceptInvite = async () => {
     if (!user || isDemo || !invitePreview) return;
@@ -395,8 +447,11 @@ export function MessagesPage({
     }
     const other = getOtherInfo(activeConv);
     setSending(true);
+    stopDmTyping();
     const textToSend = draft;
+    const activeReply = replyingTo;
     setDraft('');
+    setReplyingTo(null);
     try {
       await sendMessage({
         conversationId: activeConv.id,
@@ -404,9 +459,13 @@ export function MessagesPage({
         senderName: profile?.displayName || user.displayName || 'Member',
         recipientId: other.uid,
         text: textToSend,
+        replyToId: activeReply?.id,
+        replyToSender: activeReply?.senderName,
+        replyToText: activeReply?.text,
       });
     } catch (err) {
       setDraft(textToSend);
+      setReplyingTo(activeReply);
       showToast(err instanceof Error ? err.message : 'Failed to send message.', 'error');
     } finally {
       setSending(false);
@@ -1063,68 +1122,108 @@ export function MessagesPage({
                       );
                     }
 
+                    const senderLabel = mine
+                      ? profile?.displayName || user.displayName || 'You'
+                      : activeOther.name;
+                    const quotePreviewText = isVideoSwap
+                      ? m.swapTopic || m.text || 'Video Lesson'
+                      : m.text;
+
                     return (
-                      <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-                        <div
-                          className={`min-w-0 max-w-[88%] break-words [overflow-wrap:anywhere] rounded-2xl px-4 py-2.5 text-sm leading-relaxed sm:max-w-[74%] ${
-                            isVideoSwap
-                              ? mine
-                                ? 'border border-[#00D68F]/35 bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)]'
-                                : 'border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
-                              : mine
-                                ? 'bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)]'
-                                : 'bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
-                          }`}
-                        >
-                          {isVideoSwap && m.videoUrl ? (
-                            <div className="space-y-2">
-                              {m.swapTopic && (
-                                <p className="text-xs font-semibold tracking-tight opacity-95">
-                                  {m.swapTopic}
-                                </p>
-                              )}
-                              <div className="overflow-hidden rounded-xl border border-white/10">
-                                <ProtectedVideoPlayer
-                                  src={m.videoUrl}
-                                  title={m.swapTopic || m.videoFilename || 'Swap Video'}
-                                  compact
-                                />
+                      <SwipeToReplyWrapper
+                        key={m.id}
+                        domId={`dm-${m.id}`}
+                        highlighted={highlightedMsgId === m.id}
+                        alignRight={mine}
+                        disabled={Boolean(activeConv.blockedBy)}
+                        onReply={() => {
+                          setReplyingTo({
+                            id: m.id,
+                            senderName: senderLabel,
+                            text: quotePreviewText.slice(0, 220),
+                          });
+                          dmComposerRef.current?.focus();
+                        }}
+                      >
+                        <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                          <div
+                            className={`min-w-0 max-w-[88%] break-words [overflow-wrap:anywhere] rounded-2xl px-4 py-2.5 text-sm leading-relaxed sm:max-w-[74%] ${
+                              isVideoSwap
+                                ? mine
+                                  ? 'border border-[#00D68F]/35 bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)]'
+                                  : 'border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
+                                : mine
+                                  ? 'bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)]'
+                                  : 'bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
+                            }`}
+                          >
+                            {m.replyToText && (
+                              <ReplyQuotePreview
+                                senderName={m.replyToSender}
+                                text={m.replyToText}
+                                onDarkBubble={mine}
+                                onClick={m.replyToId ? () => jumpToDmMessage(m.replyToId) : undefined}
+                              />
+                            )}
+                            {isVideoSwap && m.videoUrl ? (
+                              <div className="space-y-2">
+                                {m.swapTopic && (
+                                  <p className="text-xs font-semibold tracking-tight opacity-95">
+                                    {m.swapTopic}
+                                  </p>
+                                )}
+                                <div className="overflow-hidden rounded-xl border border-white/10">
+                                  <ProtectedVideoPlayer
+                                    src={m.videoUrl}
+                                    title={m.swapTopic || m.videoFilename || 'Swap Video'}
+                                    compact
+                                  />
+                                </div>
+                                <p className="text-xs leading-relaxed opacity-85">{m.text}</p>
                               </div>
-                              <p className="text-xs leading-relaxed opacity-85">{m.text}</p>
-                            </div>
-                          ) : (
-                            m.text
-                          )}
+                            ) : (
+                              m.text
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      </SwipeToReplyWrapper>
                     );
                   })
                 )}
               </div>
 
-              <form
-                onSubmit={handleSend}
-                className="flex min-w-0 shrink-0 items-center gap-2 border-t border-[var(--lg-border)] bg-[var(--lg-surface)] px-3.5 py-3 sm:gap-2.5 sm:px-5"
-              >
-                <input
-                  type="text"
-                  maxLength={2000}
-                  disabled={Boolean(activeConv.blockedBy)}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder={activeConv.blockedBy ? 'Conversation is blocked' : 'Message...'}
-                  className="min-h-[42px] min-w-0 flex-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-2 text-sm text-[var(--text-espresso)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)] disabled:opacity-50"
-                />
-                <button
-                  type="submit"
-                  disabled={sending || !draft.trim() || Boolean(activeConv.blockedBy)}
-                  aria-label="Send message"
-                  className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-4 py-2 text-sm font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45 sm:px-5"
+              <div className="shrink-0 border-t border-[var(--lg-border)] bg-[var(--lg-surface)]">
+                <TypingIndicator users={dmTypingUsers} />
+                <ReplyComposerBar replyingTo={replyingTo} onCancel={() => setReplyingTo(null)} />
+                <form
+                  onSubmit={handleSend}
+                  className="flex min-w-0 items-center gap-2 px-3.5 py-3 sm:gap-2.5 sm:px-5"
                 >
-                  <Send className="h-3.5 w-3.5" />
-                  Send
-                </button>
-              </form>
+                  <input
+                    ref={dmComposerRef}
+                    type="text"
+                    maxLength={2000}
+                    disabled={Boolean(activeConv.blockedBy)}
+                    value={draft}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setDraft(nextVal);
+                      notifyDmTyping(Boolean(nextVal.trim()));
+                    }}
+                    placeholder={activeConv.blockedBy ? 'Conversation is blocked' : 'Message... (slide any message to reply)'}
+                    className="min-h-[42px] min-w-0 flex-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-2 text-sm text-[var(--text-espresso)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)] disabled:opacity-50"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sending || !draft.trim() || Boolean(activeConv.blockedBy)}
+                    aria-label="Send message"
+                    className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-4 py-2 text-sm font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45 sm:px-5"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Send
+                  </button>
+                </form>
+              </div>
             </>
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-[var(--text-muted)]">

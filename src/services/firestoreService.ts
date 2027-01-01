@@ -54,6 +54,7 @@ import type {
   CertificateLayoutStyle,
   CertificateTemplate,
   ChatMessage,
+  ChatTypingStatus,
   CoinTransaction,
   Conversation,
   Course,
@@ -1470,21 +1471,29 @@ export async function sendMessage(params: {
   senderName: string;
   recipientId: string;
   text: string;
+  replyToId?: string;
+  replyToSender?: string;
+  replyToText?: string;
 }): Promise<void> {
   const firestore = requireDb();
   const msgId = makeId('msg');
   const cleanText = clampStr(params.text, 2000);
   if (!cleanText) return;
 
+  const messagePayload: Record<string, unknown> = {
+    id: msgId,
+    conversationId: params.conversationId,
+    senderId: params.senderId,
+    text: cleanText,
+    createdAt: serverTimestamp(),
+  };
+  if (params.replyToId) messagePayload.replyToId = clampStr(params.replyToId, 128);
+  if (params.replyToSender) messagePayload.replyToSender = clampStr(params.replyToSender, 80);
+  if (params.replyToText) messagePayload.replyToText = clampStr(params.replyToText, 240);
+
   try {
     const batch = writeBatch(firestore);
-    batch.set(doc(firestore, 'conversations', params.conversationId, 'messages', msgId), {
-      id: msgId,
-      conversationId: params.conversationId,
-      senderId: params.senderId,
-      text: cleanText,
-      createdAt: serverTimestamp(),
-    });
+    batch.set(doc(firestore, 'conversations', params.conversationId, 'messages', msgId), messagePayload);
     batch.update(doc(firestore, 'conversations', params.conversationId), {
       lastMessage: cleanText.slice(0, 500),
       lastSenderId: params.senderId,
@@ -1524,7 +1533,7 @@ export async function toggleBlockConversation(conversationId: string, blockedByU
 // -----------------------------------------------------------------------------
 export async function createSafetyReport(params: {
   reporterId: string;
-  targetType: 'user' | 'course' | 'skill' | 'message';
+  targetType: 'user' | 'course' | 'skill' | 'message' | 'study_group';
   targetId: string;
   reason: string;
   details: string;
@@ -5477,6 +5486,46 @@ export async function updateScheduledVideoLessonStatus(params: {
   }
 }
 
+export async function setChatTypingStatus(params: {
+  collectionKind: 'conversations' | 'studyGroups';
+  targetId: string;
+  userId: string;
+  displayName: string;
+  typing: boolean;
+}): Promise<void> {
+  if (!db) return;
+  try {
+    await setDoc(
+      doc(db, params.collectionKind, params.targetId, 'typing', params.userId),
+      {
+        userId: params.userId,
+        displayName: clampStr(params.displayName, 80) || 'Member',
+        typing: params.typing,
+        updatedAt: serverTimestamp(),
+      }
+    );
+  } catch {
+    // Ephemeral typing status is best-effort; never interrupt chat UX on transient errors.
+  }
+}
 
-
-
+export function subscribeToChatTyping(
+  collectionKind: 'conversations' | 'studyGroups',
+  targetId: string,
+  onData: (statuses: ChatTypingStatus[]) => void
+): Unsubscribe {
+  if (!db) {
+    onData([]);
+    return () => undefined;
+  }
+  const q = query(collection(db, collectionKind, targetId, 'typing'), limit(25));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => d.data() as ChatTypingStatus));
+    },
+    () => {
+      onData([]);
+    }
+  );
+}

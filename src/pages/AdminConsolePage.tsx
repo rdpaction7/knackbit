@@ -33,7 +33,11 @@ import {
   subscribeToVideoServerSetting,
 } from '@/src/services/firestoreService';
 import { resolveVideoServerLabel } from '@/src/lib/videoServer';
-import type { AdminAuditLog, Course, CourseChangeRequest, PlatformBroadcast, Report, SkillCategory, SkillListing, VideoServerSetting } from '@/src/types';
+import {
+  adminModerateStudyGroupChat,
+  getStudyGroupById,
+} from '@/src/services/communityService';
+import type { AdminAuditLog, Course, CourseChangeRequest, PlatformBroadcast, Report, SkillCategory, SkillListing, StudyGroup, VideoServerSetting } from '@/src/types';
 
 interface ConsoleEntry {
   id: string;
@@ -122,6 +126,8 @@ export function AdminConsolePage() {
   const [skills, setSkills] = useState<SkillListing[]>([]);
   const [categories, setCategories] = useState<SkillCategory[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
+  const [reportedGroups, setReportedGroups] = useState<Record<string, StudyGroup>>({});
+  const [busyGroupModId, setBusyGroupModId] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
 
   // Category Form
@@ -186,7 +192,26 @@ export function AdminConsolePage() {
     if (cChangesRes.status === 'fulfilled') setPendingChanges(cChangesRes.value);
     if (sListRes.status === 'fulfilled') setSkills(sListRes.value);
     if (catListRes.status === 'fulfilled') setCategories(catListRes.value);
-    if (rListRes.status === 'fulfilled') setReports(rListRes.value);
+    if (rListRes.status === 'fulfilled') {
+      setReports(rListRes.value);
+      const sgIds = Array.from(
+        new Set(
+          rListRes.value
+            .filter((r) => r.targetType === 'study_group')
+            .map((r) => r.targetId)
+        )
+      );
+      if (sgIds.length > 0) {
+        const fetched = await Promise.all(sgIds.map((gid) => getStudyGroupById(gid)));
+        const nextMap: Record<string, StudyGroup> = {};
+        fetched.forEach((g) => {
+          if (g) nextMap[g.id] = g;
+        });
+        setReportedGroups(nextMap);
+      } else {
+        setReportedGroups({});
+      }
+    }
     if (aListRes.status === 'fulfilled') setAuditLogs(aListRes.value);
 
     const firstRejected = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
@@ -1644,43 +1669,168 @@ export function AdminConsolePage() {
               No safety reports in queue.
             </p>
           ) : (
-            reports.map((rep) => (
-              <div key={rep.id} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E2D8C8] bg-[#FFFDF9] p-5">
-                <div>
-                  <p className="text-xs text-[#847566]">
-                    {rep.targetType} · {rep.targetId} · <span className="font-semibold text-[#8C6239]">{rep.status}</span>
-                  </p>
-                  <p className="mt-1 text-sm font-semibold text-[#231B15]">{rep.reason}</p>
-                  <p className="text-xs text-[#5E5044]">{rep.details}</p>
-                </div>
-                {rep.status === 'open' && (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await adminResolveReport(rep.id, 'resolved');
-                        showToast('Report resolved.', 'success');
-                        await loadModerationData();
-                      }}
-                      className="rounded-lg bg-[#4E5D42] px-3 py-1.5 text-xs text-white"
-                    >
-                      Resolve
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await adminResolveReport(rep.id, 'dismissed');
-                        showToast('Report dismissed.', 'info');
-                        await loadModerationData();
-                      }}
-                      className="rounded-lg border border-[#E2D8C8] px-3 py-1.5 text-xs"
-                    >
-                      Dismiss
-                    </button>
+            reports.map((rep) => {
+              const targetGroup =
+                rep.targetType === 'study_group' ? reportedGroups[rep.targetId] : undefined;
+              const groupMutedMs = (() => {
+                const ts = targetGroup?.chatMutedUntil;
+                if (!ts) return 0;
+                if (typeof ts === 'object' && ts !== null && 'toMillis' in ts) {
+                  return (ts as { toMillis: () => number }).toMillis();
+                }
+                if (typeof ts === 'object' && ts !== null && 'seconds' in ts) {
+                  return ((ts as { seconds: number }).seconds || 0) * 1000;
+                }
+                return typeof ts === 'number' ? ts : 0;
+              })();
+              const isGroupMutedNow = groupMutedMs > Date.now();
+              const isGroupDisabledNow = Boolean(targetGroup?.chatDisabled);
+              const isGroupBusy = busyGroupModId === rep.targetId;
+
+              return (
+                <div key={rep.id} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E2D8C8] bg-[#FFFDF9] p-5">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-[#847566]">
+                      {rep.targetType === 'study_group' && targetGroup ? `study_group · #${targetGroup.name}` : `${rep.targetType} · ${rep.targetId}`} ·{' '}
+                      <span className="font-semibold text-[#8C6239]">{rep.status}</span>
+                      {rep.targetType === 'study_group' && isGroupDisabledNow && (
+                        <span className="ml-2 font-semibold text-red-700">· All messages disabled</span>
+                      )}
+                      {rep.targetType === 'study_group' && !isGroupDisabledNow && isGroupMutedNow && (
+                        <span className="ml-2 font-semibold text-[#8C6239]">· Group muted</span>
+                      )}
+                    </p>
+                    <p className="mt-1 text-sm font-semibold text-[#231B15]">{rep.reason}</p>
+                    <p className="text-xs text-[#5E5044]">{rep.details}</p>
                   </div>
-                )}
-              </div>
-            ))
+                  <div className="flex flex-wrap items-center gap-2">
+                    {rep.targetType === 'study_group' && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isGroupBusy}
+                          onClick={async () => {
+                            setBusyGroupModId(rep.targetId);
+                            try {
+                              await adminModerateStudyGroupChat({
+                                groupId: rep.targetId,
+                                chatDisabled: !isGroupDisabledNow,
+                                note: !isGroupDisabledNow ? rep.reason : '',
+                              });
+                              showToast(
+                                isGroupDisabledNow
+                                  ? 'Re-enabled messages for this study circle.'
+                                  : 'Disabled all messages for this study circle.',
+                                'success'
+                              );
+                              await loadModerationData();
+                            } finally {
+                              setBusyGroupModId(null);
+                            }
+                          }}
+                          className="rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-100 disabled:opacity-50"
+                        >
+                          {isGroupDisabledNow ? 'Re-enable Chat' : 'Disable Whole Messages'}
+                        </button>
+                        {isGroupMutedNow ? (
+                          <button
+                            type="button"
+                            disabled={isGroupBusy}
+                            onClick={async () => {
+                              setBusyGroupModId(rep.targetId);
+                              try {
+                                await adminModerateStudyGroupChat({
+                                  groupId: rep.targetId,
+                                  muteMinutes: null,
+                                });
+                                showToast('Unmuted study circle.', 'success');
+                                await loadModerationData();
+                              } finally {
+                                setBusyGroupModId(null);
+                              }
+                            }}
+                            className="rounded-lg border border-[#E2D8C8] px-3 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#F3ECE1] disabled:opacity-50"
+                          >
+                            Unmute Group
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isGroupBusy}
+                              onClick={async () => {
+                                setBusyGroupModId(rep.targetId);
+                                try {
+                                  await adminModerateStudyGroupChat({
+                                    groupId: rep.targetId,
+                                    muteMinutes: 60,
+                                    note: rep.reason,
+                                  });
+                                  showToast('Muted study circle for 1 hour.', 'info');
+                                  await loadModerationData();
+                                } finally {
+                                  setBusyGroupModId(null);
+                                }
+                              }}
+                              className="rounded-lg border border-[#E2D8C8] px-3 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#F3ECE1] disabled:opacity-50"
+                            >
+                              Mute Group 1h
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isGroupBusy}
+                              onClick={async () => {
+                                setBusyGroupModId(rep.targetId);
+                                try {
+                                  await adminModerateStudyGroupChat({
+                                    groupId: rep.targetId,
+                                    muteMinutes: 24 * 60,
+                                    note: rep.reason,
+                                  });
+                                  showToast('Muted study circle for 24 hours.', 'info');
+                                  await loadModerationData();
+                                } finally {
+                                  setBusyGroupModId(null);
+                                }
+                              }}
+                              className="rounded-lg border border-[#E2D8C8] px-3 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#F3ECE1] disabled:opacity-50"
+                            >
+                              Mute Group 24h
+                            </button>
+                          </>
+                        )}
+                      </>
+                    )}
+                    {rep.status === 'open' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await adminResolveReport(rep.id, 'resolved');
+                            showToast('Report resolved.', 'success');
+                            await loadModerationData();
+                          }}
+                          className="rounded-lg bg-[#4E5D42] px-3 py-1.5 text-xs text-white"
+                        >
+                          Resolve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await adminResolveReport(rep.id, 'dismissed');
+                            showToast('Report dismissed.', 'info');
+                            await loadModerationData();
+                          }}
+                          className="rounded-lg border border-[#E2D8C8] px-3 py-1.5 text-xs"
+                        >
+                          Dismiss
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
       )}

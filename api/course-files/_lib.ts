@@ -256,12 +256,16 @@ async function verifyFirebaseIdTokenRS256(idToken: string, projectId: string): P
 }
 
 // Lazily loads firebase-admin ONLY when FIREBASE_SERVICE_ACCOUNT_KEY JSON is provided
+interface MinimalAdminQuery {
+  limit(n: number): {
+    get(): Promise<{ docs: Array<{ id: string; data(): Record<string, unknown> | undefined }> }>;
+  };
+}
+
 interface MinimalAdminFirestore {
   doc(docPath: string): { get(): Promise<{ exists: boolean; id: string; data(): Record<string, unknown> | undefined }> };
-  collection(name: string): {
-    limit(n: number): {
-      get(): Promise<{ docs: Array<{ id: string; data(): Record<string, unknown> | undefined }> }>;
-    };
+  collection(name: string): MinimalAdminQuery & {
+    orderBy(field: string, direction?: 'asc' | 'desc'): MinimalAdminQuery;
   };
 }
 
@@ -598,13 +602,26 @@ export async function readFirestoreDoc(docPath: string, idToken: string): Promis
 export async function listFirestoreCollection(
   collectionName: string,
   idToken: string,
-  maxDocs = 500
+  maxDocs = 500,
+  orderBy?: string
 ): Promise<Record<string, unknown>[]> {
   const db = await getOptionalAdminDb();
   if (db) {
     try {
-      const snap = await db.collection(collectionName).limit(maxDocs).get();
-      return snap.docs.map((d) => ({ _id: d.id, ...(d.data() || {}) }));
+      const baseCol = db.collection(collectionName);
+      const queryRef = orderBy
+        ? (() => {
+            const [field, dirRaw] = orderBy.trim().split(/\s+/);
+            return field
+              ? baseCol.orderBy(field, dirRaw?.toLowerCase() === 'desc' ? 'desc' : 'asc')
+              : baseCol;
+          })()
+        : baseCol;
+      const snap = await queryRef.limit(maxDocs).get();
+      return snap.docs.map((d: { id: string; data(): Record<string, unknown> | undefined }) => ({
+        _id: d.id,
+        ...(d.data() || {}),
+      }));
     } catch {
       // Fallback to caller-token REST list if ADC unavailable
     }
@@ -615,6 +632,7 @@ export async function listFirestoreCollection(
   while (docs.length < maxDocs) {
     const pageSize = Math.min(100, maxDocs - docs.length);
     const params = new URLSearchParams({ pageSize: String(pageSize) });
+    if (orderBy) params.set('orderBy', orderBy);
     if (pageToken) params.set('pageToken', pageToken);
 
     const res = await fetch(`${FIRESTORE_REST_BASE}/${collectionName}?${params.toString()}`, {

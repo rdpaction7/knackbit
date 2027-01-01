@@ -404,7 +404,8 @@ service cloud.firestore {
     function isValidChatMessage(data) {
       let allowedKeys = [
         'id', 'conversationId', 'senderId', 'text', 'createdAt',
-        'kind', 'lessonId', 'videoUrl', 'videoKey', 'videoFilename', 'videoDurationSec', 'swapTopic'
+        'kind', 'lessonId', 'videoUrl', 'videoKey', 'videoFilename', 'videoDurationSec', 'swapTopic',
+        'replyToId', 'replyToSender', 'replyToText'
       ];
       let hasVideo = ('kind' in data.keys() && data.kind == 'video_swap') ||
         'videoUrl' in data.keys() ||
@@ -419,6 +420,9 @@ service cloud.firestore {
         (!('kind' in data.keys()) || data.kind in ['text', 'video_swap', 'lesson_invite']) &&
         (!('lessonId' in data.keys()) || isValidId(data.lessonId)) &&
         (!('swapTopic' in data.keys()) || (data.swapTopic is string && data.swapTopic.size() <= 120)) &&
+        (!('replyToId' in data.keys()) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
+        (!('replyToSender' in data.keys()) || (data.replyToSender is string && data.replyToSender.size() <= 80)) &&
+        (!('replyToText' in data.keys()) || (data.replyToText is string && data.replyToText.size() <= 240)) &&
         (!('videoDurationSec' in data.keys()) || (data.videoDurationSec is int && data.videoDurationSec >= 0 && data.videoDurationSec <= 86400)) &&
         (!hasVideo || (
           'kind' in data.keys() &&
@@ -641,7 +645,7 @@ service cloud.firestore {
         data.keys().hasOnly(['id', 'reporterId', 'targetType', 'targetId', 'reason', 'details', 'status', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         isValidId(data.reporterId) &&
-        data.targetType in ['user', 'course', 'skill', 'message'] &&
+        data.targetType in ['user', 'course', 'skill', 'message', 'study_group'] &&
         data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
         data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 120 &&
         data.details is string && data.details.size() <= 1000 &&
@@ -1055,6 +1059,7 @@ service cloud.firestore {
       let pPath = /databases/$(database)/documents/courseProgress/$(incoming().courseId + '_' + incoming().userId);
       let oldCertId = exists(pPath) ? get(pPath).data.certificateId : '';
       let oldCertPath = /databases/$(database)/documents/certificates/$(oldCertId);
+      let oldCert = get(oldCertPath).data;
       return isCourseCreator(incoming().courseId) &&
         exists(pPath) &&
         isValidId(oldCertId) &&
@@ -1064,26 +1069,67 @@ service cloud.firestore {
         existsAfter(pPath) &&
         getAfter(pPath).data.certificateId == newCertId &&
         getAfter(pPath).data.completed == true &&
-        incoming().userId == get(oldCertPath).data.userId &&
-        incoming().studentName == get(oldCertPath).data.studentName &&
-        incoming().courseId == get(oldCertPath).data.courseId &&
-        incoming().creatorName == get(oldCertPath).data.creatorName &&
-        incoming().templateId == get(oldCertPath).data.templateId &&
-        incoming().templateName == get(oldCertPath).data.templateName &&
-        incoming().layoutStyle == get(oldCertPath).data.layoutStyle &&
-        incoming().title == get(oldCertPath).data.title &&
-        incoming().subtitle == get(oldCertPath).data.subtitle &&
-        incoming().bodyText == get(oldCertPath).data.bodyText &&
-        incoming().issuerName == get(oldCertPath).data.issuerName &&
-        incoming().issuerTitle == get(oldCertPath).data.issuerTitle &&
-        incoming().accentColor == get(oldCertPath).data.accentColor &&
-        incoming().secondaryColor == get(oldCertPath).data.secondaryColor &&
-        incoming().showSeal == get(oldCertPath).data.showSeal &&
-        incoming().showBorder == get(oldCertPath).data.showBorder &&
-        incoming().completionDate == get(oldCertPath).data.completionDate &&
-        incoming().revoked == get(oldCertPath).data.revoked &&
-        incoming().issuedAt == get(oldCertPath).data.issuedAt &&
+        incoming().userId == oldCert.userId &&
+        incoming().studentName == oldCert.studentName &&
+        incoming().courseId == oldCert.courseId &&
+        incoming().creatorName == oldCert.creatorName &&
+        incoming().templateId == oldCert.templateId &&
+        incoming().templateName == oldCert.templateName &&
+        incoming().layoutStyle == oldCert.layoutStyle &&
+        incoming().title == oldCert.title &&
+        incoming().subtitle == oldCert.subtitle &&
+        incoming().bodyText == oldCert.bodyText &&
+        incoming().issuerName == oldCert.issuerName &&
+        incoming().issuerTitle == oldCert.issuerTitle &&
+        incoming().accentColor == oldCert.accentColor &&
+        incoming().secondaryColor == oldCert.secondaryColor &&
+        incoming().showSeal == oldCert.showSeal &&
+        incoming().showBorder == oldCert.showBorder &&
+        incoming().completionDate == oldCert.completionDate &&
+        incoming().revoked == oldCert.revoked &&
+        incoming().issuedAt == oldCert.issuedAt &&
         (!('creatorId' in incoming().keys()) || incoming().creatorId == request.auth.uid);
+    }
+
+    function canCreateScheduledLessonInConv(convId) {
+      let cPath = /databases/$(database)/documents/conversations/$(convId);
+      let cData = get(cPath).data;
+      return exists(cPath) &&
+        request.auth.uid in cData.participantIds &&
+        incoming().partnerId in cData.participantIds &&
+        cData.blockedBy == '' &&
+        isVerifiedSwapper(cData.participantA) &&
+        isVerifiedSwapper(cData.participantB);
+    }
+
+    function areConvParticipantsVerified(convId) {
+      let cPath = /databases/$(database)/documents/conversations/$(convId);
+      let cData = get(cPath).data;
+      return exists(cPath) &&
+        isVerifiedSwapper(cData.participantA) &&
+        isVerifiedSwapper(cData.participantB);
+    }
+
+    function canCreatorEditCourseDraft(courseId) {
+      let cPath = /databases/$(database)/documents/courses/$(courseId);
+      let cData = get(cPath).data;
+      return exists(cPath) &&
+        cData.creatorId == request.auth.uid &&
+        cData.status in ['draft', 'pending', 'rejected'];
+    }
+
+    function canAdminSyncLessonFromChangeRequest(courseId, lessonId) {
+      let reqPath = /databases/$(database)/documents/courseChangeRequests/$(courseId);
+      let reqLessonPath = /databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId);
+      let reqLesson = get(reqLessonPath).data;
+      return isAdmin() &&
+        exists(reqPath) &&
+        get(reqPath).data.status == 'pending' &&
+        exists(reqLessonPath) &&
+        reqLesson.creatorId == incoming().creatorId &&
+        reqLesson.mediaUrl == incoming().mediaUrl &&
+        reqLesson.altMediaUrl == incoming().altMediaUrl &&
+        reqLesson.filename == incoming().filename;
     }
 
     // -------------------------------------------------------------------------
@@ -1091,37 +1137,40 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     function isValidPromoDiscount(courseId, coursePrice, promoCode, pricePaid) {
       let promoPath = /databases/$(database)/documents/coursePromoCodes/$(courseId + '_' + promoCode);
+      let pData = get(promoPath).data;
       return promoCode is string &&
         promoCode.size() >= 3 &&
         promoCode.size() <= 24 &&
         exists(promoPath) &&
-        get(promoPath).data.active == true &&
-        get(promoPath).data.courseId == courseId &&
-        get(promoPath).data.usedCount < get(promoPath).data.maxUses &&
-        pricePaid == int(math.floor((coursePrice * (100 - get(promoPath).data.discountPercent)) / 100.0));
+        pData.active == true &&
+        pData.courseId == courseId &&
+        pData.usedCount < pData.maxUses &&
+        pricePaid == int(math.floor((coursePrice * (100 - pData.discountPercent)) / 100.0));
     }
 
     function isValidWalletPurchaseUpdate(userId) {
       let courseId = incoming().lastActionRef;
       let coursePath = /databases/$(database)/documents/courses/$(courseId);
       let enrollPath = /databases/$(database)/documents/enrollments/$(courseId + '_' + userId);
-      let expectedPrice = ('promoCode' in getAfter(enrollPath).data.keys() && getAfter(enrollPath).data.promoCode != '')
-        ? getAfter(enrollPath).data.pricePaid
-        : get(coursePath).data.price;
+      let cData = get(coursePath).data;
+      let eData = getAfter(enrollPath).data;
+      let expectedPrice = ('promoCode' in eData.keys() && eData.promoCode != '')
+        ? eData.pricePaid
+        : cData.price;
       return isOwner(userId) &&
         isValidId(courseId) &&
         exists(coursePath) &&
-        get(coursePath).data.status == 'approved' &&
-        get(coursePath).data.price >= 1 &&
-        get(coursePath).data.price <= 50 &&
-        get(coursePath).data.creatorId != userId &&
+        cData.status == 'approved' &&
+        cData.price >= 1 &&
+        cData.price <= 50 &&
+        cData.creatorId != userId &&
         !exists(enrollPath) &&
         existsAfter(enrollPath) &&
         expectedPrice >= 1 &&
-        expectedPrice <= get(coursePath).data.price &&
+        expectedPrice <= cData.price &&
         (
-          expectedPrice == get(coursePath).data.price ||
-          isValidPromoDiscount(courseId, get(coursePath).data.price, getAfter(enrollPath).data.promoCode, expectedPrice)
+          expectedPrice == cData.price ||
+          isValidPromoDiscount(courseId, cData.price, eData.promoCode, expectedPrice)
         ) &&
         incoming().balance == existing().balance - expectedPrice &&
         incoming().totalSpent == existing().totalSpent + expectedPrice &&
@@ -1132,29 +1181,31 @@ service cloud.firestore {
       let ref = incoming().lastActionRef;
       let bundleId = ref.size() > 7 ? ref[7:ref.size()] : '';
       let bundlePath = /databases/$(database)/documents/courseBundles/$(bundleId);
+      let bData = get(bundlePath).data;
       return isOwner(userId) &&
         ref.matches('^bundle_[a-zA-Z0-9_\\-]+$') &&
         isValidId(bundleId) &&
         exists(bundlePath) &&
-        get(bundlePath).data.active == true &&
-        get(bundlePath).data.creatorId != userId &&
-        get(bundlePath).data.bundlePrice >= 1 &&
-        getAfter(bundlePath).data.enrollmentsCount == get(bundlePath).data.enrollmentsCount + 1 &&
-        incoming().balance == existing().balance - get(bundlePath).data.bundlePrice &&
-        incoming().totalSpent == existing().totalSpent + get(bundlePath).data.bundlePrice &&
+        bData.active == true &&
+        bData.creatorId != userId &&
+        bData.bundlePrice >= 1 &&
+        getAfter(bundlePath).data.enrollmentsCount == bData.enrollmentsCount + 1 &&
+        incoming().balance == existing().balance - bData.bundlePrice &&
+        incoming().totalSpent == existing().totalSpent + bData.bundlePrice &&
         incoming().totalEarned == existing().totalEarned;
     }
 
     function isValidWalletStreakUpdate(userId) {
       let dateKey = incoming().lastActionRef;
       let claimPath = /databases/$(database)/documents/rewardClaims/$(userId + '_streak_' + dateKey);
+      let cAfter = getAfter(claimPath).data;
       return isOwner(userId) &&
         dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
         !exists(claimPath) &&
         existsAfter(claimPath) &&
-        getAfter(claimPath).data.userId == userId &&
-        getAfter(claimPath).data.claimType == 'daily_streak' &&
-        getAfter(claimPath).data.amount == 2 &&
+        cAfter.userId == userId &&
+        cAfter.claimType == 'daily_streak' &&
+        cAfter.amount == 2 &&
         incoming().balance == existing().balance + 2 &&
         incoming().totalEarned == existing().totalEarned + 2 &&
         incoming().totalSpent == existing().totalSpent;
@@ -1163,12 +1214,13 @@ service cloud.firestore {
     function isValidWalletCreatorMilestoneUpdate(userId) {
       let courseId = incoming().lastActionRef;
       let coursePath = /databases/$(database)/documents/courses/$(courseId);
+      let cData = get(coursePath).data;
       return isOwner(userId) &&
         isValidId(courseId) &&
         exists(coursePath) &&
-        get(coursePath).data.creatorId == userId &&
-        get(coursePath).data.uniqueViewsCount >= (get(coursePath).data.rewardedMilestones + 1) * 50 &&
-        getAfter(coursePath).data.rewardedMilestones == get(coursePath).data.rewardedMilestones + 1 &&
+        cData.creatorId == userId &&
+        cData.uniqueViewsCount >= (cData.rewardedMilestones + 1) * 50 &&
+        getAfter(coursePath).data.rewardedMilestones == cData.rewardedMilestones + 1 &&
         incoming().balance == existing().balance + 1 &&
         incoming().totalEarned == existing().totalEarned + 1 &&
         incoming().totalSpent == existing().totalSpent;
@@ -1178,19 +1230,20 @@ service cloud.firestore {
       let ref = incoming().lastActionRef;
       let bountyId = ref.size() > 11 ? ref[11:ref.size()] : '';
       let bountyPath = /databases/$(database)/documents/bounties/$(bountyId);
+      let bData = get(bountyPath).data;
       return isOwner(userId) &&
         ref.matches('^bounty_pay_[a-zA-Z0-9_\\-]+$') &&
         isValidId(bountyId) &&
         exists(bountyPath) &&
-        get(bountyPath).data.authorId == userId &&
-        get(bountyPath).data.status == 'in_progress' &&
-        get(bountyPath).data.claimedById != '' &&
-        get(bountyPath).data.claimedById != userId &&
-        get(bountyPath).data.rewardCoins >= 1 &&
-        get(bountyPath).data.rewardCoins <= 100 &&
+        bData.authorId == userId &&
+        bData.status == 'in_progress' &&
+        bData.claimedById != '' &&
+        bData.claimedById != userId &&
+        bData.rewardCoins >= 1 &&
+        bData.rewardCoins <= 100 &&
         getAfter(bountyPath).data.status == 'completed' &&
-        incoming().balance == existing().balance - get(bountyPath).data.rewardCoins &&
-        incoming().totalSpent == existing().totalSpent + get(bountyPath).data.rewardCoins &&
+        incoming().balance == existing().balance - bData.rewardCoins &&
+        incoming().totalSpent == existing().totalSpent + bData.rewardCoins &&
         incoming().totalEarned == existing().totalEarned;
     }
 
@@ -1198,22 +1251,23 @@ service cloud.firestore {
       let ref = incoming().lastActionRef;
       let bountyId = ref.size() > 12 ? ref[12:ref.size()] : '';
       let bountyPath = /databases/$(database)/documents/bounties/$(bountyId);
-      let payerId = exists(bountyPath) ? get(bountyPath).data.authorId : '';
+      let bData = get(bountyPath).data;
+      let payerId = exists(bountyPath) ? bData.authorId : '';
       let payerWallet = /databases/$(database)/documents/wallets/$(payerId);
       return isValidId(bountyId) &&
         ref.matches('^bounty_earn_[a-zA-Z0-9_\\-]+$') &&
         exists(bountyPath) &&
-        get(bountyPath).data.authorId == request.auth.uid &&
-        get(bountyPath).data.claimedById == userId &&
+        bData.authorId == request.auth.uid &&
+        bData.claimedById == userId &&
         userId != request.auth.uid &&
-        get(bountyPath).data.status == 'in_progress' &&
-        get(bountyPath).data.rewardCoins >= 1 &&
-        get(bountyPath).data.rewardCoins <= 100 &&
+        bData.status == 'in_progress' &&
+        bData.rewardCoins >= 1 &&
+        bData.rewardCoins <= 100 &&
         getAfter(bountyPath).data.status == 'completed' &&
         exists(payerWallet) &&
-        getAfter(payerWallet).data.balance == get(payerWallet).data.balance - get(bountyPath).data.rewardCoins &&
-        incoming().balance == existing().balance + get(bountyPath).data.rewardCoins &&
-        incoming().totalEarned == existing().totalEarned + get(bountyPath).data.rewardCoins &&
+        getAfter(payerWallet).data.balance == get(payerWallet).data.balance - bData.rewardCoins &&
+        incoming().balance == existing().balance + bData.rewardCoins &&
+        incoming().totalEarned == existing().totalEarned + bData.rewardCoins &&
         incoming().totalSpent == existing().totalSpent;
     }
 
@@ -1399,7 +1453,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'slug', 'name', 'topic', 'description', 'creatorId', 'creatorName',
           'membersCount', 'messagesCount', 'lastMessage', 'lastSenderName',
-          'inviteCode', 'invitePolicy', 'active', 'createdAt', 'updatedAt'
+          'inviteCode', 'invitePolicy', 'chatDisabled', 'chatMutedUntil', 'chatModerationNote',
+          'active', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 60 && data.slug.matches('^[a-z0-9\\-]+$') &&
@@ -1414,6 +1469,9 @@ service cloud.firestore {
         data.lastSenderName is string && data.lastSenderName.size() <= 80 &&
         (!('inviteCode' in data.keys()) || isValidInviteCode(data.inviteCode)) &&
         data.get('invitePolicy', 'anyone') in ['anyone', 'owner_only', 'disabled'] &&
+        (!('chatDisabled' in data.keys()) || data.chatDisabled is bool) &&
+        (!('chatMutedUntil' in data.keys()) || data.chatMutedUntil == null || data.chatMutedUntil is timestamp) &&
+        (!('chatModerationNote' in data.keys()) || (data.chatModerationNote is string && data.chatModerationNote.size() <= 240)) &&
         data.active is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -1450,19 +1508,29 @@ service cloud.firestore {
 
     function isValidStudyGroupMember(data) {
       return data.keys().hasAll(['userId', 'groupId', 'displayName', 'avatarUrl', 'role', 'joinedAt']) &&
-        data.keys().hasOnly(['userId', 'groupId', 'displayName', 'avatarUrl', 'role', 'inviteCode', 'joinedAt']) &&
+        data.keys().hasOnly([
+          'userId', 'groupId', 'displayName', 'avatarUrl', 'role', 'inviteCode',
+          'mutedUntil', 'suspended', 'moderationReason', 'moderatedAt', 'joinedAt'
+        ]) &&
         isValidId(data.userId) &&
         isValidId(data.groupId) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         data.avatarUrl is string && data.avatarUrl.size() <= 500 &&
         data.role in ['owner', 'member'] &&
         (!('inviteCode' in data.keys()) || isValidInviteCode(data.inviteCode)) &&
+        (!('mutedUntil' in data.keys()) || data.mutedUntil == null || data.mutedUntil is timestamp) &&
+        (!('suspended' in data.keys()) || data.suspended is bool) &&
+        (!('moderationReason' in data.keys()) || (data.moderationReason is string && data.moderationReason.size() <= 240)) &&
+        (!('moderatedAt' in data.keys()) || data.moderatedAt == null || data.moderatedAt is timestamp) &&
         data.joinedAt is timestamp;
     }
 
     function isValidStudyGroupMessage(data) {
       return data.keys().hasAll(['id', 'groupId', 'senderId', 'senderName', 'senderAvatarUrl', 'text', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'groupId', 'senderId', 'senderName', 'senderAvatarUrl', 'text', 'isAi', 'aiModel', 'replyToSender', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'groupId', 'senderId', 'senderName', 'senderAvatarUrl', 'text',
+          'isAi', 'aiModel', 'replyToId', 'replyToSender', 'replyToText', 'createdAt'
+        ]) &&
         isValidId(data.id) &&
         isValidId(data.groupId) &&
         isValidId(data.senderId) &&
@@ -1471,12 +1539,73 @@ service cloud.firestore {
         data.text is string && data.text.size() >= 1 && data.text.size() <= 1200 &&
         (!('isAi' in data.keys()) || data.isAi is bool) &&
         (!('aiModel' in data.keys()) || (data.aiModel is string && data.aiModel.size() <= 64)) &&
+        (!('replyToId' in data.keys()) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
         (!('replyToSender' in data.keys()) || (data.replyToSender is string && data.replyToSender.size() <= 80)) &&
+        (!('replyToText' in data.keys()) || (data.replyToText is string && data.replyToText.size() <= 240)) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidStudyGroupDailyAudit(data) {
+      return data.keys().hasAll(['id', 'groupId', 'dateKey', 'checkedMessagesCount', 'summary', 'flaggedUsers', 'model', 'auditedAt']) &&
+        data.keys().hasOnly(['id', 'groupId', 'dateKey', 'checkedMessagesCount', 'summary', 'flaggedUsers', 'model', 'auditedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.groupId) &&
+        data.dateKey is string && data.dateKey.size() == 10 &&
+        data.id == data.dateKey &&
+        data.checkedMessagesCount is int && data.checkedMessagesCount >= 0 && data.checkedMessagesCount <= 100000 &&
+        data.summary is string && data.summary.size() <= 600 &&
+        data.flaggedUsers is list && data.flaggedUsers.size() <= 50 &&
+        data.model is string && data.model.size() <= 64 &&
+        data.auditedAt is timestamp;
+    }
+
+    function isStudyGroupOwner(groupId) {
+      let grpPath = /databases/$(database)/documents/studyGroups/$(groupId);
+      return exists(grpPath) && get(grpPath).data.creatorId == request.auth.uid;
+    }
+
+    function isActiveStudyGroupMember(groupId) {
+      let mPath = /databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid);
+      return exists(mPath) && get(mPath).data.get('suspended', false) != true;
+    }
+
+    function canReadCourseItem(courseId, isFreePreview) {
+      let cPath = /databases/$(database)/documents/courses/$(courseId);
+      let cData = get(cPath).data;
+      return exists(cPath) && (
+        (isSignedIn() && cData.creatorId == request.auth.uid) ||
+        (
+          cData.status == 'approved' && (
+            cData.price == 0 ||
+            isFreePreview == true ||
+            (isSignedIn() && exists(/databases/$(database)/documents/enrollments/$(courseId + '_' + request.auth.uid)))
+          )
+        )
+      );
+    }
+
+    function isStudyGroupSenderActive(groupId) {
+      let mPath = /databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid);
+      let mData = get(mPath).data;
+      return exists(mPath) &&
+        mData.get('suspended', false) != true &&
+        (!('mutedUntil' in mData.keys()) || mData.mutedUntil == null || mData.mutedUntil <= request.time);
+    }
+
+    function canPostInStudyGroup(groupId) {
+      let grpPath = /databases/$(database)/documents/studyGroups/$(groupId);
+      let gData = get(grpPath).data;
+      let grpMuted = ('chatMutedUntil' in gData.keys()) && gData.chatMutedUntil != null && gData.chatMutedUntil > request.time;
+      return exists(grpPath) &&
+        gData.active == true &&
+        gData.get('chatDisabled', false) != true &&
+        !grpMuted &&
+        isStudyGroupSenderActive(groupId);
     }
 
     function isStudyGroupMemberMutation(groupId) {
       let mPath = /databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid);
+      let grpMuted = ('chatMutedUntil' in existing().keys()) && existing().chatMutedUntil != null && existing().chatMutedUntil > request.time;
       return isNotSuspended() &&
         existing().active == true && (
           (
@@ -1496,7 +1625,9 @@ service cloud.firestore {
             )
           ) ||
           (
-            exists(mPath) &&
+            existing().get('chatDisabled', false) != true &&
+            !grpMuted &&
+            isStudyGroupSenderActive(groupId) &&
             incoming().messagesCount == existing().messagesCount + 1 &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'messagesCount', 'lastMessage', 'lastSenderName', 'updatedAt'
@@ -1510,10 +1641,218 @@ service cloud.firestore {
       let grpPath = /databases/$(database)/documents/studyGroups/$(groupId);
       return data.role == 'member' &&
         'inviteCode' in data.keys() &&
+        data.get('suspended', false) != true &&
         exists(invPath) &&
         get(invPath).data.groupId == groupId &&
         get(invPath).data.active == true &&
         get(grpPath).data.get('invitePolicy', 'anyone') != 'disabled';
+    }
+
+    function isValidTypingStatus(data) {
+      return data.keys().hasAll(['userId', 'displayName', 'typing', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'displayName', 'typing', 'updatedAt']) &&
+        isValidId(data.userId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.typing is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function canCreateConversationMessage(conversationId) {
+      let cPath = /databases/$(database)/documents/conversations/$(conversationId);
+      let cData = get(cPath).data;
+      return exists(cPath) &&
+        request.auth.uid in cData.participantIds &&
+        cData.blockedBy == '' &&
+        (
+          !('kind' in incoming().keys() && incoming().kind in ['video_swap', 'lesson_invite']) ||
+          (
+            isVerifiedSwapper(cData.participantA) &&
+            isVerifiedSwapper(cData.participantB)
+          )
+        );
+    }
+
+    function canWriteConversationTyping(conversationId, userId) {
+      let cPath = /databases/$(database)/documents/conversations/$(conversationId);
+      let cData = get(cPath).data;
+      return isValidId(conversationId) &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isNotSuspended() &&
+        isValidTypingStatus(incoming()) &&
+        incoming().userId == userId &&
+        incoming().updatedAt == request.time &&
+        exists(cPath) &&
+        request.auth.uid in cData.participantIds &&
+        cData.blockedBy == '';
+    }
+
+    function isValidEnrollmentCreate(enrollmentId) {
+      let cPath = /databases/$(database)/documents/courses/$(incoming().courseId);
+      let wPath = /databases/$(database)/documents/wallets/$(request.auth.uid);
+      let bPath = /databases/$(database)/documents/courseBundles/$(incoming().bundleId);
+      let cData = get(cPath).data;
+      let paidOk = incoming().pricePaid == 0 || (
+        incoming().creatorId != request.auth.uid &&
+        getAfter(wPath).data.balance == get(wPath).data.balance - incoming().pricePaid
+      );
+      return isValidCompositeId(enrollmentId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidEnrollment(incoming()) &&
+        incoming().id == enrollmentId &&
+        enrollmentId == incoming().courseId + '_' + request.auth.uid &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(cPath) &&
+        cData.status == 'approved' && (
+          (incoming().pricePaid == cData.price && paidOk) ||
+          (
+            'promoCode' in incoming().keys() &&
+            incoming().promoCode != '' &&
+            isValidPromoDiscount(incoming().courseId, cData.price, incoming().promoCode, incoming().pricePaid) &&
+            paidOk
+          ) ||
+          (
+            'bundleId' in incoming().keys() &&
+            incoming().bundleId != '' &&
+            isValidId(incoming().bundleId) &&
+            exists(bPath) &&
+            get(bPath).data.active == true &&
+            incoming().courseId in get(bPath).data.courseIds &&
+            incoming().creatorId != request.auth.uid &&
+            getAfter(wPath).data.lastActionRef == 'bundle_' + incoming().bundleId
+          )
+        );
+    }
+
+    function isValidCoinTxUserCreate() {
+      let bPath = /databases/$(database)/documents/bounties/$(incoming().relatedId);
+      let cPath = /databases/$(database)/documents/courses/$(incoming().relatedId);
+      let wPath = /databases/$(database)/documents/wallets/$(request.auth.uid);
+      let bData = get(bPath).data;
+      return isNotSuspended() &&
+        incoming().actorId == request.auth.uid && (
+          (incoming().userId == request.auth.uid && incoming().type == 'welcome_bonus' && incoming().amount == 10 && incoming().balanceAfter == 10 && !exists(wPath)) ||
+          (incoming().userId == request.auth.uid && incoming().type == 'course_purchase' && incoming().amount < 0 && incoming().amount >= -50 && existsAfter(/databases/$(database)/documents/enrollments/$(incoming().relatedId + '_' + request.auth.uid))) ||
+          (incoming().userId == request.auth.uid && incoming().type == 'daily_streak' && incoming().amount == 2 && existsAfter(/databases/$(database)/documents/rewardClaims/$(request.auth.uid + '_streak_' + incoming().relatedId))) ||
+          (incoming().userId == request.auth.uid && incoming().type == 'creator_view_reward' && incoming().amount == 1 && exists(cPath) && get(cPath).data.creatorId == request.auth.uid) ||
+          (incoming().userId == request.auth.uid && incoming().type == 'bounty_payout' && incoming().amount < 0 && incoming().amount >= -100 && exists(bPath) && bData.authorId == request.auth.uid && getAfter(bPath).data.status == 'completed') ||
+          (incoming().type == 'bounty_reward' && incoming().amount > 0 && incoming().amount <= 100 && exists(bPath) && bData.authorId == request.auth.uid && bData.claimedById == incoming().userId && getAfter(bPath).data.status == 'completed')
+        );
+    }
+
+    function isValidRewardClaimUserCreate(claimId) {
+      let cPath = /databases/$(database)/documents/courses/$(incoming().claimKey);
+      let cData = get(cPath).data;
+      return isNotSuspended() && (
+        (
+          incoming().claimType == 'daily_streak' &&
+          claimId == request.auth.uid + '_streak_' + incoming().claimKey &&
+          incoming().claimKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+          incoming().amount == 2
+        ) ||
+        (
+          incoming().claimType == 'creator_milestone' &&
+          incoming().amount == 1 &&
+          exists(cPath) &&
+          cData.creatorId == request.auth.uid &&
+          cData.uniqueViewsCount >= (cData.rewardedMilestones + 1) * 50
+        )
+      );
+    }
+
+    function isValidBountyClaimCreate(bountyId, claimId) {
+      let bPath = /databases/$(database)/documents/bounties/$(bountyId);
+      let bData = get(bPath).data;
+      return isValidId(bountyId) &&
+        isValidId(claimId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidBountyClaim(incoming()) &&
+        incoming().id == claimId &&
+        claimId == request.auth.uid &&
+        incoming().bountyId == bountyId &&
+        incoming().claimantId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(bPath) &&
+        bData.status == 'open' &&
+        bData.authorId != request.auth.uid;
+    }
+
+    function isValidChallengeVoteMutation(challengeId, submissionId) {
+      let votePath = /databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid);
+      return isNotSuspended() &&
+        existing().authorId != request.auth.uid &&
+        get(/databases/$(database)/documents/challenges/$(challengeId)).data.status in ['active', 'voting'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['votesCount', 'updatedAt']) && (
+          (incoming().votesCount == existing().votesCount + 1 && !exists(votePath) && existsAfter(votePath) && getAfter(votePath).data.submissionId == submissionId) ||
+          (incoming().votesCount == existing().votesCount - 1 && exists(votePath) && !existsAfter(votePath) && get(votePath).data.submissionId == submissionId)
+        );
+    }
+
+    function isCourseEnrollOrViewMutation(courseId) {
+      let ePath = /databases/$(database)/documents/enrollments/$(courseId + '_' + request.auth.uid);
+      let vPath = /databases/$(database)/documents/courseViewEvents/$(courseId + '_' + request.auth.uid);
+      return isNotSuspended() &&
+        existing().status == 'approved' && (
+          (
+            existsAfter(ePath) &&
+            !exists(ePath) &&
+            incoming().enrollmentsCount == existing().enrollmentsCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['enrollmentsCount', 'updatedAt'])
+          ) ||
+          (
+            existsAfter(vPath) &&
+            !exists(vPath) &&
+            incoming().uniqueViewsCount == existing().uniqueViewsCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['uniqueViewsCount', 'updatedAt'])
+          )
+        );
+    }
+
+    function isValidCertProgressLink(courseId, uid, certId) {
+      let certPath = /databases/$(database)/documents/certificates/$(certId);
+      let certData = getAfter(certPath).data;
+      return incoming().completed == true &&
+        existsAfter(certPath) &&
+        certData.userId == uid &&
+        certData.courseId == courseId;
+    }
+
+    function canCourseCreatorDeleteCertForRekey(certId) {
+      let pPath = /databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId);
+      let pAfter = getAfter(pPath).data;
+      let newCertPath = /databases/$(database)/documents/certificates/$(pAfter.certificateId);
+      let newCert = getAfter(newCertPath).data;
+      return isNotSuspended() &&
+        isCourseCreator(existing().courseId) &&
+        exists(pPath) &&
+        get(pPath).data.certificateId == certId &&
+        existsAfter(pPath) &&
+        pAfter.certificateId != certId &&
+        isValidId(pAfter.certificateId) &&
+        existsAfter(newCertPath) &&
+        newCert.userId == existing().userId &&
+        newCert.courseId == existing().courseId;
+    }
+
+    function canCourseCreatorRekeyProgressUpdate() {
+      let newCertPath = /databases/$(database)/documents/certificates/$(incoming().certificateId);
+      let newCert = getAfter(newCertPath).data;
+      return isNotSuspended() &&
+        isCourseCreator(existing().courseId) &&
+        existing().completed == true &&
+        existing().certificateId != '' &&
+        incoming().certificateId != '' &&
+        incoming().certificateId != existing().certificateId &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['certificateId', 'updatedAt']) &&
+        !existsAfter(/databases/$(database)/documents/certificates/$(existing().certificateId)) &&
+        existsAfter(newCertPath) &&
+        newCert.userId == existing().userId &&
+        newCert.courseId == existing().courseId;
     }
 
     // -------------------------------------------------------------------------
@@ -1798,17 +2137,19 @@ service cloud.firestore {
           incoming().conversationId == conversationId &&
           incoming().senderId == request.auth.uid &&
           incoming().createdAt == request.time &&
-          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
-          request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds &&
-          get(/databases/$(database)/documents/conversations/$(conversationId)).data.blockedBy == '' &&
-          (
-            !('kind' in incoming().keys() && incoming().kind in ['video_swap', 'lesson_invite']) ||
-            (
-              isVerifiedSwapper(get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantA) &&
-              isVerifiedSwapper(get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantB)
-            )
-          );
+          canCreateConversationMessage(conversationId);
         allow update, delete: if isAdmin();
+      }
+
+      match /typing/{userId} {
+        allow get, list: if isValidId(conversationId) && isSignedIn() && (
+          isAdmin() ||
+          request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds
+        );
+        allow create, update: if canWriteConversationTyping(conversationId, userId);
+        allow delete: if isValidId(conversationId) && isValidId(userId) && (
+          isOwner(userId) || isAdmin()
+        );
       }
     }
 
@@ -1856,22 +2197,7 @@ service cloud.firestore {
               'syllabusSummary', 'status', 'updatedAt'
             ])
           ) ||
-          (
-            isNotSuspended() &&
-            existing().status == 'approved' &&
-            existsAfter(/databases/$(database)/documents/enrollments/$(courseId + '_' + request.auth.uid)) &&
-            !exists(/databases/$(database)/documents/enrollments/$(courseId + '_' + request.auth.uid)) &&
-            incoming().enrollmentsCount == existing().enrollmentsCount + 1 &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['enrollmentsCount', 'updatedAt'])
-          ) ||
-          (
-            isNotSuspended() &&
-            existing().status == 'approved' &&
-            existsAfter(/databases/$(database)/documents/courseViewEvents/$(courseId + '_' + request.auth.uid)) &&
-            !exists(/databases/$(database)/documents/courseViewEvents/$(courseId + '_' + request.auth.uid)) &&
-            incoming().uniqueViewsCount == existing().uniqueViewsCount + 1 &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['uniqueViewsCount', 'updatedAt'])
-          ) ||
+          isCourseEnrollOrViewMutation(courseId) ||
           (
             isOwner(existing().creatorId) &&
             isNotSuspended() &&
@@ -1887,31 +2213,12 @@ service cloud.firestore {
           resource == null ||
           isAdmin() ||
           (isSignedIn() && existing().creatorId == request.auth.uid) ||
-          (
-            exists(/databases/$(database)/documents/courses/$(courseId)) &&
-            get(/databases/$(database)/documents/courses/$(courseId)).data.status == 'approved' && (
-              get(/databases/$(database)/documents/courses/$(courseId)).data.price == 0 ||
-              existing().isFreePreview == true ||
-              (isSignedIn() && exists(/databases/$(database)/documents/enrollments/$(courseId + '_' + request.auth.uid)))
-            )
-          )
+          canReadCourseItem(courseId, existing().isFreePreview)
         );
         allow list: if isValidId(courseId) && (
           isAdmin() ||
           (isSignedIn() && resource.data.creatorId == request.auth.uid) ||
-          (
-            isSignedIn() &&
-            exists(/databases/$(database)/documents/courses/$(courseId)) &&
-            get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid
-          ) ||
-          (
-            exists(/databases/$(database)/documents/courses/$(courseId)) &&
-            get(/databases/$(database)/documents/courses/$(courseId)).data.status == 'approved' && (
-              get(/databases/$(database)/documents/courses/$(courseId)).data.price == 0 ||
-              resource.data.isFreePreview == true ||
-              (isSignedIn() && exists(/databases/$(database)/documents/enrollments/$(courseId + '_' + request.auth.uid)))
-            )
-          )
+          canReadCourseItem(courseId, resource.data.isFreePreview)
         );
         allow create: if isValidId(courseId) && isValidId(lessonId) &&
           isSignedIn() &&
@@ -1925,19 +2232,9 @@ service cloud.firestore {
           (
             (
               incoming().creatorId == request.auth.uid &&
-              get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid &&
-              get(/databases/$(database)/documents/courses/$(courseId)).data.status in ['draft', 'pending', 'rejected']
+              canCreatorEditCourseDraft(courseId)
             ) ||
-            (
-              isAdmin() &&
-              exists(/databases/$(database)/documents/courseChangeRequests/$(courseId)) &&
-              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)).data.status == 'pending' &&
-              exists(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)) &&
-              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.creatorId == incoming().creatorId &&
-              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.mediaUrl == incoming().mediaUrl &&
-              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.altMediaUrl == incoming().altMediaUrl &&
-              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.filename == incoming().filename
-            )
+            canAdminSyncLessonFromChangeRequest(courseId, lessonId)
           );
         allow update: if isValidId(courseId) && isValidId(lessonId) &&
           isSignedIn() &&
@@ -1951,20 +2248,9 @@ service cloud.firestore {
           (
             (
               existing().creatorId == request.auth.uid &&
-              exists(/databases/$(database)/documents/courses/$(courseId)) &&
-              get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid &&
-              get(/databases/$(database)/documents/courses/$(courseId)).data.status in ['draft', 'pending', 'rejected']
+              canCreatorEditCourseDraft(courseId)
             ) ||
-            (
-              isAdmin() &&
-              exists(/databases/$(database)/documents/courseChangeRequests/$(courseId)) &&
-              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)).data.status == 'pending' &&
-              exists(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)) &&
-              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.creatorId == incoming().creatorId &&
-              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.mediaUrl == incoming().mediaUrl &&
-              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.altMediaUrl == incoming().altMediaUrl &&
-              get(/databases/$(database)/documents/courseChangeRequests/$(courseId)/lessons/$(lessonId)).data.filename == incoming().filename
-            )
+            canAdminSyncLessonFromChangeRequest(courseId, lessonId)
           );
         allow delete: if isValidId(courseId) && isValidId(lessonId) && (
           isAdmin() ||
@@ -1985,18 +2271,7 @@ service cloud.firestore {
           resource == null ||
           isAdmin() ||
           (isSignedIn() && existing().creatorId == request.auth.uid) ||
-          (
-            isSignedIn() &&
-            exists(/databases/$(database)/documents/courses/$(courseId)) &&
-            get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid
-          ) ||
-          (
-            exists(/databases/$(database)/documents/courses/$(courseId)) &&
-            get(/databases/$(database)/documents/courses/$(courseId)).data.status == 'approved' && (
-              get(/databases/$(database)/documents/courses/$(courseId)).data.price == 0 ||
-              (isSignedIn() && exists(/databases/$(database)/documents/enrollments/$(courseId + '_' + request.auth.uid)))
-            )
-          )
+          canReadCourseItem(courseId, false)
         );
         allow list: if isValidId(courseId) && (
           isAdmin() ||
@@ -2005,18 +2280,7 @@ service cloud.firestore {
             !exists(/databases/$(database)/documents/courses/$(courseId)) &&
             resource.data.creatorId == request.auth.uid
           ) ||
-          (
-            isSignedIn() &&
-            exists(/databases/$(database)/documents/courses/$(courseId)) &&
-            get(/databases/$(database)/documents/courses/$(courseId)).data.creatorId == request.auth.uid
-          ) ||
-          (
-            exists(/databases/$(database)/documents/courses/$(courseId)) &&
-            get(/databases/$(database)/documents/courses/$(courseId)).data.status == 'approved' && (
-              get(/databases/$(database)/documents/courses/$(courseId)).data.price == 0 ||
-              (isSignedIn() && exists(/databases/$(database)/documents/enrollments/$(courseId + '_' + request.auth.uid)))
-            )
-          )
+          canReadCourseItem(courseId, false)
         );
         allow create: if isValidId(courseId) && isValidId(fileId) &&
           isSignedIn() &&
@@ -2169,57 +2433,7 @@ service cloud.firestore {
           resource.data.creatorId == request.auth.uid
         )
       );
-      allow create: if isValidCompositeId(enrollmentId) &&
-        isSignedIn() &&
-        isNotSuspended() &&
-        isValidEnrollment(incoming()) &&
-        incoming().id == enrollmentId &&
-        enrollmentId == incoming().courseId + '_' + request.auth.uid &&
-        incoming().userId == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        exists(/databases/$(database)/documents/courses/$(incoming().courseId)) &&
-        get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.status == 'approved' &&
-        (
-          (
-            incoming().pricePaid == get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price &&
-            (
-              incoming().pricePaid == 0 ||
-              (
-                incoming().creatorId != request.auth.uid &&
-                getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance ==
-                  get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance - incoming().pricePaid
-              )
-            )
-          ) ||
-          (
-            'promoCode' in incoming().keys() &&
-            incoming().promoCode != '' &&
-            isValidPromoDiscount(
-              incoming().courseId,
-              get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price,
-              incoming().promoCode,
-              incoming().pricePaid
-            ) &&
-            (
-              incoming().pricePaid == 0 ||
-              (
-                incoming().creatorId != request.auth.uid &&
-                getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance ==
-                  get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance - incoming().pricePaid
-              )
-            )
-          ) ||
-          (
-            'bundleId' in incoming().keys() &&
-            incoming().bundleId != '' &&
-            isValidId(incoming().bundleId) &&
-            exists(/databases/$(database)/documents/courseBundles/$(incoming().bundleId)) &&
-            get(/databases/$(database)/documents/courseBundles/$(incoming().bundleId)).data.active == true &&
-            incoming().courseId in get(/databases/$(database)/documents/courseBundles/$(incoming().bundleId)).data.courseIds &&
-            incoming().creatorId != request.auth.uid &&
-            getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastActionRef == 'bundle_' + incoming().bundleId
-          )
-        );
+      allow create: if isValidEnrollmentCreate(enrollmentId);
       allow update, delete: if isAdmin();
     }
 
@@ -2273,19 +2487,7 @@ service cloud.firestore {
         isValidCoinTransaction(incoming()) &&
         incoming().id == txId &&
         incoming().createdAt == request.time && (
-          isAdmin() ||
-          (
-            isNotSuspended() &&
-            incoming().actorId == request.auth.uid &&
-            (
-              (incoming().userId == request.auth.uid && incoming().type == 'welcome_bonus' && incoming().amount == 10 && incoming().balanceAfter == 10 && !exists(/databases/$(database)/documents/wallets/$(request.auth.uid))) ||
-              (incoming().userId == request.auth.uid && incoming().type == 'course_purchase' && incoming().amount < 0 && incoming().amount >= -50 && existsAfter(/databases/$(database)/documents/enrollments/$(incoming().relatedId + '_' + request.auth.uid))) ||
-              (incoming().userId == request.auth.uid && incoming().type == 'daily_streak' && incoming().amount == 2 && existsAfter(/databases/$(database)/documents/rewardClaims/$(request.auth.uid + '_streak_' + incoming().relatedId))) ||
-              (incoming().userId == request.auth.uid && incoming().type == 'creator_view_reward' && incoming().amount == 1 && exists(/databases/$(database)/documents/courses/$(incoming().relatedId)) && get(/databases/$(database)/documents/courses/$(incoming().relatedId)).data.creatorId == request.auth.uid) ||
-              (incoming().userId == request.auth.uid && incoming().type == 'bounty_payout' && incoming().amount < 0 && incoming().amount >= -100 && exists(/databases/$(database)/documents/bounties/$(incoming().relatedId)) && get(/databases/$(database)/documents/bounties/$(incoming().relatedId)).data.authorId == request.auth.uid && getAfter(/databases/$(database)/documents/bounties/$(incoming().relatedId)).data.status == 'completed') ||
-              (incoming().type == 'bounty_reward' && incoming().amount > 0 && incoming().amount <= 100 && exists(/databases/$(database)/documents/bounties/$(incoming().relatedId)) && get(/databases/$(database)/documents/bounties/$(incoming().relatedId)).data.authorId == request.auth.uid && get(/databases/$(database)/documents/bounties/$(incoming().relatedId)).data.claimedById == incoming().userId && getAfter(/databases/$(database)/documents/bounties/$(incoming().relatedId)).data.status == 'completed')
-            )
-          )
+          isAdmin() || isValidCoinTxUserCreate()
         );
       allow update, delete: if false;
     }
@@ -2337,25 +2539,7 @@ service cloud.firestore {
         incoming().id == claimId &&
         incoming().userId == request.auth.uid &&
         incoming().createdAt == request.time && (
-          isAdmin() ||
-          (
-            isNotSuspended() && (
-              (
-                incoming().claimType == 'daily_streak' &&
-                claimId == request.auth.uid + '_streak_' + incoming().claimKey &&
-                incoming().claimKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
-                incoming().amount == 2
-              ) ||
-              (
-                incoming().claimType == 'creator_milestone' &&
-                incoming().amount == 1 &&
-                exists(/databases/$(database)/documents/courses/$(incoming().claimKey)) &&
-                get(/databases/$(database)/documents/courses/$(incoming().claimKey)).data.creatorId == request.auth.uid &&
-                get(/databases/$(database)/documents/courses/$(incoming().claimKey)).data.uniqueViewsCount >=
-                  (get(/databases/$(database)/documents/courses/$(incoming().claimKey)).data.rewardedMilestones + 1) * 50
-              )
-            )
-          )
+          isAdmin() || isValidRewardClaimUserCreate(claimId)
         );
       allow update, delete: if false;
     }
@@ -2597,12 +2781,7 @@ service cloud.firestore {
         (isAdmin() || canLearnCourse(incoming().courseId, request.auth.uid)) &&
         (
           incoming().certificateId == '' ||
-          (
-            incoming().completed == true &&
-            existsAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)) &&
-            getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.userId == request.auth.uid &&
-            getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.courseId == incoming().courseId
-          )
+          isValidCertProgressLink(incoming().courseId, request.auth.uid, incoming().certificateId)
         );
       allow update: if isValidCompositeId(progressId) &&
         isSignedIn() &&
@@ -2630,27 +2809,10 @@ service cloud.firestore {
             (
               incoming().certificateId == '' ||
               existing().certificateId != '' ||
-              (
-                incoming().completed == true &&
-                existsAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)) &&
-                getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.userId == request.auth.uid &&
-                getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.courseId == existing().courseId
-              )
+              isValidCertProgressLink(existing().courseId, request.auth.uid, incoming().certificateId)
             )
           ) ||
-          (
-            isNotSuspended() &&
-            isCourseCreator(existing().courseId) &&
-            existing().completed == true &&
-            existing().certificateId != '' &&
-            incoming().certificateId != '' &&
-            incoming().certificateId != existing().certificateId &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['certificateId', 'updatedAt']) &&
-            !existsAfter(/databases/$(database)/documents/certificates/$(existing().certificateId)) &&
-            existsAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)) &&
-            getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.userId == existing().userId &&
-            getAfter(/databases/$(database)/documents/certificates/$(incoming().certificateId)).data.courseId == existing().courseId
-          )
+          canCourseCreatorRekeyProgressUpdate()
         );
       allow delete: if isValidCompositeId(progressId) && isAdmin();
     }
@@ -2710,19 +2872,7 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(certificateId) && (
-        isAdmin() ||
-        (
-          isNotSuspended() &&
-          isCourseCreator(existing().courseId) &&
-          exists(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)) &&
-          get(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId == certificateId &&
-          existsAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)) &&
-          getAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId != certificateId &&
-          isValidId(getAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId) &&
-          existsAfter(/databases/$(database)/documents/certificates/$(getAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId)) &&
-          getAfter(/databases/$(database)/documents/certificates/$(getAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId)).data.userId == existing().userId &&
-          getAfter(/databases/$(database)/documents/certificates/$(getAfter(/databases/$(database)/documents/courseProgress/$(existing().courseId + '_' + existing().userId)).data.certificateId)).data.courseId == existing().courseId
-        )
+        isAdmin() || canCourseCreatorDeleteCertForRekey(certificateId)
       );
     }
 
@@ -2899,12 +3049,7 @@ service cloud.firestore {
         (!('videoPlayedBy' in incoming().keys()) || incoming().videoPlayedBy.size() == 0) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        exists(/databases/$(database)/documents/conversations/$(incoming().conversationId)) &&
-        request.auth.uid in get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.participantIds &&
-        incoming().partnerId in get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.participantIds &&
-        get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.blockedBy == '' &&
-        isVerifiedSwapper(get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.participantA) &&
-        isVerifiedSwapper(get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.participantB);
+        canCreateScheduledLessonInConv(incoming().conversationId);
       allow update: if isValidId(lessonId) &&
         isSignedIn() &&
         isValidScheduledVideoLesson(incoming()) &&
@@ -2919,9 +3064,7 @@ service cloud.firestore {
           (
             isNotSuspended() &&
             request.auth.uid in existing().participantIds &&
-            exists(/databases/$(database)/documents/conversations/$(existing().conversationId)) &&
-            isVerifiedSwapper(get(/databases/$(database)/documents/conversations/$(existing().conversationId)).data.participantA) &&
-            isVerifiedSwapper(get(/databases/$(database)/documents/conversations/$(existing().conversationId)).data.participantB) &&
+            areConvParticipantsVerified(existing().conversationId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'acceptedBy', 'videoPlayedBy', 'notes', 'updatedAt'
             ]) &&
@@ -3289,21 +3432,7 @@ service cloud.firestore {
           resource.data.claimantId == request.auth.uid ||
           get(/databases/$(database)/documents/bounties/$(bountyId)).data.authorId == request.auth.uid
         );
-        allow create: if isValidId(bountyId) &&
-          isValidId(claimId) &&
-          isSignedIn() &&
-          isNotSuspended() &&
-          isValidBountyClaim(incoming()) &&
-          incoming().id == claimId &&
-          claimId == request.auth.uid &&
-          incoming().bountyId == bountyId &&
-          incoming().claimantId == request.auth.uid &&
-          incoming().status == 'pending' &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          exists(/databases/$(database)/documents/bounties/$(bountyId)) &&
-          get(/databases/$(database)/documents/bounties/$(bountyId)).data.status == 'open' &&
-          get(/databases/$(database)/documents/bounties/$(bountyId)).data.authorId != request.auth.uid;
+        allow create: if isValidBountyClaimCreate(bountyId, claimId);
         allow update: if isValidId(bountyId) &&
           isValidId(claimId) &&
           isSignedIn() &&
@@ -3410,26 +3539,7 @@ service cloud.firestore {
               incoming().votesCount == existing().votesCount &&
               incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'linkUrl', 'updatedAt'])
             ) ||
-            (
-              isNotSuspended() &&
-              existing().authorId != request.auth.uid &&
-              get(/databases/$(database)/documents/challenges/$(challengeId)).data.status in ['active', 'voting'] &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['votesCount', 'updatedAt']) &&
-              (
-                (
-                  incoming().votesCount == existing().votesCount + 1 &&
-                  !exists(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)) &&
-                  existsAfter(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)) &&
-                  getAfter(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)).data.submissionId == submissionId
-                ) ||
-                (
-                  incoming().votesCount == existing().votesCount - 1 &&
-                  exists(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)) &&
-                  !existsAfter(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)) &&
-                  get(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)).data.submissionId == submissionId
-                )
-              )
-            )
+            isValidChallengeVoteMutation(challengeId, submissionId)
           );
         allow delete: if isValidId(challengeId) && isValidId(submissionId) && (
           isOwner(existing().authorId) || isAdmin()
@@ -3617,11 +3727,13 @@ service cloud.firestore {
           resource == null ||
           memberId == request.auth.uid ||
           isAdmin() ||
-          exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
+          isStudyGroupOwner(groupId) ||
+          isActiveStudyGroupMember(groupId)
         );
         allow list: if isSignedIn() && (
           isAdmin() ||
-          exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
+          isStudyGroupOwner(groupId) ||
+          isActiveStudyGroupMember(groupId)
         );
         allow create: if isValidId(groupId) &&
           isValidId(memberId) &&
@@ -3640,20 +3752,38 @@ service cloud.firestore {
             ) ||
             canJoinStudyGroupViaInvite(groupId, incoming())
           );
-        allow update: if false;
+        allow update: if isValidId(groupId) &&
+          isValidId(memberId) &&
+          isSignedIn() &&
+          isNotSuspended() &&
+          isValidStudyGroupMember(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().groupId == existing().groupId &&
+          incoming().role == existing().role &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'mutedUntil', 'suspended', 'moderationReason', 'moderatedAt'
+          ]) &&
+          (
+            isAdmin() ||
+            (isStudyGroupOwner(groupId) && memberId != request.auth.uid)
+          );
         allow delete: if isValidId(groupId) && isValidId(memberId) && (
-          isOwner(memberId) || isAdmin()
+          isAdmin() ||
+          (isOwner(memberId) && existing().get('suspended', false) != true)
         );
       }
 
       match /messages/{messageId} {
         allow get: if isValidId(groupId) && isValidId(messageId) && isSignedIn() && (
           isAdmin() ||
-          exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
+          isStudyGroupOwner(groupId) ||
+          isActiveStudyGroupMember(groupId)
         );
         allow list: if isSignedIn() && (
           isAdmin() ||
-          exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
+          isStudyGroupOwner(groupId) ||
+          isActiveStudyGroupMember(groupId)
         );
         allow create: if isValidId(groupId) &&
           isValidId(messageId) &&
@@ -3664,13 +3794,51 @@ service cloud.firestore {
           incoming().groupId == groupId &&
           incoming().senderId == request.auth.uid &&
           incoming().createdAt == request.time &&
-          exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid));
+          canPostInStudyGroup(groupId);
         allow update: if false;
         allow delete: if isValidId(groupId) && isValidId(messageId) && (
           isOwner(existing().senderId) ||
-          get(/databases/$(database)/documents/studyGroups/$(groupId)).data.creatorId == request.auth.uid ||
+          isStudyGroupOwner(groupId) ||
           isAdmin()
         );
+      }
+
+      match /typing/{userId} {
+        allow get, list: if isValidId(groupId) && isSignedIn() && (
+          isAdmin() ||
+          isStudyGroupOwner(groupId) ||
+          isActiveStudyGroupMember(groupId)
+        );
+        allow create, update: if isValidId(groupId) &&
+          isValidId(userId) &&
+          isOwner(userId) &&
+          isNotSuspended() &&
+          isValidTypingStatus(incoming()) &&
+          incoming().userId == userId &&
+          incoming().updatedAt == request.time &&
+          canPostInStudyGroup(groupId);
+        allow delete: if isValidId(groupId) && isValidId(userId) && (
+          isOwner(userId) || isAdmin()
+        );
+      }
+
+      match /dailyAudits/{dateKey} {
+        allow get, list: if isValidId(groupId) && isValidId(dateKey) && isSignedIn() && (
+          isAdmin() ||
+          isStudyGroupOwner(groupId)
+        );
+        allow create, update: if isValidId(groupId) &&
+          isValidId(dateKey) &&
+          isSignedIn() &&
+          isNotSuspended() &&
+          isValidStudyGroupDailyAudit(incoming()) &&
+          incoming().id == dateKey &&
+          incoming().groupId == groupId &&
+          incoming().auditedAt == request.time && (
+            isAdmin() ||
+            isStudyGroupOwner(groupId)
+          );
+        allow delete: if isAdmin() || isStudyGroupOwner(groupId);
       }
     }
   }

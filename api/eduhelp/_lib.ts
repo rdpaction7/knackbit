@@ -3,11 +3,13 @@ import {
   buildCorsHeaders,
   HttpError,
   jsonResponse,
+  listFirestoreCollection,
   readFirestoreDoc,
   verifyCaller,
 } from '../course-files/_lib.js';
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const EDUHELP_MODELS = [
   'gemma-4-26b-a4b-it',
   'gemma-4-31b-it',
@@ -19,6 +21,7 @@ const MAX_REPLY_LEN = 900; // Keeps replies short and safely under Firestore's 1
 const MAX_REPLY_SENTENCES = 5;
 const MAX_CONTEXT_ITEMS = 6;
 const MAX_CONTEXT_TEXT_LEN = 300;
+const MAX_AUDIT_MESSAGES = 180;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 8;
 
@@ -239,6 +242,162 @@ function enforceShortReply(raw: string, maxLen: number, maxSentences = MAX_REPLY
   return truncateForChat(bounded, maxLen);
 }
 
+function toTimestampMs(val: unknown): number {
+  if (!val) return 0;
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const parsed = Date.parse(val);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (typeof val === 'object') {
+    const v = val as { toMillis?: () => number; seconds?: number; _seconds?: number };
+    if (typeof v.toMillis === 'function') return v.toMillis();
+    if (typeof v.seconds === 'number') return v.seconds * 1000;
+    if (typeof v._seconds === 'number') return v._seconds * 1000;
+  }
+  return 0;
+}
+
+async function generateCompleteWithGemma(params: {
+  apiKey: string;
+  systemInstruction: string;
+  userPrompt: string;
+}): Promise<{ text: string; model: string }> {
+  const ai = new GoogleGenAI({
+    apiKey: params.apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+  const combinedPrompt = `${params.systemInstruction}\n\n${params.userPrompt}`;
+  let lastError: ParsedApiError | null = null;
+
+  for (const model of EDUHELP_MODELS) {
+    try {
+      const interaction = await ai.interactions.create({
+        model,
+        input: params.userPrompt,
+        system_instruction: params.systemInstruction,
+        store: false,
+      });
+      const rawOutputs = (interaction as unknown as { outputs?: Array<{ text?: unknown }> }).outputs;
+      const outs = Array.isArray(rawOutputs) ? rawOutputs : [];
+      const textOut = outs
+        .map((o) => (o && typeof o.text === 'string' ? o.text : ''))
+        .join('')
+        .trim();
+      if (textOut) return { text: textOut, model };
+    } catch (err) {
+      const parsed = parseGenAiError(err);
+      lastError = parsed;
+      console.error(`[eduhelp] daily_audit interactions.create failed for ${model}:`, parsed.status, parsed.reason, parsed.message);
+      if (isFatalAuthOrQuotaError(parsed)) throw parsed;
+    }
+
+    try {
+      const res = await ai.models.generateContent({
+        model,
+        contents: params.userPrompt,
+        config: {
+          systemInstruction: params.systemInstruction,
+        },
+      });
+      const textOut = typeof res?.text === 'string' ? res.text.trim() : '';
+      if (textOut) return { text: textOut, model };
+    } catch (err) {
+      const parsed = parseGenAiError(err);
+      lastError = parsed;
+      console.error(`[eduhelp] daily_audit generateContent failed for ${model}:`, parsed.status, parsed.reason, parsed.message);
+      if (isFatalAuthOrQuotaError(parsed)) throw parsed;
+
+      if (/system|developer instruction/i.test(`${parsed.message} ${parsed.rawText}`)) {
+        try {
+          const resPlain = await ai.models.generateContent({
+            model,
+            contents: combinedPrompt,
+          });
+          const textPlain = typeof resPlain?.text === 'string' ? resPlain.text.trim() : '';
+          if (textPlain) return { text: textPlain, model };
+        } catch (innerErr) {
+          const innerParsed = parseGenAiError(innerErr);
+          lastError = innerParsed;
+          if (isFatalAuthOrQuotaError(innerParsed)) throw innerParsed;
+        }
+      }
+    }
+  }
+
+  throw lastError || {
+    status: 502,
+    reason: 'EMPTY_RESPONSE',
+    message: 'All Gemma 4 models returned an empty response.',
+    rawText: '',
+  };
+}
+
+function extractAuditJson(rawText: string): {
+  summary: string;
+  flaggedUsers: Array<{
+    userId: string;
+    displayName: string;
+    severity: 'low' | 'medium' | 'high';
+    reason: string;
+    sampleMessages: string[];
+  }>;
+} {
+  const fenced = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1] || rawText;
+  const firstBrace = fenced.indexOf('{');
+  const lastBrace = fenced.lastIndexOf('}');
+  const candidate = firstBrace >= 0 && lastBrace > firstBrace ? fenced.slice(firstBrace, lastBrace + 1) : fenced;
+
+  try {
+    const parsed = JSON.parse(candidate) as {
+      summary?: unknown;
+      flaggedUsers?: unknown;
+    };
+    const summary = clampString(parsed.summary, 500) || 'Today’s chat check finished.';
+    const rawFlags = Array.isArray(parsed.flaggedUsers) ? parsed.flaggedUsers : [];
+    const flaggedUsers: Array<{
+      userId: string;
+      displayName: string;
+      severity: 'low' | 'medium' | 'high';
+      reason: string;
+      sampleMessages: string[];
+    }> = [];
+
+    for (const item of rawFlags.slice(0, 25)) {
+      if (!item || typeof item !== 'object') continue;
+      const row = item as Record<string, unknown>;
+      const userId = clampString(row.userId, 128);
+      const displayName = clampString(row.displayName, 80);
+      const reason = clampString(row.reason, 220);
+      const sevRaw = clampString(row.severity, 16).toLowerCase();
+      const severity: 'low' | 'medium' | 'high' =
+        sevRaw === 'high' ? 'high' : sevRaw === 'medium' ? 'medium' : 'low';
+      const sampleMessages = Array.isArray(row.sampleMessages)
+        ? row.sampleMessages
+            .map((s) => clampString(s, 140))
+            .filter(Boolean)
+            .slice(0, 3)
+        : [];
+      if (userId && reason) {
+        flaggedUsers.push({
+          userId,
+          displayName: displayName || 'Member',
+          severity,
+          reason,
+          sampleMessages,
+        });
+      }
+    }
+
+    return { summary, flaggedUsers };
+  } catch {
+    return {
+      summary: truncateForChat(rawText.replace(/```[\s\S]*?```/g, '').trim() || 'Today’s chat check finished.', 450),
+      flaggedUsers: [],
+    };
+  }
+}
+
 async function streamWithGemma(params: {
   apiKey: string;
   systemInstruction: string;
@@ -411,7 +570,11 @@ export async function handleEduhelpRequest(req: Request): Promise<Response> {
     }
 
     const payload = body as {
+      mode?: unknown;
       groupId?: unknown;
+      dateKey?: unknown;
+      dayStartMs?: unknown;
+      dayEndMs?: unknown;
       question?: unknown;
       context?: unknown;
       stream?: unknown;
@@ -420,6 +583,137 @@ export async function handleEduhelpRequest(req: Request): Promise<Response> {
     const groupId = clampString(payload.groupId, 128);
     if (!groupId || !SAFE_ID_RE.test(groupId)) {
       throw new HttpError(400, 'Invalid study circle ID.');
+    }
+
+    // -------------------------------------------------------------------------
+    // Mode: Daily AI Chat Audit (analyzes ONLY today's member messages for owner)
+    // -------------------------------------------------------------------------
+    if (payload.mode === 'daily_audit') {
+      const now = new Date();
+      const defaultDateKey = now.toISOString().slice(0, 10);
+      const dateKey = DATE_KEY_RE.test(String(payload.dateKey || ''))
+        ? String(payload.dateKey)
+        : defaultDateKey;
+      const defaultStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0);
+      const defaultEnd = defaultStart + 86_400_000 - 1;
+      const rawStart = Number(payload.dayStartMs);
+      const rawEnd = Number(payload.dayEndMs);
+      const hasValidRange =
+        Number.isFinite(rawStart) &&
+        Number.isFinite(rawEnd) &&
+        rawEnd > rawStart &&
+        rawEnd - rawStart <= 90_000_000;
+      const dayStartMs = hasValidRange ? rawStart : defaultStart;
+      const dayEndMs = hasValidRange ? rawEnd : defaultEnd;
+
+      const groupDoc = await readFirestoreDoc(`studyGroups/${groupId}`, caller.idToken);
+      if (!groupDoc) {
+        throw new HttpError(404, 'Study circle not found.');
+      }
+      if (String(groupDoc.creatorId || '') !== caller.uid) {
+        throw new HttpError(403, 'Only the study circle owner can run today’s AI chat audit.');
+      }
+
+      const { apiKey, keyVar } = resolveAiKey();
+      if (!apiKey) {
+        throw new HttpError(
+          503,
+          'EduHelp AI secret is missing on this server. Add your Google AI Studio API key as AI in environment settings.'
+        );
+      }
+
+      checkRateLimit(caller.uid);
+
+      const allDocs = await listFirestoreCollection(
+        `studyGroups/${groupId}/messages`,
+        caller.idToken,
+        500,
+        'createdAt desc'
+      );
+
+      const todaysMessages = allDocs
+        .map((docItem) => ({
+          id: String(docItem.id || docItem._id || ''),
+          senderId: String(docItem.senderId || ''),
+          senderName: clampString(docItem.senderName, 60) || 'Member',
+          text: clampString(docItem.text, 500),
+          isAi: Boolean(docItem.isAi),
+          createdMs: toTimestampMs(docItem.createdAt),
+        }))
+        .filter(
+          (m) =>
+            !m.isAi &&
+            m.senderId &&
+            m.text &&
+            m.createdMs >= dayStartMs &&
+            m.createdMs <= dayEndMs
+        )
+        .sort((a, b) => a.createdMs - b.createdMs)
+        .slice(-MAX_AUDIT_MESSAGES);
+
+      if (todaysMessages.length === 0) {
+        return jsonResponse(req, {
+          ok: true,
+          dateKey,
+          checkedMessagesCount: 0,
+          summary: 'No member messages have been posted today yet.',
+          flaggedUsers: [],
+          model: 'none',
+        });
+      }
+
+      const senderMap = new Map<string, string>();
+      for (const m of todaysMessages) {
+        senderMap.set(m.senderId, m.senderName);
+      }
+
+      const groupName = clampString(groupDoc.name, 80) || 'Study Circle';
+      const groupTopic = clampString(groupDoc.topic, 60) || 'General';
+      const transcript = todaysMessages
+        .map((m) => {
+          const hhmm = new Date(m.createdMs).toISOString().slice(11, 16);
+          const cleanText = m.text.replace(/\s+/g, ' ').trim();
+          return `[senderId=${m.senderId} | name=${m.senderName} | ${hhmm}]: ${cleanText}`;
+        })
+        .join('\n');
+
+      const auditSystem = [
+        'You are a strict, fair moderation analyst for a SkillSwap Study Circle.',
+        `Circle: #${groupName} (${groupTopic}). Date checked: ${dateKey} (ONLY today's messages are provided).`,
+        'Review ONLY today’s transcript below and identify if anyone is talking rubbish: nonsense/gibberish, spam, trolling, abusive/harassing language, profanity/insults toward members, or persistently derailing the study chat.',
+        'Do NOT flag constructive questions, friendly casual banter, or normal greetings.',
+        'Return ONLY valid JSON with this exact shape:',
+        '{"summary":"1-2 concise sentences summarizing today’s chat health.","flaggedUsers":[{"userId":"exact senderId","displayName":"member name","severity":"low|medium|high","reason":"concise 1-sentence reason","sampleMessages":["short exact quote"]}]}',
+        'If nobody talked rubbish today, set "flaggedUsers": [].',
+      ].join(' ');
+
+      try {
+        const result = await generateCompleteWithGemma({
+          apiKey,
+          systemInstruction: auditSystem,
+          userPrompt: `Today's messages (${todaysMessages.length} total):\n${transcript}`,
+        });
+        const parsed = extractAuditJson(result.text);
+        const ownerUid = String(groupDoc.creatorId || '');
+        const validFlags = parsed.flaggedUsers
+          .filter((f) => senderMap.has(f.userId) && f.userId !== ownerUid)
+          .map((f) => ({
+            ...f,
+            displayName: senderMap.get(f.userId) || f.displayName,
+          }));
+
+        return jsonResponse(req, {
+          ok: true,
+          dateKey,
+          checkedMessagesCount: todaysMessages.length,
+          summary: parsed.summary,
+          flaggedUsers: validFlags,
+          model: result.model,
+        });
+      } catch (apiErr) {
+        const formatted = formatReadableApiError(apiErr, keyVar);
+        return jsonResponse(req, { error: formatted.message }, formatted.status);
+      }
     }
 
     const question = clampString(payload.question, MAX_QUESTION_LEN);
@@ -437,6 +731,21 @@ export async function handleEduhelpRequest(req: Request): Promise<Response> {
     }
     if (!memberDoc) {
       throw new HttpError(403, 'Join this study circle before asking @Eduhelp.');
+    }
+    if (Boolean(memberDoc.suspended)) {
+      throw new HttpError(403, 'You are suspended from this study circle.');
+    }
+    const nowMs = Date.now();
+    const memberMutedUntilMs = toTimestampMs(memberDoc.mutedUntil);
+    if (memberMutedUntilMs > nowMs) {
+      throw new HttpError(403, 'You are currently muted in this study circle.');
+    }
+    if (Boolean(groupDoc.chatDisabled)) {
+      throw new HttpError(403, 'Messages are currently disabled by a moderator in this study circle.');
+    }
+    const groupMutedUntilMs = toTimestampMs(groupDoc.chatMutedUntil);
+    if (groupMutedUntilMs > nowMs) {
+      throw new HttpError(403, 'This study circle is temporarily muted by a moderator.');
     }
 
     const { apiKey, keyVar } = resolveAiKey();

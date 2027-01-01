@@ -138,6 +138,9 @@
         "videoFilename": { "type": "string", "maxLength": 255 },
         "videoDurationSec": { "type": "number" },
         "swapTopic": { "type": "string", "maxLength": 120 },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToSender": { "type": "string", "maxLength": 80 },
+        "replyToText": { "type": "string", "maxLength": 240 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "conversationId", "senderId", "text", "createdAt"]
@@ -286,7 +289,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "targetType": { "type": "string", "enum": ["user", "course", "skill", "message"] },
+        "targetType": { "type": "string", "enum": ["user", "course", "skill", "message", "study_group"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "reason": { "type": "string", "minLength": 3, "maxLength": 120 },
         "details": { "type": "string", "maxLength": 1000 },
@@ -907,6 +910,9 @@
         "lastSenderName": { "type": "string", "maxLength": 80 },
         "inviteCode": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "invitePolicy": { "type": "string", "enum": ["anyone", "owner_only", "disabled"] },
+        "chatDisabled": { "type": "boolean" },
+        "chatMutedUntil": { "type": "string", "format": "date-time" },
+        "chatModerationNote": { "type": "string", "maxLength": 240 },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -915,7 +921,7 @@
     },
     "StudyGroupInvite": {
       "title": "StudyGroupInvite",
-      "description": "Secret invite-code lookup document enabling preview and join for an invite-only study group.",
+      "description": "Secret invite-link lookup document enabling preview and join for an invite-only study group.",
       "type": "object",
       "properties": {
         "inviteCode": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -953,6 +959,10 @@
         "avatarUrl": { "type": "string", "maxLength": 500 },
         "role": { "type": "string", "enum": ["owner", "member"] },
         "inviteCode": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mutedUntil": { "type": "string", "format": "date-time" },
+        "suspended": { "type": "boolean" },
+        "moderationReason": { "type": "string", "maxLength": 240 },
+        "moderatedAt": { "type": "string", "format": "date-time" },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "groupId", "displayName", "avatarUrl", "role", "joinedAt"]
@@ -970,10 +980,40 @@
         "text": { "type": "string", "minLength": 1, "maxLength": 1200 },
         "isAi": { "type": "boolean" },
         "aiModel": { "type": "string", "maxLength": 64 },
+        "replyToId": { "type": "string", "maxLength": 128 },
         "replyToSender": { "type": "string", "maxLength": 80 },
+        "replyToText": { "type": "string", "maxLength": 240 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "groupId", "senderId", "senderName", "senderAvatarUrl", "text", "createdAt"]
+    },
+    "StudyGroupDailyAudit": {
+      "title": "StudyGroupDailyAudit",
+      "description": "AI daily moderation summary analyzing only today's messages inside a study circle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "checkedMessagesCount": { "type": "number" },
+        "summary": { "type": "string", "maxLength": 600 },
+        "flaggedUsers": { "type": "array" },
+        "model": { "type": "string", "maxLength": 64 },
+        "auditedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "dateKey", "checkedMessagesCount", "summary", "flaggedUsers", "model", "auditedAt"]
+    },
+    "ChatTypingStatus": {
+      "title": "ChatTypingStatus",
+      "description": "Ephemeral per-user typing state inside a DM conversation or study group.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "typing": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "typing", "updatedAt"]
     }
   },
   "firestore": {
@@ -1012,6 +1052,10 @@
     "/conversations/{conversationId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Individual messages under a conversation."
+    },
+    "/conversations/{conversationId}/typing/{userId}": {
+      "schema": { "$ref": "#/entities/ChatTypingStatus" },
+      "description": "Live per-user typing indicator inside a DM conversation."
     },
     "/courses/{courseId}": {
       "schema": { "$ref": "#/entities/Course" },
@@ -1184,6 +1228,14 @@
     "/studyGroups/{groupId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/StudyGroupMessage" },
       "description": "Live chat messages scoped to study group members."
+    },
+    "/studyGroups/{groupId}/typing/{userId}": {
+      "schema": { "$ref": "#/entities/ChatTypingStatus" },
+      "description": "Live per-user typing indicator scoped to study group members."
+    },
+    "/studyGroups/{groupId}/dailyAudits/{dateKey}": {
+      "schema": { "$ref": "#/entities/StudyGroupDailyAudit" },
+      "description": "Daily AI chat check reports (today-only messages) readable/writable by the circle owner and moderators."
     }
   }
 }
