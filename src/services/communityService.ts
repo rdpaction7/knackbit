@@ -1293,6 +1293,7 @@ export async function askEduhelpAi(params: {
   groupId: string;
   question: string;
   context: Array<{ senderName: string; text: string }>;
+  onChunk?: (partialReply: string, model?: string) => void;
 }): Promise<{ reply: string; model: string }> {
   const endpoint = resolveEduhelpEndpoint('/api/eduhelp');
   const response = await fetch(endpoint, {
@@ -1300,6 +1301,7 @@ export async function askEduhelpAi(params: {
     headers: {
       Authorization: `Bearer ${params.idToken}`,
       'Content-Type': 'application/json',
+      Accept: 'text/event-stream, application/json',
     },
     body: JSON.stringify({
       groupId: params.groupId,
@@ -1308,8 +1310,106 @@ export async function askEduhelpAi(params: {
         senderName: clamp(m.senderName, 50),
         text: clamp(m.text, 300),
       })),
+      stream: true,
     }),
   });
+
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+  if (!response.ok) {
+    const errData = (await response.json().catch(() => ({}))) as { error?: unknown };
+    throw new Error(
+      typeof errData.error === 'string' && errData.error.trim()
+        ? errData.error
+        : `EduHelp AI error (HTTP ${response.status}). Check /api/eduhelp on your deployed site.`
+    );
+  }
+
+  if (contentType.includes('text/event-stream') && response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let accumulated = '';
+    let finalReply = '';
+    let activeModel = 'gemma-4-26b-a4b-it';
+
+    const processEventBlock = (block: string) => {
+      const lines = block.split(/\r?\n/);
+      const dataLines: string[] = [];
+      for (const line of lines) {
+        if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+      }
+      if (dataLines.length === 0) return;
+      const rawJson = dataLines.join('\n').trim();
+      if (!rawJson) return;
+
+      let evt: {
+        type?: unknown;
+        text?: unknown;
+        reply?: unknown;
+        model?: unknown;
+        error?: unknown;
+      };
+      try {
+        evt = JSON.parse(rawJson) as typeof evt;
+      } catch {
+        return;
+      }
+
+      if (typeof evt.model === 'string' && evt.model.trim()) {
+        activeModel = clamp(evt.model, 64);
+      }
+
+      if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text) {
+        accumulated += evt.text;
+        params.onChunk?.(clamp(accumulated, 1200), activeModel);
+      } else if (evt.type === 'done') {
+        if (typeof evt.reply === 'string' && evt.reply.trim()) {
+          finalReply = clamp(evt.reply, 1200);
+          params.onChunk?.(finalReply, activeModel);
+        } else if (accumulated.trim()) {
+          finalReply = clamp(accumulated, 1200);
+        }
+      } else if (evt.type === 'error') {
+        throw new Error(
+          typeof evt.error === 'string' && evt.error.trim()
+            ? evt.error
+            : 'EduHelp AI could not reply right now.'
+        );
+      }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: !done });
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          processEventBlock(part);
+        }
+      }
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          processEventBlock(buffer);
+        }
+        break;
+      }
+    }
+
+    const resolvedReply = (finalReply || clamp(accumulated, 1200)).trim();
+    if (!resolvedReply) {
+      throw new Error('EduHelp AI returned an empty response.');
+    }
+
+    return {
+      reply: resolvedReply,
+      model: activeModel,
+    };
+  }
 
   const data = (await response.json().catch(() => ({}))) as {
     reply?: unknown;
@@ -1317,22 +1417,15 @@ export async function askEduhelpAi(params: {
     error?: unknown;
   };
 
-  if (!response.ok) {
-    throw new Error(
-      typeof data.error === 'string' && data.error.trim()
-        ? data.error
-        : `EduHelp AI error (HTTP ${response.status}). Check /api/eduhelp on your deployed site.`
-    );
-  }
-
   if (typeof data.reply !== 'string' || !data.reply.trim()) {
     throw new Error('EduHelp AI returned an empty response.');
   }
 
-  return {
-    reply: clamp(data.reply, 1200),
-    model: typeof data.model === 'string' ? clamp(data.model, 64) : 'gemma-4-26b-a4b-it',
-  };
+  const reply = clamp(data.reply, 1200);
+  const model = typeof data.model === 'string' ? clamp(data.model, 64) : 'gemma-4-26b-a4b-it';
+  params.onChunk?.(reply, model);
+
+  return { reply, model };
 }
 
 export async function deleteStudyGroup(group: StudyGroup): Promise<void> {

@@ -510,6 +510,28 @@ async function startServer() {
       if (!webRes.body) {
         return res.end();
       }
+      const contentType = webRes.headers.get('content-type') || '';
+      if (contentType.includes('text/event-stream')) {
+        res.flushHeaders();
+        const reader = webRes.body.getReader();
+        const abortOnClose = () => {
+          void reader.cancel().catch(() => undefined);
+        };
+        req.on('close', abortOnClose);
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0 && !res.writableEnded) {
+              res.write(Buffer.from(value));
+            }
+          }
+        } finally {
+          req.off('close', abortOnClose);
+        }
+        if (!res.writableEnded) res.end();
+        return undefined;
+      }
       const arrBuf = await webRes.arrayBuffer();
       return res.send(Buffer.from(arrBuf));
     } catch (err) {

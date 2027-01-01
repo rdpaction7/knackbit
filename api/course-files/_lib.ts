@@ -429,7 +429,7 @@ async function callServerSupabaseEdgeFunction<T>(
   return { ok: true, data: (parsed ?? {}) as T };
 }
 
-function buildCorsHeaders(req: Request): Headers {
+export function buildCorsHeaders(req: Request): Headers {
   const headers = new Headers();
   const origin = (req.headers.get('origin') || '').trim();
   const host = (req.headers.get('host') || '').trim();

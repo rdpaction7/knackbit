@@ -101,6 +101,12 @@ export function StudyGroupRoom({
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [aiThinkingGroupId, setAiThinkingGroupId] = useState<string | null>(null);
+  const [streamingAiReply, setStreamingAiReply] = useState<{
+    groupId: string;
+    text: string;
+    model?: string;
+    replyToSender: string;
+  } | null>(null);
   const [showMembers, setShowMembers] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -301,6 +307,7 @@ export function StudyGroupRoom({
           showToast('Add a question after @Eduhelp so the AI tutor can answer.', 'info');
         } else {
           setAiThinkingGroupId(groupId);
+          setStreamingAiReply({ groupId, text: '', replyToSender: senderName });
           scrollToLatest();
           void (async () => {
             try {
@@ -310,6 +317,21 @@ export function StudyGroupRoom({
                 groupId,
                 question: eduQuestion,
                 context: recentContext,
+                onChunk: (partialReply, model) => {
+                  setStreamingAiReply({
+                    groupId,
+                    text: partialReply,
+                    model,
+                    replyToSender: senderName,
+                  });
+                  scrollToLatest();
+                },
+              });
+              setStreamingAiReply({
+                groupId,
+                text: aiRes.reply,
+                model: aiRes.model,
+                replyToSender: senderName,
               });
               await sendStudyGroupMessage({
                 groupId,
@@ -327,6 +349,7 @@ export function StudyGroupRoom({
                 'error'
               );
             } finally {
+              setStreamingAiReply((prev) => (prev?.groupId === groupId ? null : prev));
               setAiThinkingGroupId((prev) => (prev === groupId ? null : prev));
             }
           })();
@@ -750,25 +773,69 @@ export function StudyGroupRoom({
                 );
               })
             )}
-            {aiThinkingGroupId === group.id && (
+            {streamingAiReply &&
+            streamingAiReply.groupId === group.id &&
+            streamingAiReply.text ? (
               <div
-                className="flex items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-xs text-[var(--text-umber)]"
+                className="flex items-start gap-3 rounded-2xl border px-3.5 py-3"
                 style={{
-                  backgroundColor: 'var(--lg-surface-subtle)',
-                  borderColor: 'var(--lg-border)',
+                  backgroundColor: 'var(--lg-success-bg)',
+                  borderColor: 'var(--lg-success-border)',
                 }}
               >
                 <span
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                  aria-hidden="true"
+                  className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
                   style={{
-                    backgroundColor: 'var(--lg-success-bg)',
+                    backgroundColor: 'var(--lg-surface)',
+                    borderColor: 'var(--lg-success-border)',
                     color: 'var(--lg-success-text)',
                   }}
                 >
-                  <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+                  <Sparkles className="h-4 w-4 animate-pulse" />
                 </span>
-                <span>EduHelp AI is thinking with Gemma 4…</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span
+                      className="text-xs font-semibold"
+                      style={{ color: 'var(--lg-success-text)' }}
+                    >
+                      EduHelp AI
+                    </span>
+                    <span className="text-[11px] text-[var(--text-umber)]">
+                      Gemma 4 · for {streamingAiReply.replyToSender} · Streaming…
+                    </span>
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--text-espresso)]">
+                    {streamingAiReply.text}
+                    <span
+                      aria-hidden="true"
+                      className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse align-middle bg-[var(--lg-success-text)]"
+                    />
+                  </p>
+                </div>
               </div>
+            ) : (
+              aiThinkingGroupId === group.id && (
+                <div
+                  className="flex items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-xs text-[var(--text-umber)]"
+                  style={{
+                    backgroundColor: 'var(--lg-surface-subtle)',
+                    borderColor: 'var(--lg-border)',
+                  }}
+                >
+                  <span
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                    style={{
+                      backgroundColor: 'var(--lg-success-bg)',
+                      color: 'var(--lg-success-text)',
+                    }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+                  </span>
+                  <span>EduHelp AI is thinking with Gemma 4…</span>
+                </div>
+              )
             )}
           </div>
 
