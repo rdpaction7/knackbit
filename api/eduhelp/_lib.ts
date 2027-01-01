@@ -3,7 +3,7 @@ import {
   buildCorsHeaders,
   HttpError,
   jsonResponse,
-  listFirestoreCollection,
+  queryFirestoreSubcollectionByDateRange,
   readFirestoreDoc,
   verifyCaller,
 } from '../course-files/_lib.js';
@@ -14,6 +14,12 @@ const EDUHELP_MODELS = [
   'gemma-4-26b-a4b-it',
   'gemma-4-31b-it',
   'gemma-3-27b-it',
+] as const;
+const AUDIT_MODELS = [
+  'gemma-4-26b-a4b-it',
+  'gemma-4-31b-it',
+  'gemma-3-27b-it',
+  'gemini-helium',
 ] as const;
 
 const MAX_QUESTION_LEN = 800;
@@ -270,7 +276,7 @@ async function generateCompleteWithGemma(params: {
   const combinedPrompt = `${params.systemInstruction}\n\n${params.userPrompt}`;
   let lastError: ParsedApiError | null = null;
 
-  for (const model of EDUHELP_MODELS) {
+  for (const model of AUDIT_MODELS) {
     try {
       const interaction = await ai.interactions.create({
         model,
@@ -624,12 +630,15 @@ export async function handleEduhelpRequest(req: Request): Promise<Response> {
 
       checkRateLimit(caller.uid);
 
-      const allDocs = await listFirestoreCollection(
-        `studyGroups/${groupId}/messages`,
-        caller.idToken,
-        500,
-        'createdAt desc'
-      );
+      const allDocs = await queryFirestoreSubcollectionByDateRange({
+        parentDocPath: `studyGroups/${groupId}`,
+        collectionId: 'messages',
+        dateField: 'createdAt',
+        startMs: dayStartMs,
+        endMs: dayEndMs,
+        idToken: caller.idToken,
+        limit: 250,
+      });
 
       const todaysMessages = allDocs
         .map((docItem) => ({
@@ -663,8 +672,15 @@ export async function handleEduhelpRequest(req: Request): Promise<Response> {
       }
 
       const senderMap = new Map<string, string>();
+      const nameToSenderIds = new Map<string, Set<string>>();
       for (const m of todaysMessages) {
         senderMap.set(m.senderId, m.senderName);
+        const key = m.senderName.trim().toLowerCase();
+        if (key) {
+          const set = nameToSenderIds.get(key) || new Set<string>();
+          set.add(m.senderId);
+          nameToSenderIds.set(key, set);
+        }
       }
 
       const groupName = clampString(groupDoc.name, 80) || 'Study Circle';
@@ -694,13 +710,25 @@ export async function handleEduhelpRequest(req: Request): Promise<Response> {
           userPrompt: `Today's messages (${todaysMessages.length} total):\n${transcript}`,
         });
         const parsed = extractAuditJson(result.text);
-        const ownerUid = String(groupDoc.creatorId || '');
-        const validFlags = parsed.flaggedUsers
-          .filter((f) => senderMap.has(f.userId) && f.userId !== ownerUid)
-          .map((f) => ({
+        const validFlags: typeof parsed.flaggedUsers = [];
+        const seenUserIds = new Set<string>();
+
+        for (const f of parsed.flaggedUsers) {
+          let resolvedId = f.userId.replace(/^senderId=/i, '').trim();
+          if (!senderMap.has(resolvedId)) {
+            const matchedSet = nameToSenderIds.get(f.displayName.trim().toLowerCase());
+            if (matchedSet && matchedSet.size === 1) {
+              resolvedId = Array.from(matchedSet)[0];
+            }
+          }
+          if (!resolvedId || !senderMap.has(resolvedId) || seenUserIds.has(resolvedId)) continue;
+          seenUserIds.add(resolvedId);
+          validFlags.push({
             ...f,
-            displayName: senderMap.get(f.userId) || f.displayName,
-          }));
+            userId: resolvedId,
+            displayName: senderMap.get(resolvedId) || f.displayName,
+          });
+        }
 
         return jsonResponse(req, {
           ok: true,

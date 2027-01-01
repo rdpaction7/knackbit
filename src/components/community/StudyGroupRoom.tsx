@@ -947,7 +947,9 @@ export function StudyGroupRoom({
                     <span>
                       Checked <strong className="font-mono-tabular text-[var(--text-espresso)]">{dailyAudit.checkedMessagesCount}</strong> messages from today only
                     </span>
-                    {dailyAudit.model !== 'none' && <span>Gemma 4</span>}
+                    {dailyAudit.model !== 'none' && (
+                      <span className="font-mono-tabular">AI · {dailyAudit.model}</span>
+                    )}
                   </div>
                   <p className="text-xs leading-relaxed text-[var(--text-espresso)]">{dailyAudit.summary}</p>
 
@@ -978,24 +980,75 @@ export function StudyGroupRoom({
                                 </span>
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5">
-                                {memberMuted ? (
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() =>
-                                      void handleModerateMember({
-                                        memberId: flagged.userId,
-                                        displayName: flagged.displayName,
-                                        muteMinutes: null,
-                                        reason: '',
-                                      })
-                                    }
-                                    className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
-                                  >
-                                    Unmute ({formatRemainingDuration(memberMutedMs, nowMs)})
-                                  </button>
+                                {flagged.userId === user?.uid ? (
+                                  <span className="text-[11px] text-[var(--text-muted)]">(You · Owner)</span>
                                 ) : (
                                   <>
+                                    {memberMuted ? (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() =>
+                                          void handleModerateMember({
+                                            memberId: flagged.userId,
+                                            displayName: flagged.displayName,
+                                            muteMinutes: null,
+                                            reason: '',
+                                          })
+                                        }
+                                        className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                                      >
+                                        Unmute ({formatRemainingDuration(memberMutedMs, nowMs)})
+                                      </button>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() =>
+                                            void handleModerateMember({
+                                              memberId: flagged.userId,
+                                              displayName: flagged.displayName,
+                                              muteMinutes: 15,
+                                              reason: flagged.reason,
+                                            })
+                                          }
+                                          className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                                        >
+                                          Mute 15m
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() =>
+                                            void handleModerateMember({
+                                              memberId: flagged.userId,
+                                              displayName: flagged.displayName,
+                                              muteMinutes: 60,
+                                              reason: flagged.reason,
+                                            })
+                                          }
+                                          className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                                        >
+                                          Mute 1h
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() =>
+                                            void handleModerateMember({
+                                              memberId: flagged.userId,
+                                              displayName: flagged.displayName,
+                                              muteMinutes: 24 * 60,
+                                              reason: flagged.reason,
+                                            })
+                                          }
+                                          className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                                        >
+                                          Mute 24h
+                                        </button>
+                                      </>
+                                    )}
                                     <button
                                       type="button"
                                       disabled={busy}
@@ -1003,75 +1056,30 @@ export function StudyGroupRoom({
                                         void handleModerateMember({
                                           memberId: flagged.userId,
                                           displayName: flagged.displayName,
-                                          muteMinutes: 15,
-                                          reason: flagged.reason,
+                                          suspended: !memberSuspended,
+                                          reason: memberSuspended ? '' : flagged.reason,
                                         })
                                       }
-                                      className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                                      className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)] disabled:opacity-50"
                                     >
-                                      Mute 15m
+                                      {memberSuspended ? 'Unsuspend' : 'Suspend (group)'}
                                     </button>
                                     <button
                                       type="button"
-                                      disabled={busy}
+                                      disabled={reportingTargetId === flagged.displayName}
                                       onClick={() =>
-                                        void handleModerateMember({
-                                          memberId: flagged.userId,
-                                          displayName: flagged.displayName,
-                                          muteMinutes: 60,
-                                          reason: flagged.reason,
+                                        void handleReportToModerator({
+                                          flaggedName: flagged.displayName,
+                                          reason: `Today's AI check flagged ${flagged.displayName} in #${liveGroup.name}: ${flagged.reason}${flagged.sampleMessages[0] ? ` (Sample: "${flagged.sampleMessages[0]}")` : ''}`,
                                         })
                                       }
-                                      className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+                                      className="inline-flex items-center gap-1 rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)] disabled:opacity-50"
                                     >
-                                      Mute 1h
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={busy}
-                                      onClick={() =>
-                                        void handleModerateMember({
-                                          memberId: flagged.userId,
-                                          displayName: flagged.displayName,
-                                          muteMinutes: 24 * 60,
-                                          reason: flagged.reason,
-                                        })
-                                      }
-                                      className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
-                                    >
-                                      Mute 24h
+                                      <Flag className="h-2.5 w-2.5" />
+                                      Report to Mod
                                     </button>
                                   </>
                                 )}
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void handleModerateMember({
-                                      memberId: flagged.userId,
-                                      displayName: flagged.displayName,
-                                      suspended: !memberSuspended,
-                                      reason: memberSuspended ? '' : flagged.reason,
-                                    })
-                                  }
-                                  className="rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)] disabled:opacity-50"
-                                >
-                                  {memberSuspended ? 'Unsuspend' : 'Suspend (group)'}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={reportingTargetId === flagged.displayName}
-                                  onClick={() =>
-                                    void handleReportToModerator({
-                                      flaggedName: flagged.displayName,
-                                      reason: `Today's AI check flagged ${flagged.displayName} in #${liveGroup.name}: ${flagged.reason}${flagged.sampleMessages[0] ? ` (Sample: "${flagged.sampleMessages[0]}")` : ''}`,
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-full border border-[var(--lg-border)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)] disabled:opacity-50"
-                                >
-                                  <Flag className="h-2.5 w-2.5" />
-                                  Report to Mod
-                                </button>
                               </div>
                             </div>
                             <p className="mt-1 text-[11px] text-[var(--text-umber)]">{flagged.reason}</p>

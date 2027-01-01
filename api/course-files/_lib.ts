@@ -627,36 +627,116 @@ export async function listFirestoreCollection(
     }
   }
 
-  const docs: Record<string, unknown>[] = [];
-  let pageToken = '';
-  while (docs.length < maxDocs) {
-    const pageSize = Math.min(100, maxDocs - docs.length);
-    const params = new URLSearchParams({ pageSize: String(pageSize) });
-    if (orderBy) params.set('orderBy', orderBy);
-    if (pageToken) params.set('pageToken', pageToken);
+  const fetchPages = async (orderParam?: string): Promise<{ ok: boolean; docs: Record<string, unknown>[] }> => {
+    const docs: Record<string, unknown>[] = [];
+    let pageToken = '';
+    while (docs.length < maxDocs) {
+      const pageSize = Math.min(100, maxDocs - docs.length);
+      const params = new URLSearchParams({ pageSize: String(pageSize) });
+      if (orderParam) params.set('orderBy', orderParam);
+      if (pageToken) params.set('pageToken', pageToken);
 
-    const res = await fetch(`${FIRESTORE_REST_BASE}/${collectionName}?${params.toString()}`, {
-      headers: { Authorization: `Bearer ${idToken}` },
-    });
-    if (!res.ok) break;
-    const json = (await res.json()) as {
-      documents?: Array<{ name?: string; fields?: Record<string, FirestoreValue> }>;
-      nextPageToken?: string;
-    };
-    for (const docItem of json.documents || []) {
-      const row: Record<string, unknown> = {
-        _id: (docItem.name || '').split('/').pop() || '',
-      };
-      for (const [k, v] of Object.entries(docItem.fields || {})) {
-        row[k] = decodeFirestoreValue(v);
+      const res = await fetch(`${FIRESTORE_REST_BASE}/${collectionName}?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!res.ok) {
+        return { ok: false, docs };
       }
-      docs.push(row);
+      const json = (await res.json()) as {
+        documents?: Array<{ name?: string; fields?: Record<string, FirestoreValue> }>;
+        nextPageToken?: string;
+      };
+      for (const docItem of json.documents || []) {
+        const row: Record<string, unknown> = {
+          _id: (docItem.name || '').split('/').pop() || '',
+        };
+        for (const [k, v] of Object.entries(docItem.fields || {})) {
+          row[k] = decodeFirestoreValue(v);
+        }
+        docs.push(row);
+      }
+      if (!json.nextPageToken) break;
+      pageToken = json.nextPageToken;
     }
-    if (!json.nextPageToken) break;
-    pageToken = json.nextPageToken;
+    return { ok: true, docs };
+  };
+
+  if (orderBy) {
+    const ordered = await fetchPages(orderBy);
+    if (ordered.ok) return ordered.docs;
+  }
+  const fallback = await fetchPages(undefined);
+  return fallback.docs;
+}
+
+export async function queryFirestoreSubcollectionByDateRange(params: {
+  parentDocPath: string;
+  collectionId: string;
+  dateField: string;
+  startMs: number;
+  endMs: number;
+  idToken: string;
+  limit?: number;
+}): Promise<Record<string, unknown>[]> {
+  const maxDocs = Math.min(Math.max(params.limit || 250, 1), 500);
+  const res = await fetch(`${FIRESTORE_REST_BASE}/${params.parentDocPath}:runQuery`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${params.idToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: params.collectionId }],
+        where: {
+          compositeFilter: {
+            op: 'AND',
+            filters: [
+              {
+                fieldFilter: {
+                  field: { fieldPath: params.dateField },
+                  op: 'GREATER_THAN_OR_EQUAL',
+                  value: { timestampValue: new Date(params.startMs).toISOString() },
+                },
+              },
+              {
+                fieldFilter: {
+                  field: { fieldPath: params.dateField },
+                  op: 'LESS_THAN_OR_EQUAL',
+                  value: { timestampValue: new Date(params.endMs).toISOString() },
+                },
+              },
+            ],
+          },
+        },
+        orderBy: [{ field: { fieldPath: params.dateField }, direction: 'DESCENDING' }],
+        limit: maxDocs,
+      },
+    }),
+  }).catch(() => null);
+
+  if (res && res.ok) {
+    const rows = (await res.json().catch(() => [])) as Array<{
+      document?: { name?: string; fields?: Record<string, FirestoreValue> };
+    }>;
+    if (Array.isArray(rows)) {
+      const out: Record<string, unknown>[] = [];
+      for (const item of rows) {
+        if (!item?.document) continue;
+        const row: Record<string, unknown> = {
+          _id: (item.document.name || '').split('/').pop() || '',
+        };
+        for (const [k, v] of Object.entries(item.document.fields || {})) {
+          row[k] = decodeFirestoreValue(v);
+        }
+        out.push(row);
+      }
+      return out;
+    }
   }
 
-  return docs;
+  // Safe fallback if runQuery endpoint is unavailable
+  return listFirestoreCollection(`${params.parentDocPath}/${params.collectionId}`, params.idToken, 500);
 }
 
 export async function isCallerSuspendedOnServer(
