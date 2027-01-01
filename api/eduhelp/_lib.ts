@@ -15,12 +15,6 @@ const EDUHELP_MODELS = [
   'gemma-4-31b-it',
   'gemma-3-27b-it',
 ] as const;
-const AUDIT_MODELS = [
-  'gemma-4-26b-a4b-it',
-  'gemma-4-31b-it',
-  'gemma-3-27b-it',
-  'gemini-helium',
-] as const;
 
 const MAX_QUESTION_LEN = 800;
 const MAX_REPLY_LEN = 900; // Keeps replies short and safely under Firestore's 1200-char rule limit
@@ -276,7 +270,7 @@ async function generateCompleteWithGemma(params: {
   const combinedPrompt = `${params.systemInstruction}\n\n${params.userPrompt}`;
   let lastError: ParsedApiError | null = null;
 
-  for (const model of AUDIT_MODELS) {
+  for (const model of EDUHELP_MODELS) {
     try {
       const interaction = await ai.interactions.create({
         model,
