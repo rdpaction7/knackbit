@@ -69,7 +69,7 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
 
   if (!user || isDemo) {
     return (
-      <div className="mx-auto max-w-4xl px-4 py-16 text-center sm:px-6 sm:py-24">
+      <div className="mx-auto max-w-4xl px-4 py-16 pb-24 text-center sm:px-6 sm:py-24 md:pb-16">
         <h1 className="text-4xl font-semibold tracking-[-0.03em] text-[#231B15] sm:text-5xl">
           SkillCoin Wallet
         </h1>
@@ -138,7 +138,7 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-10 pb-28 sm:px-6 sm:py-14 sm:pb-20 lg:px-8">
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-10 pb-28 sm:px-6 sm:py-14 md:pb-16 lg:px-8">
       {/* Monumental Balance Masthead directly on canvas */}
       <header className="flex flex-col justify-between gap-6 border-b border-[#E2D8C8] pb-10 sm:flex-row sm:items-end">
         <div>

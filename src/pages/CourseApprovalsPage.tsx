@@ -359,7 +359,7 @@ export function CourseApprovalsPage() {
   const endIndex = Math.min(totalPending, page * PAGE_SIZE);
 
   return (
-    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-10 pb-28 sm:px-6 sm:py-14 sm:pb-20 lg:px-8">
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-10 pb-28 sm:px-6 sm:py-14 md:pb-16 lg:px-8">
       {/* Editorial Masthead + Underline Tabs */}
       <header className="flex flex-col justify-between gap-6 border-b border-[#E2D8C8] pb-0 sm:flex-row sm:items-end">
         <div className="pb-6">
@@ -639,51 +639,45 @@ export function CourseApprovalsPage() {
                         )}
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={openPreview}
-                        className="min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-[#8C6239]"
-                      >
-                        <p className="truncate text-xs text-[#847566]">
-                          <span className="font-semibold text-[#8C6239]">
-                            {item.kind === 'new' ? 'New Course' : 'Course Edit'}
-                          </span>
-                          <span aria-hidden="true"> · </span>
-                          <span>{item.category}</span>
-                          <span aria-hidden="true"> · </span>
-                          <span className="font-mono-tabular">
-                            {item.price === 0 ? 'Free' : `${item.price} SC`}
-                          </span>
-                          <span aria-hidden="true"> · </span>
-                          <span>{item.creatorName}</span>
-                        </p>
-                        <h2 className="mt-1 truncate text-base font-semibold tracking-[-0.015em] text-[#231B15] hover:text-[#8C6239] sm:text-lg">
-                          {item.title}
-                        </h2>
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={openPreview}
+                          className="block w-full text-left focus-visible:outline-2 focus-visible:outline-[#8C6239]"
+                        >
+                          <p className="truncate text-xs text-[#847566]">
+                            <span className="font-semibold text-[#8C6239]">
+                              {item.kind === 'new' ? 'New Course' : 'Course Edit'}
+                            </span>
+                            <span aria-hidden="true"> · </span>
+                            <span>{item.category}</span>
+                            <span aria-hidden="true"> · </span>
+                            <span className="font-mono-tabular">
+                              {item.price === 0 ? 'Free' : `${item.price} SC`}
+                            </span>
+                            <span aria-hidden="true"> · </span>
+                            <span>{item.creatorName}</span>
+                          </p>
+                          <h2 className="mt-1 truncate text-base font-semibold tracking-[-0.015em] text-[#231B15] hover:text-[#8C6239] sm:text-lg">
+                            {item.title}
+                          </h2>
+                        </button>
                         <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#847566]">
                           <span className="font-mono-tabular truncate">ID: {item.id}</span>
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            onClick={(e) => {
-                              e.stopPropagation();
+                          <button
+                            type="button"
+                            onClick={() => {
                               void navigator.clipboard.writeText(item.id);
                               showToast(`Copied Course ID: ${item.id}`, 'info');
                             }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.stopPropagation();
-                                void navigator.clipboard.writeText(item.id);
-                                showToast(`Copied Course ID: ${item.id}`, 'info');
-                              }
-                            }}
-                            className="inline-flex cursor-pointer items-center text-[#8C6239] hover:text-[#231B15]"
+                            aria-label="Copy Course ID"
+                            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#8C6239] hover:bg-[#F3EDE2] hover:text-[#231B15]"
                             title="Copy Course ID"
                           >
                             <Copy className="h-3 w-3" />
-                          </span>
+                          </button>
                         </div>
-                      </button>
+                      </div>
 
                       <div className="flex shrink-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
                         <button

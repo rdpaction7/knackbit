@@ -664,7 +664,7 @@ export function ProtectedVideoPlayer({
 
   const wrapperClasses = isTheaterExpanded
     ? 'video-theater-active fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-black no-media-save'
-    : 'relative w-full overflow-hidden rounded-xl bg-black ring-1 ring-black/10 dark:ring-white/10 no-media-save';
+    : 'relative w-full overflow-hidden rounded-xl bg-black ring-1 ring-[var(--lg-border)] no-media-save';
 
   const stageSizeClasses =
     isFullscreen || isTheaterExpanded

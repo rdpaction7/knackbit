@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Mail, RefreshCw, Send, LogOut } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
+import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 
 export function EmailVerificationModal() {
   const { user, resendVerificationEmail, refreshUserData, logout, isDemo } = useAuth();
@@ -9,7 +11,10 @@ export function EmailVerificationModal() {
   const [sending, setSending] = useState(false);
   const [checking, setChecking] = useState(false);
 
-  if (!user || user.emailVerified || isDemo) {
+  const shouldShow = Boolean(user && !user.emailVerified && !isDemo);
+  useBodyScrollLock(shouldShow);
+
+  if (!shouldShow || !user) {
     return null;
   }
 
@@ -45,14 +50,14 @@ export function EmailVerificationModal() {
     }
   };
 
-  return (
+  const modal = (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="email-verify-title"
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-4"
+      className="ss-modal-overlay z-[100]"
     >
-      <div className="lg-modal relative w-full max-w-md p-6 text-center sm:p-8">
+      <div className="ss-modal-card lg-modal max-w-md p-6 text-center sm:p-8">
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-[#E2D8C8] bg-[#F3EDE2] text-[#E84A1A]">
           <Mail className="h-8 w-8" />
         </div>
@@ -101,4 +106,6 @@ export function EmailVerificationModal() {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

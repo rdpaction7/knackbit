@@ -222,7 +222,7 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
 
   if (!user || isDemo) {
     return (
-      <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-14 pb-24 sm:px-6 sm:py-20 sm:pb-16">
+      <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-14 pb-24 sm:px-6 sm:py-20 md:pb-16">
         <div className="border-b border-[#E2D8C8] pb-12 text-center">
           <h1 className="text-4xl font-semibold tracking-[-0.03em] text-[#231B15] sm:text-5xl">
             Your Profile
@@ -279,7 +279,7 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-10 pb-28 sm:px-6 sm:py-14 sm:pb-20 lg:px-8">
+    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-10 pb-28 sm:px-6 sm:py-14 md:pb-16 lg:px-8">
       <div className="grid gap-12 lg:grid-cols-12 lg:gap-16">
         {/* Left Sticky Identity Rail (macOS System Settings style) */}
         <aside className="lg:col-span-4">

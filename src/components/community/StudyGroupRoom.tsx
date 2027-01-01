@@ -328,7 +328,7 @@ export function StudyGroupRoom({
             <Hash className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <h3 className="flex items-center gap-1.5 truncate text-sm font-semibold text-[var(--text-espresso)] sm:text-base">
+            <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-[var(--text-espresso)] sm:text-base">
               <span className="truncate">{group.name}</span>
               <Lock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" aria-label="Invite-only" />
             </h3>
@@ -568,7 +568,7 @@ export function StudyGroupRoom({
                         </span>
                       </div>
                       <p
-                        className={`mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed ${
+                        className={`mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed ${
                           isAiMsg ? 'text-[var(--text-espresso)]' : 'text-[var(--text-umber)]'
                         }`}
                       >

@@ -124,7 +124,7 @@ export function TopNav({
           <SkillSwapWordmark tone={isDark ? 'dark' : 'light'} markSize={26} />
         </a>
 
-        <nav aria-label="Primary navigation" className="hidden items-center gap-6 md:flex">
+        <nav aria-label="Primary navigation" className="hidden items-center gap-4 md:flex lg:gap-6">
           {navItems.map((item) => {
             const active = activePage === item.id;
             const isPublicRoute = item.id === 'discover' || item.id === 'courses' || item.id === 'community';
@@ -156,6 +156,7 @@ export function TopNav({
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onMouseEnter={() => onPrefetch?.(item.id)}
                 onFocus={() => onPrefetch?.(item.id)}
                 onTouchStart={() => onPrefetch?.(item.id)}
@@ -171,6 +172,7 @@ export function TopNav({
             <>
               <button
                 type="button"
+                aria-current={activePage === 'approvals' ? 'page' : undefined}
                 onMouseEnter={() => onPrefetch?.('approvals')}
                 onFocus={() => onPrefetch?.('approvals')}
                 onTouchStart={() => onPrefetch?.('approvals')}
@@ -190,6 +192,7 @@ export function TopNav({
               </button>
               <button
                 type="button"
+                aria-current={activePage === 'admin' ? 'page' : undefined}
                 onMouseEnter={() => onPrefetch?.('admin')}
                 onFocus={() => onPrefetch?.('admin')}
                 onTouchStart={() => onPrefetch?.('admin')}

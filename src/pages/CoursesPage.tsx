@@ -582,12 +582,12 @@ export function CoursesPage({
               />
             </div>
 
-            <div className="relative col-span-2 w-full sm:w-auto">
+            <div className="relative col-span-2 min-w-0 w-full sm:w-auto">
               <select
                 aria-label="Filter by category"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
-                className="min-h-[40px] w-full appearance-none rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] py-1.5 pl-3.5 pr-9 text-xs font-medium text-[var(--text-espresso)] focus:outline-none sm:w-auto"
+                className="min-h-[40px] w-full max-w-full appearance-none rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] py-1.5 pl-3.5 pr-9 text-xs font-medium text-[var(--text-espresso)] focus:outline-none sm:w-auto"
               >
                 <option value="All">All categories</option>
                 {categories.map((c) => (
@@ -597,12 +597,12 @@ export function CoursesPage({
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
             </div>
 
-            <div className="relative w-full sm:w-auto">
+            <div className="relative min-w-0 w-full sm:w-auto">
               <select
                 aria-label="Filter by price"
                 value={priceFilter}
                 onChange={(e) => setPriceFilter(e.target.value as 'all' | 'free' | 'paid')}
-                className="min-h-[40px] w-full appearance-none rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] py-1.5 pl-3.5 pr-9 text-xs font-medium text-[var(--text-espresso)] focus:outline-none sm:w-auto"
+                className="min-h-[40px] w-full max-w-full appearance-none rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] py-1.5 pl-3.5 pr-9 text-xs font-medium text-[var(--text-espresso)] focus:outline-none sm:w-auto"
               >
                 <option value="all">All prices</option>
                 <option value="free">Free</option>
@@ -611,12 +611,12 @@ export function CoursesPage({
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
             </div>
 
-            <div className="relative w-full sm:w-auto">
+            <div className="relative min-w-0 w-full sm:w-auto">
               <select
                 aria-label="Sort courses"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as 'newest' | 'popular' | 'price-asc' | 'price-desc')}
-                className="min-h-[40px] w-full appearance-none rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] py-1.5 pl-3.5 pr-9 text-xs font-medium text-[var(--text-espresso)] focus:outline-none sm:w-auto"
+                className="min-h-[40px] w-full max-w-full appearance-none rounded-full border border-[var(--lg-input-border)] bg-[var(--lg-input-bg)] py-1.5 pl-3.5 pr-9 text-xs font-medium text-[var(--text-espresso)] focus:outline-none sm:w-auto"
               >
                 <option value="newest">Newest</option>
                 <option value="popular">Popular</option>
@@ -816,7 +816,7 @@ export function CoursesPage({
                                   );
                                 })()}
                               </p>
-                              <p className="font-mono-tabular flex flex-wrap items-center gap-1.5 truncate text-[11px] text-[var(--text-muted)]">
+                              <p className="font-mono-tabular flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                                 <span>{course.enrollmentsCount} enrolled</span>
                                 <StarRatingBadge
                                   summary={ratingSummaries.get(makeRatingTargetKey('course', course.id)) || null}

@@ -768,7 +768,7 @@ export function CourseFilesManager({
                         >
                           {file.displayName}
                         </p>
-                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 truncate font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--text-muted)]">
                           <span>{kindLabel(file.kind)}</span>
                           <span aria-hidden="true">·</span>
                           <span>{formatFileSize(file.size)}</span>

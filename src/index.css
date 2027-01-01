@@ -212,7 +212,7 @@ html[data-modal-open="true"] body {
 .ss-modal-card {
   position: relative;
   width: 100%;
-  max-height: 100%;
+  max-height: min(92dvh, 100%);
   margin: auto;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -225,7 +225,7 @@ html[data-modal-open="true"] body {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-height: 100%;
+  max-height: min(92dvh, 100%);
   margin: auto;
   overflow: hidden;
   animation: ss-modal-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -641,12 +641,6 @@ html[data-theme="dark"] .lg-switch-track-amber {
   box-shadow: var(--lg-shadow-elevation);
 }
 
-article.rounded-xl,
-article.rounded-2xl {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 340px;
-}
-
 .bg-\[\#F3EDE2\],
 .bg-\[\#F3EDE2\]\/80,
 .bg-\[\#F3EDE2\]\/75,
@@ -698,7 +692,8 @@ a.rounded-full {
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-button:active:not(:disabled) {
+button.rounded-full:active:not(:disabled),
+a.rounded-full:active {
   transform: scale(0.97);
 }
 

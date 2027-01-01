@@ -434,7 +434,7 @@ function SkillSwapShell() {
 
       {/* Demo Mode Indicator */}
       {isDemo && !user && (
-        <div className="mx-auto mt-3 w-[calc(100%-1.5rem)] max-w-7xl rounded-2xl border border-[#8C6239]/25 bg-[#F3EDE2] px-4 py-2 text-center text-xs text-[#5E5044]">
+        <div className="mx-auto mt-3 w-[calc(100%-1.5rem)] max-w-7xl shrink-0 rounded-2xl border border-[#8C6239]/25 bg-[#F3EDE2] px-4 py-2 text-center text-xs text-[#5E5044]">
           <span className="font-semibold text-[#231B15]">Demo Explorer Mode:</span> Read-only browsing of free courses and public skills. Purchases, uploads, and messaging require signing in.
           <button
             type="button"
@@ -455,7 +455,7 @@ function SkillSwapShell() {
 
       {/* Recoverable Firestore Warning (Never blocks Auth) */}
       {firestoreError && (
-        <div className="mx-auto mt-3 w-[calc(100%-1.5rem)] max-w-7xl break-words rounded-2xl border border-[#C86D51]/30 bg-[#FDF3EF] px-4 py-2.5 text-center text-xs text-[#7B321C]">
+        <div className="mx-auto mt-3 w-[calc(100%-1.5rem)] max-w-7xl shrink-0 break-words rounded-2xl border border-[#C86D51]/30 bg-[#FDF3EF] px-4 py-2.5 text-center text-xs text-[#7B321C]">
           <span>Data sync warning: {firestoreError}</span>
           <button
             type="button"

@@ -417,7 +417,7 @@ export function AdminConsolePage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-8 pb-24 sm:px-6 sm:pb-12 lg:px-8">
+    <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-8 pb-24 sm:px-6 md:pb-12 lg:px-8">
       <header className="border-b border-[var(--lg-border)]">
         <div className="pb-5">
           <p className="text-xs font-medium text-[var(--brand-mint-ink)]">

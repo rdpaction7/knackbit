@@ -18,7 +18,7 @@ export function LegalPage({
   const isPrivacy = section === 'privacy';
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-10 pb-24 sm:px-6 sm:py-14 sm:pb-16">
+    <div className="mx-auto w-full max-w-3xl px-4 py-10 pb-24 sm:px-6 sm:py-14 md:pb-16">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <a
           href="/"

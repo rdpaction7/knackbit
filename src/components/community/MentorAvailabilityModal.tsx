@@ -246,33 +246,39 @@ export function MentorAvailabilityEditorModal({
                   </p>
                 ) : (
                   slots.map((slot, idx) => (
-                    <div key={idx} className="grid grid-cols-12 items-center gap-2">
+                    <div
+                      key={idx}
+                      className="grid grid-cols-[1fr_1fr_auto] items-center gap-2 rounded-xl border border-[#E2D8C8] p-2 sm:grid-cols-12 sm:border-0 sm:p-0"
+                    >
                       <select
+                        aria-label="Day of week"
                         value={slot.dayOfWeek}
                         onChange={(e) => updateSlot(idx, { dayOfWeek: Number(e.target.value) })}
-                        className="col-span-4 rounded-xl border border-[#E2D8C8] px-2.5 py-2 text-xs"
+                        className="col-span-3 rounded-xl border border-[#E2D8C8] px-2.5 py-2 text-xs sm:col-span-4"
                       >
                         {WEEKDAY_LABELS.map((label, dayIdx) => (
                           <option key={label} value={dayIdx}>{label}</option>
                         ))}
                       </select>
                       <input
+                        aria-label="Start time"
                         type="time"
                         value={slot.startTime}
                         onChange={(e) => updateSlot(idx, { startTime: e.target.value })}
-                        className="font-mono-tabular col-span-3 rounded-xl border border-[#E2D8C8] px-2 py-2 text-xs"
+                        className="font-mono-tabular min-w-0 rounded-xl border border-[#E2D8C8] px-2 py-2 text-xs sm:col-span-3"
                       />
                       <input
+                        aria-label="End time"
                         type="time"
                         value={slot.endTime}
                         onChange={(e) => updateSlot(idx, { endTime: e.target.value })}
-                        className="font-mono-tabular col-span-3 rounded-xl border border-[#E2D8C8] px-2 py-2 text-xs"
+                        className="font-mono-tabular min-w-0 rounded-xl border border-[#E2D8C8] px-2 py-2 text-xs sm:col-span-3"
                       />
                       <button
                         type="button"
                         aria-label="Remove slot"
                         onClick={() => removeSlot(idx)}
-                        className="col-span-2 inline-flex h-8 items-center justify-center rounded-full text-[#A1452C] hover:bg-[#FDF3EF]"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#A1452C] hover:bg-[#FDF3EF] sm:col-span-2 sm:w-full"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
