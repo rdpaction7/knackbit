@@ -397,8 +397,14 @@ function SkillSwapShell() {
     );
   }
 
+  const lockViewport = activePage === 'messages' && Boolean(user) && !isDemo;
+
   return (
-    <div className="flex min-h-screen w-full max-w-full flex-col overflow-x-clip bg-[#FAF7F2] text-[#231B15]">
+    <div
+      className={`flex w-full max-w-full flex-col overflow-x-clip bg-[#FAF7F2] text-[#231B15] ${
+        lockViewport ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
+      }`}
+    >
       <TopNav
         activePage={activePage}
         onNavigate={navigateTo}
@@ -464,8 +470,17 @@ function SkillSwapShell() {
         </div>
       )}
 
-      <main className="flex-1 w-full max-w-full min-w-0">
-        <div key={activePage} className="ss-page-enter">
+      <main
+        className={`w-full max-w-full min-w-0 flex-1 ${
+          lockViewport ? 'flex min-h-0 flex-col overflow-hidden' : ''
+        }`}
+      >
+        <div
+          key={activePage}
+          className={`ss-page-enter ${
+            lockViewport ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : ''
+          }`}
+        >
             {activePage === 'landing' && (
               <LandingPage
                 courses={featuredCourses}

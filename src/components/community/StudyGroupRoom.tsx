@@ -100,8 +100,15 @@ export function StudyGroupRoom({
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [localInviteCode, setLocalInviteCode] = useState(group.inviteCode || '');
 
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLInputElement | null>(null);
+
+  const scrollToLatest = () => {
+    requestAnimationFrame(() => {
+      const el = scrollContainerRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+  };
 
   useEffect(() => {
     setLocalInviteCode(group.inviteCode || '');
@@ -150,7 +157,7 @@ export function StudyGroupRoom({
       group.id,
       (list) => {
         setMessages(list);
-        requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }));
+        scrollToLatest();
       },
       () => {
         setMessages([]);
@@ -238,7 +245,7 @@ export function StudyGroupRoom({
           showToast('Add a question after @Eduhelp so the AI tutor can answer.', 'info');
         } else {
           setAiThinkingGroupId(groupId);
-          requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }));
+          scrollToLatest();
           void (async () => {
             try {
               const idToken = await user.getIdToken();
@@ -484,7 +491,10 @@ export function StudyGroupRoom({
       ) : (
         <>
           {/* Messages Stream */}
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5 sm:py-5">
+          <div
+            ref={scrollContainerRef}
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5 sm:py-5"
+          >
             <div className="border-b border-[var(--lg-border)] pb-3.5 text-xs text-[var(--text-muted)]">
               <span className="font-semibold text-[var(--text-espresso)]">Circle brief:</span>{' '}
               {group.description}
@@ -589,7 +599,6 @@ export function StudyGroupRoom({
                 <span>EduHelp AI is thinking with Gemma 4…</span>
               </div>
             )}
-            <div ref={bottomRef} />
           </div>
 
           {/* Live Message Composer */}

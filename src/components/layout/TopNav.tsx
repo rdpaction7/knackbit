@@ -108,7 +108,7 @@ export function TopNav({
   };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[#E2D8C8]">
+    <header className="sticky top-0 z-40 shrink-0 border-b border-[#E2D8C8]">
       <SkillSwapRibbon />
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:gap-6 sm:px-6 lg:gap-8 lg:px-8">
         <a

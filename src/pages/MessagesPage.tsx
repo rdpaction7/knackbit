@@ -122,7 +122,7 @@ export function MessagesPage({
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [showJoinModal, setShowJoinModal] = useState(false);
 
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const dmScrollRef = useRef<HTMLDivElement | null>(null);
 
   const clearInviteUrlParam = useCallback(() => {
     onClearInviteCode?.();
@@ -274,7 +274,10 @@ export function MessagesPage({
     }
     const unsubMsgs = subscribeToMessages(activeDmId, (list) => {
       setMessages(list);
-      setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+      requestAnimationFrame(() => {
+        const el = dmScrollRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
     });
     const unsubLessons = subscribeToConversationScheduledLessons(
       user.uid,
@@ -521,13 +524,13 @@ export function MessagesPage({
   const isLoading = loadingThreads && loadingGroups;
 
   return (
-    <div className="mx-auto w-full max-w-6xl min-w-0 px-0 sm:px-6 lg:px-8">
-      <div className="grid h-[calc(100dvh-124px)] min-h-[460px] w-full min-w-0 overflow-hidden border-t border-[var(--lg-border)] bg-[var(--lg-surface)] sm:my-4 sm:h-[calc(100dvh-100px)] sm:rounded-2xl sm:border md:grid-cols-12">
+    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden min-w-0 px-0 pb-[calc(60px+env(safe-area-inset-bottom))] sm:px-6 sm:pt-3 md:pb-3 lg:px-8">
+      <div className="grid min-h-0 w-full flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden border-t border-[var(--lg-border)] bg-[var(--lg-surface)] sm:rounded-2xl sm:border md:grid-cols-12">
         {/* Left Clean Inbox Sidebar */}
         <aside
           className={`${
             mobileShowChat && hasActivePane ? 'hidden md:flex' : 'flex'
-          } h-full min-w-0 flex-col overflow-hidden border-b border-[var(--lg-border)] md:col-span-4 md:border-b-0 md:border-r`}
+          } h-full min-h-0 min-w-0 flex-col overflow-hidden border-b border-[var(--lg-border)] md:col-span-4 md:border-b-0 md:border-r`}
         >
           <div className="shrink-0 px-4 pt-4 sm:px-5">
             <div className="flex items-center justify-between gap-2">
@@ -677,7 +680,7 @@ export function MessagesPage({
         <section
           className={`${
             mobileShowChat && hasActivePane ? 'flex' : 'hidden md:flex'
-          } h-full min-w-0 flex-col overflow-hidden md:col-span-8`}
+          } h-full min-h-0 min-w-0 flex-col overflow-hidden md:col-span-8`}
         >
           {showingInvite ? (
             <div className="flex flex-1 flex-col items-center justify-center p-6 text-center sm:p-10">
@@ -914,7 +917,10 @@ export function MessagesPage({
                 </div>
               )}
 
-              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5 sm:py-5">
+              <div
+                ref={dmScrollRef}
+                className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5 sm:py-5"
+              >
                 {messages.length === 0 ? (
                   <p className="py-12 text-center text-xs text-[var(--text-muted)]">
                     Send a message below or tap Lessons to upload and schedule a one-time video lesson.
@@ -1094,7 +1100,6 @@ export function MessagesPage({
                     );
                   })
                 )}
-                <div ref={bottomRef} />
               </div>
 
               <form
