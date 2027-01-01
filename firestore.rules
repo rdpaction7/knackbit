@@ -594,7 +594,7 @@ service cloud.firestore {
         data.keys().hasOnly(['id', 'userId', 'type', 'amount', 'balanceAfter', 'reason', 'relatedId', 'actorId', 'createdAt']) &&
         isValidId(data.id) &&
         isValidId(data.userId) &&
-        data.type in ['welcome_bonus', 'course_purchase', 'course_sale', 'daily_streak', 'creator_view_reward', 'admin_grant', 'admin_deduct'] &&
+        data.type in ['welcome_bonus', 'course_purchase', 'course_sale', 'daily_streak', 'creator_view_reward', 'bounty_payout', 'bounty_reward', 'admin_grant', 'admin_deduct'] &&
         data.amount is int && data.amount != 0 && data.amount >= -100000 && data.amount <= 100000 &&
         data.balanceAfter is int && data.balanceAfter >= 0 &&
         data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240 &&
@@ -1172,6 +1172,268 @@ service cloud.firestore {
         incoming().balance == existing().balance + 1 &&
         incoming().totalEarned == existing().totalEarned + 1 &&
         incoming().totalSpent == existing().totalSpent;
+    }
+
+    function isValidWalletBountyPayUpdate(userId) {
+      let ref = incoming().lastActionRef;
+      let bountyId = ref.size() > 11 ? ref[11:ref.size()] : '';
+      let bountyPath = /databases/$(database)/documents/bounties/$(bountyId);
+      return isOwner(userId) &&
+        ref.matches('^bounty_pay_[a-zA-Z0-9_\\-]+$') &&
+        isValidId(bountyId) &&
+        exists(bountyPath) &&
+        get(bountyPath).data.authorId == userId &&
+        get(bountyPath).data.status == 'in_progress' &&
+        get(bountyPath).data.claimedById != '' &&
+        get(bountyPath).data.claimedById != userId &&
+        get(bountyPath).data.rewardCoins >= 1 &&
+        get(bountyPath).data.rewardCoins <= 100 &&
+        getAfter(bountyPath).data.status == 'completed' &&
+        incoming().balance == existing().balance - get(bountyPath).data.rewardCoins &&
+        incoming().totalSpent == existing().totalSpent + get(bountyPath).data.rewardCoins &&
+        incoming().totalEarned == existing().totalEarned;
+    }
+
+    function isValidWalletBountyEarnUpdate(userId) {
+      let ref = incoming().lastActionRef;
+      let bountyId = ref.size() > 12 ? ref[12:ref.size()] : '';
+      let bountyPath = /databases/$(database)/documents/bounties/$(bountyId);
+      let payerId = exists(bountyPath) ? get(bountyPath).data.authorId : '';
+      let payerWallet = /databases/$(database)/documents/wallets/$(payerId);
+      return isValidId(bountyId) &&
+        ref.matches('^bounty_earn_[a-zA-Z0-9_\\-]+$') &&
+        exists(bountyPath) &&
+        get(bountyPath).data.authorId == request.auth.uid &&
+        get(bountyPath).data.claimedById == userId &&
+        userId != request.auth.uid &&
+        get(bountyPath).data.status == 'in_progress' &&
+        get(bountyPath).data.rewardCoins >= 1 &&
+        get(bountyPath).data.rewardCoins <= 100 &&
+        getAfter(bountyPath).data.status == 'completed' &&
+        exists(payerWallet) &&
+        getAfter(payerWallet).data.balance == get(payerWallet).data.balance - get(bountyPath).data.rewardCoins &&
+        incoming().balance == existing().balance + get(bountyPath).data.rewardCoins &&
+        incoming().totalEarned == existing().totalEarned + get(bountyPath).data.rewardCoins &&
+        incoming().totalSpent == existing().totalSpent;
+    }
+
+    // -------------------------------------------------------------------------
+    // Community Feature Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidSkillBounty(data) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorName', 'authorAvatarUrl', 'title', 'description',
+          'category', 'rewardCoins', 'durationMinutes', 'status',
+          'claimedById', 'claimedByName', 'claimsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'authorId', 'authorName', 'authorAvatarUrl', 'title', 'description',
+          'category', 'rewardCoins', 'durationMinutes', 'status',
+          'claimedById', 'claimedByName', 'claimsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.authorAvatarUrl is string && data.authorAvatarUrl.size() <= 500 &&
+        data.title is string && data.title.size() >= 5 && data.title.size() <= 120 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 1200 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+        data.rewardCoins is int && data.rewardCoins >= 0 && data.rewardCoins <= 100 &&
+        data.durationMinutes is int && data.durationMinutes >= 15 && data.durationMinutes <= 180 &&
+        data.status in ['open', 'in_progress', 'completed', 'cancelled'] &&
+        data.claimedById is string && data.claimedById.size() <= 128 &&
+        (data.claimedById == '' || isValidId(data.claimedById)) &&
+        data.claimedByName is string && data.claimedByName.size() <= 80 &&
+        data.claimsCount is int && data.claimsCount >= 0 && data.claimsCount <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBountyClaim(data) {
+      return data.keys().hasAll([
+          'id', 'bountyId', 'claimantId', 'claimantName', 'claimantAvatarUrl',
+          'pitch', 'proposedEta', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'bountyId', 'claimantId', 'claimantName', 'claimantAvatarUrl',
+          'pitch', 'proposedEta', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.bountyId) &&
+        isValidId(data.claimantId) &&
+        data.claimantName is string && data.claimantName.size() >= 1 && data.claimantName.size() <= 80 &&
+        data.claimantAvatarUrl is string && data.claimantAvatarUrl.size() <= 500 &&
+        data.pitch is string && data.pitch.size() >= 5 && data.pitch.size() <= 600 &&
+        data.proposedEta is string && data.proposedEta.size() <= 80 &&
+        data.status in ['pending', 'accepted', 'declined'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityChallenge(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'prompt', 'category', 'rewardCoins', 'startsAt', 'endsAt',
+          'status', 'createdBy', 'createdByName', 'submissionsCount',
+          'winnerSubmissionId', 'winnerName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'prompt', 'category', 'rewardCoins', 'startsAt', 'endsAt',
+          'status', 'createdBy', 'createdByName', 'submissionsCount',
+          'winnerSubmissionId', 'winnerName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 4 && data.title.size() <= 120 &&
+        data.prompt is string && data.prompt.size() >= 10 && data.prompt.size() <= 1500 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+        data.rewardCoins is int && data.rewardCoins >= 0 && data.rewardCoins <= 100 &&
+        data.startsAt is string && data.startsAt.size() == 10 && data.startsAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.endsAt is string && data.endsAt.size() == 10 && data.endsAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.status in ['active', 'voting', 'completed'] &&
+        isValidId(data.createdBy) &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
+        data.submissionsCount is int && data.submissionsCount >= 0 && data.submissionsCount <= 2000 &&
+        data.winnerSubmissionId is string && data.winnerSubmissionId.size() <= 128 &&
+        (data.winnerSubmissionId == '' || isValidId(data.winnerSubmissionId)) &&
+        data.winnerName is string && data.winnerName.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChallengeSubmission(data) {
+      return data.keys().hasAll([
+          'id', 'challengeId', 'authorId', 'authorName', 'authorAvatarUrl',
+          'title', 'description', 'linkUrl', 'votesCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'challengeId', 'authorId', 'authorName', 'authorAvatarUrl',
+          'title', 'description', 'linkUrl', 'votesCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.challengeId) &&
+        isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.authorAvatarUrl is string && data.authorAvatarUrl.size() <= 500 &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 100 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 1000 &&
+        data.linkUrl is string && data.linkUrl.size() <= 500 &&
+        (data.linkUrl == '' || data.linkUrl.matches('^https://.*')) &&
+        data.votesCount is int && data.votesCount >= 0 && data.votesCount <= 5000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChallengeVote(data) {
+      return data.keys().hasAll(['id', 'challengeId', 'submissionId', 'voterId', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'challengeId', 'submissionId', 'voterId', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.challengeId) &&
+        isValidId(data.submissionId) &&
+        isValidId(data.voterId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMentorAvailability(data) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'avatarUrl', 'timezone',
+          'sessionMinutes', 'headline', 'enabled', 'slots', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'displayName', 'avatarUrl', 'timezone',
+          'sessionMinutes', 'headline', 'enabled', 'slots', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.avatarUrl is string && data.avatarUrl.size() <= 500 &&
+        data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 64 &&
+        data.sessionMinutes is int && data.sessionMinutes >= 15 && data.sessionMinutes <= 120 &&
+        data.headline is string && data.headline.size() <= 120 &&
+        data.enabled is bool &&
+        data.slots is list && data.slots.size() <= 28 &&
+        (data.slots.size() == 0 || (
+          data.slots[0] is map &&
+          'dayOfWeek' in data.slots[0].keys() &&
+          'startTime' in data.slots[0].keys() &&
+          'endTime' in data.slots[0].keys()
+        )) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAvailabilityBooking(data) {
+      return data.keys().hasAll([
+          'id', 'mentorId', 'mentorName', 'learnerId', 'learnerName',
+          'conversationId', 'topic', 'note', 'bookedDate', 'startTime',
+          'durationMinutes', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'mentorId', 'mentorName', 'learnerId', 'learnerName',
+          'conversationId', 'topic', 'note', 'bookedDate', 'startTime',
+          'durationMinutes', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.mentorId) &&
+        data.mentorName is string && data.mentorName.size() >= 1 && data.mentorName.size() <= 80 &&
+        isValidId(data.learnerId) &&
+        data.learnerId != data.mentorId &&
+        data.learnerName is string && data.learnerName.size() >= 1 && data.learnerName.size() <= 80 &&
+        isValidId(data.conversationId) &&
+        data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 120 &&
+        data.note is string && data.note.size() <= 400 &&
+        data.bookedDate is string && data.bookedDate.size() == 10 && data.bookedDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+        data.durationMinutes is int && data.durationMinutes >= 15 && data.durationMinutes <= 120 &&
+        data.status in ['pending', 'confirmed', 'declined', 'cancelled'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudyGroup(data) {
+      return data.keys().hasAll([
+          'id', 'slug', 'name', 'topic', 'description', 'creatorId', 'creatorName',
+          'membersCount', 'messagesCount', 'lastMessage', 'lastSenderName',
+          'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'slug', 'name', 'topic', 'description', 'creatorId', 'creatorName',
+          'membersCount', 'messagesCount', 'lastMessage', 'lastSenderName',
+          'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 60 && data.slug.matches('^[a-z0-9\\-]+$') &&
+        data.name is string && data.name.size() >= 3 && data.name.size() <= 80 &&
+        data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 60 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 400 &&
+        isValidId(data.creatorId) &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
+        data.membersCount is int && data.membersCount >= 0 && data.membersCount <= 10000 &&
+        data.messagesCount is int && data.messagesCount >= 0 && data.messagesCount <= 1000000 &&
+        data.lastMessage is string && data.lastMessage.size() <= 240 &&
+        data.lastSenderName is string && data.lastSenderName.size() <= 80 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudyGroupMember(data) {
+      return data.keys().hasAll(['userId', 'groupId', 'displayName', 'avatarUrl', 'role', 'joinedAt']) &&
+        data.keys().hasOnly(['userId', 'groupId', 'displayName', 'avatarUrl', 'role', 'joinedAt']) &&
+        isValidId(data.userId) &&
+        isValidId(data.groupId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.avatarUrl is string && data.avatarUrl.size() <= 500 &&
+        data.role in ['owner', 'member'] &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidStudyGroupMessage(data) {
+      return data.keys().hasAll(['id', 'groupId', 'senderId', 'senderName', 'senderAvatarUrl', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'groupId', 'senderId', 'senderName', 'senderAvatarUrl', 'text', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.groupId) &&
+        isValidId(data.senderId) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+        data.senderAvatarUrl is string && data.senderAvatarUrl.size() <= 500 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 1200 &&
+        data.createdAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -1889,7 +2151,9 @@ service cloud.firestore {
               isValidWalletPurchaseUpdate(userId) ||
               isValidWalletBundlePurchaseUpdate(userId) ||
               isValidWalletStreakUpdate(userId) ||
-              isValidWalletCreatorMilestoneUpdate(userId)
+              isValidWalletCreatorMilestoneUpdate(userId) ||
+              isValidWalletBountyPayUpdate(userId) ||
+              isValidWalletBountyEarnUpdate(userId)
             )
           )
         );
@@ -1913,13 +2177,14 @@ service cloud.firestore {
           isAdmin() ||
           (
             isNotSuspended() &&
-            incoming().userId == request.auth.uid &&
             incoming().actorId == request.auth.uid &&
             (
-              (incoming().type == 'welcome_bonus' && incoming().amount == 10 && incoming().balanceAfter == 10 && !exists(/databases/$(database)/documents/wallets/$(request.auth.uid))) ||
-              (incoming().type == 'course_purchase' && incoming().amount < 0 && incoming().amount >= -50 && existsAfter(/databases/$(database)/documents/enrollments/$(incoming().relatedId + '_' + request.auth.uid))) ||
-              (incoming().type == 'daily_streak' && incoming().amount == 2 && existsAfter(/databases/$(database)/documents/rewardClaims/$(request.auth.uid + '_streak_' + incoming().relatedId))) ||
-              (incoming().type == 'creator_view_reward' && incoming().amount == 1 && exists(/databases/$(database)/documents/courses/$(incoming().relatedId)) && get(/databases/$(database)/documents/courses/$(incoming().relatedId)).data.creatorId == request.auth.uid)
+              (incoming().userId == request.auth.uid && incoming().type == 'welcome_bonus' && incoming().amount == 10 && incoming().balanceAfter == 10 && !exists(/databases/$(database)/documents/wallets/$(request.auth.uid))) ||
+              (incoming().userId == request.auth.uid && incoming().type == 'course_purchase' && incoming().amount < 0 && incoming().amount >= -50 && existsAfter(/databases/$(database)/documents/enrollments/$(incoming().relatedId + '_' + request.auth.uid))) ||
+              (incoming().userId == request.auth.uid && incoming().type == 'daily_streak' && incoming().amount == 2 && existsAfter(/databases/$(database)/documents/rewardClaims/$(request.auth.uid + '_streak_' + incoming().relatedId))) ||
+              (incoming().userId == request.auth.uid && incoming().type == 'creator_view_reward' && incoming().amount == 1 && exists(/databases/$(database)/documents/courses/$(incoming().relatedId)) && get(/databases/$(database)/documents/courses/$(incoming().relatedId)).data.creatorId == request.auth.uid) ||
+              (incoming().userId == request.auth.uid && incoming().type == 'bounty_payout' && incoming().amount < 0 && incoming().amount >= -100 && exists(/databases/$(database)/documents/bounties/$(incoming().relatedId)) && get(/databases/$(database)/documents/bounties/$(incoming().relatedId)).data.authorId == request.auth.uid && getAfter(/databases/$(database)/documents/bounties/$(incoming().relatedId)).data.status == 'completed') ||
+              (incoming().type == 'bounty_reward' && incoming().amount > 0 && incoming().amount <= 100 && exists(/databases/$(database)/documents/bounties/$(incoming().relatedId)) && get(/databases/$(database)/documents/bounties/$(incoming().relatedId)).data.authorId == request.auth.uid && get(/databases/$(database)/documents/bounties/$(incoming().relatedId)).data.claimedById == incoming().userId && getAfter(/databases/$(database)/documents/bounties/$(incoming().relatedId)).data.status == 'completed')
             )
           )
         );
@@ -2844,6 +3109,455 @@ service cloud.firestore {
           (isOwner(userId) && isNotSuspended())
         );
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // Skill Bounties & Claims
+    // -------------------------------------------------------------------------
+    match /bounties/{bountyId} {
+      allow get: if isValidId(bountyId) && (
+        resource == null ||
+        existing().status in ['open', 'in_progress', 'completed'] ||
+        isOwner(existing().authorId) ||
+        isAdmin()
+      );
+      allow list: if isAdmin() ||
+        resource.data.status in ['open', 'in_progress', 'completed'] ||
+        (isSignedIn() && resource.data.authorId == request.auth.uid);
+      allow create: if isValidId(bountyId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidSkillBounty(incoming()) &&
+        incoming().id == bountyId &&
+        incoming().authorId == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().claimedById == '' &&
+        incoming().claimedByName == '' &&
+        incoming().claimsCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(bountyId) &&
+        isSignedIn() &&
+        isValidSkillBounty(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isNotSuspended() &&
+            existing().status in ['open', 'in_progress'] &&
+            isOwner(existing().authorId) &&
+            incoming().rewardCoins == existing().rewardCoins &&
+            (
+              (
+                existing().status == 'open' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'title', 'description', 'category', 'durationMinutes', 'status',
+                  'claimedById', 'claimedByName', 'updatedAt'
+                ])
+              ) ||
+              (
+                existing().status == 'in_progress' &&
+                incoming().status in ['completed', 'cancelled', 'open'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'claimedById', 'claimedByName', 'updatedAt'
+                ])
+              )
+            )
+          ) ||
+          (
+            isNotSuspended() &&
+            existing().status == 'open' &&
+            existing().authorId != request.auth.uid &&
+            incoming().claimsCount == existing().claimsCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['claimsCount', 'updatedAt']) &&
+            !exists(/databases/$(database)/documents/bounties/$(bountyId)/claims/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/bounties/$(bountyId)/claims/$(request.auth.uid))
+          )
+        );
+      allow delete: if isValidId(bountyId) && (isOwner(existing().authorId) || isAdmin());
+
+      match /claims/{claimId} {
+        allow get: if isValidId(bountyId) && isValidId(claimId) && isSignedIn() && (
+          resource == null ||
+          existing().claimantId == request.auth.uid ||
+          get(/databases/$(database)/documents/bounties/$(bountyId)).data.authorId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          isAdmin() ||
+          resource.data.claimantId == request.auth.uid ||
+          get(/databases/$(database)/documents/bounties/$(bountyId)).data.authorId == request.auth.uid
+        );
+        allow create: if isValidId(bountyId) &&
+          isValidId(claimId) &&
+          isSignedIn() &&
+          isNotSuspended() &&
+          isValidBountyClaim(incoming()) &&
+          incoming().id == claimId &&
+          claimId == request.auth.uid &&
+          incoming().bountyId == bountyId &&
+          incoming().claimantId == request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/bounties/$(bountyId)) &&
+          get(/databases/$(database)/documents/bounties/$(bountyId)).data.status == 'open' &&
+          get(/databases/$(database)/documents/bounties/$(bountyId)).data.authorId != request.auth.uid;
+        allow update: if isValidId(bountyId) &&
+          isValidId(claimId) &&
+          isSignedIn() &&
+          isValidBountyClaim(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().bountyId == existing().bountyId &&
+          incoming().claimantId == existing().claimantId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isNotSuspended() &&
+              get(/databases/$(database)/documents/bounties/$(bountyId)).data.authorId == request.auth.uid &&
+              incoming().status in ['accepted', 'declined'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) ||
+            (
+              isOwner(existing().claimantId) &&
+              isNotSuspended() &&
+              existing().status == 'pending' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['pitch', 'proposedEta', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(bountyId) && isValidId(claimId) && (
+          isOwner(existing().claimantId) ||
+          isAdmin()
+        );
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Weekly Community Challenges, Submissions & Votes
+    // -------------------------------------------------------------------------
+    match /challenges/{challengeId} {
+      allow get: if isValidId(challengeId) && (
+        resource == null ||
+        existing().status in ['active', 'voting', 'completed'] ||
+        isAdmin()
+      );
+      allow list: if isAdmin() || resource.data.status in ['active', 'voting', 'completed'];
+      allow create: if isValidId(challengeId) &&
+        isAdmin() &&
+        isValidCommunityChallenge(incoming()) &&
+        incoming().id == challengeId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().submissionsCount == 0 &&
+        incoming().winnerSubmissionId == '' &&
+        incoming().winnerName == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(challengeId) &&
+        isSignedIn() &&
+        isValidCommunityChallenge(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isNotSuspended() &&
+            existing().status == 'active' &&
+            incoming().submissionsCount == existing().submissionsCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['submissionsCount', 'updatedAt']) &&
+            !exists(/databases/$(database)/documents/challenges/$(challengeId)/submissions/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/challenges/$(challengeId)/submissions/$(request.auth.uid))
+          )
+        );
+      allow delete: if isValidId(challengeId) && isAdmin();
+
+      match /submissions/{submissionId} {
+        allow get: if isValidId(challengeId) && isValidId(submissionId) && (
+          resource == null ||
+          exists(/databases/$(database)/documents/challenges/$(challengeId)) ||
+          isAdmin()
+        );
+        allow list: if isAdmin() || exists(/databases/$(database)/documents/challenges/$(challengeId));
+        allow create: if isValidId(challengeId) &&
+          isValidId(submissionId) &&
+          isSignedIn() &&
+          isNotSuspended() &&
+          isValidChallengeSubmission(incoming()) &&
+          incoming().id == submissionId &&
+          submissionId == request.auth.uid &&
+          incoming().challengeId == challengeId &&
+          incoming().authorId == request.auth.uid &&
+          incoming().votesCount == 0 &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/challenges/$(challengeId)) &&
+          get(/databases/$(database)/documents/challenges/$(challengeId)).data.status == 'active';
+        allow update: if isValidId(challengeId) &&
+          isValidId(submissionId) &&
+          isSignedIn() &&
+          isValidChallengeSubmission(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().challengeId == existing().challengeId &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isOwner(existing().authorId) &&
+              isNotSuspended() &&
+              incoming().votesCount == existing().votesCount &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'linkUrl', 'updatedAt'])
+            ) ||
+            (
+              isNotSuspended() &&
+              existing().authorId != request.auth.uid &&
+              get(/databases/$(database)/documents/challenges/$(challengeId)).data.status in ['active', 'voting'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['votesCount', 'updatedAt']) &&
+              (
+                (
+                  incoming().votesCount == existing().votesCount + 1 &&
+                  !exists(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)) &&
+                  existsAfter(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)) &&
+                  getAfter(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)).data.submissionId == submissionId
+                ) ||
+                (
+                  incoming().votesCount == existing().votesCount - 1 &&
+                  exists(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)) &&
+                  !existsAfter(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)) &&
+                  get(/databases/$(database)/documents/challenges/$(challengeId)/votes/$(request.auth.uid)).data.submissionId == submissionId
+                )
+              )
+            )
+          );
+        allow delete: if isValidId(challengeId) && isValidId(submissionId) && (
+          isOwner(existing().authorId) || isAdmin()
+        );
+      }
+
+      match /votes/{voteId} {
+        allow get: if isValidId(challengeId) && isValidId(voteId) && isSignedIn() && (
+          resource == null ||
+          existing().voterId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && (isAdmin() || resource.data.voterId == request.auth.uid);
+        allow create: if isValidId(challengeId) &&
+          isValidId(voteId) &&
+          isSignedIn() &&
+          isNotSuspended() &&
+          isValidChallengeVote(incoming()) &&
+          incoming().id == voteId &&
+          voteId == request.auth.uid &&
+          incoming().challengeId == challengeId &&
+          incoming().voterId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/challenges/$(challengeId)/submissions/$(incoming().submissionId)) &&
+          get(/databases/$(database)/documents/challenges/$(challengeId)/submissions/$(incoming().submissionId)).data.authorId != request.auth.uid;
+        allow update: if false;
+        allow delete: if isValidId(challengeId) && isValidId(voteId) && (
+          isOwner(existing().voterId) || isAdmin()
+        );
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Mentor Availability Calendar & One-Click Bookings
+    // -------------------------------------------------------------------------
+    match /mentorAvailability/{userId} {
+      allow get: if isValidId(userId) && (
+        resource == null ||
+        existing().enabled == true ||
+        isOwner(userId) ||
+        isAdmin()
+      );
+      allow list: if isAdmin() ||
+        resource.data.enabled == true ||
+        (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidMentorAvailability(incoming()) &&
+        incoming().userId == userId &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (isOwner(userId) && isNotSuspended())
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /availabilityBookings/{bookingId} {
+      allow get: if isValidId(bookingId) && isSignedIn() && (
+        resource == null ||
+        existing().mentorId == request.auth.uid ||
+        existing().learnerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.mentorId == request.auth.uid ||
+        resource.data.learnerId == request.auth.uid
+      );
+      allow create: if isValidId(bookingId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidAvailabilityBooking(incoming()) &&
+        incoming().id == bookingId &&
+        incoming().learnerId == request.auth.uid &&
+        incoming().mentorId != request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/mentorAvailability/$(incoming().mentorId)) &&
+        get(/databases/$(database)/documents/mentorAvailability/$(incoming().mentorId)).data.enabled == true;
+      allow update: if isValidId(bookingId) &&
+        isSignedIn() &&
+        isValidAvailabilityBooking(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().mentorId == existing().mentorId &&
+        incoming().learnerId == existing().learnerId &&
+        incoming().conversationId == existing().conversationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isNotSuspended() &&
+            existing().status in ['pending', 'confirmed'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            (
+              (isOwner(existing().mentorId) && incoming().status in ['confirmed', 'declined', 'cancelled']) ||
+              (isOwner(existing().learnerId) && incoming().status == 'cancelled')
+            )
+          )
+        );
+      allow delete: if isValidId(bookingId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Study Groups & Topic Circles (Master Gate on Members + Live Chat)
+    // -------------------------------------------------------------------------
+    match /studyGroups/{groupId} {
+      allow get: if isValidId(groupId) && (
+        resource == null ||
+        existing().active == true ||
+        isOwner(existing().creatorId) ||
+        isAdmin()
+      );
+      allow list: if isAdmin() ||
+        resource.data.active == true ||
+        (isSignedIn() && resource.data.creatorId == request.auth.uid);
+      allow create: if isValidId(groupId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidStudyGroup(incoming()) &&
+        incoming().id == groupId &&
+        incoming().creatorId == request.auth.uid &&
+        incoming().active == true &&
+        incoming().membersCount == 1 &&
+        incoming().messagesCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(groupId) &&
+        isSignedIn() &&
+        isValidStudyGroup(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().creatorId == existing().creatorId &&
+        incoming().slug == existing().slug &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(existing().creatorId) &&
+            isNotSuspended() &&
+            incoming().membersCount == existing().membersCount &&
+            incoming().messagesCount == existing().messagesCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'topic', 'description', 'active', 'updatedAt'
+            ])
+          ) ||
+          (
+            isNotSuspended() &&
+            existing().active == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['membersCount', 'updatedAt']) &&
+            (
+              (
+                incoming().membersCount == existing().membersCount + 1 &&
+                !exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
+              ) ||
+              (
+                incoming().membersCount == existing().membersCount - 1 &&
+                incoming().membersCount >= 0 &&
+                exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
+              )
+            )
+          ) ||
+          (
+            isNotSuspended() &&
+            existing().active == true &&
+            exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid)) &&
+            incoming().messagesCount == existing().messagesCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'messagesCount', 'lastMessage', 'lastSenderName', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(groupId) && (isOwner(existing().creatorId) || isAdmin());
+
+      match /members/{memberId} {
+        allow get: if isValidId(groupId) && isValidId(memberId) && isSignedIn() && (
+          resource == null ||
+          memberId == request.auth.uid ||
+          exists(/databases/$(database)/documents/studyGroups/$(groupId))
+        );
+        allow list: if isSignedIn() && exists(/databases/$(database)/documents/studyGroups/$(groupId));
+        allow create: if isValidId(groupId) &&
+          isValidId(memberId) &&
+          isSignedIn() &&
+          isNotSuspended() &&
+          isValidStudyGroupMember(incoming()) &&
+          incoming().userId == memberId &&
+          memberId == request.auth.uid &&
+          incoming().groupId == groupId &&
+          incoming().joinedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/studyGroups/$(groupId)) &&
+          (
+            incoming().role == 'member' ||
+            getAfter(/databases/$(database)/documents/studyGroups/$(groupId)).data.creatorId == request.auth.uid
+          );
+        allow update: if false;
+        allow delete: if isValidId(groupId) && isValidId(memberId) && (
+          isOwner(memberId) || isAdmin()
+        );
+      }
+
+      match /messages/{messageId} {
+        allow get: if isValidId(groupId) && isValidId(messageId) && isSignedIn() && (
+          isAdmin() ||
+          exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdmin() ||
+          exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
+        );
+        allow create: if isValidId(groupId) &&
+          isValidId(messageId) &&
+          isSignedIn() &&
+          isNotSuspended() &&
+          isValidStudyGroupMessage(incoming()) &&
+          incoming().id == messageId &&
+          incoming().groupId == groupId &&
+          incoming().senderId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid));
+        allow update: if false;
+        allow delete: if isValidId(groupId) && isValidId(messageId) && (
+          isOwner(existing().senderId) ||
+          get(/databases/$(database)/documents/studyGroups/$(groupId)).data.creatorId == request.auth.uid ||
+          isAdmin()
+        );
+      }
     }
   }
 }

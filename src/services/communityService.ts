@@ -1,0 +1,1018 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '@/src/lib/firebase';
+import { getOrCreateConversation, sendMessage } from '@/src/services/firestoreService';
+import type {
+  AvailabilityBooking,
+  AvailabilityBookingStatus,
+  AvailabilitySlot,
+  BountyClaim,
+  ChallengeStatus,
+  ChallengeSubmission,
+  ChallengeVote,
+  CommunityChallenge,
+  MentorAvailability,
+  SkillBounty,
+  StudyGroup,
+  StudyGroupMember,
+  StudyGroupMessage,
+  Wallet,
+} from '@/src/types';
+
+function requireDb() {
+  if (!db) throw new Error('Firestore database is not configured.');
+  return db;
+}
+
+function makeId(prefix: string): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      : Math.random().toString(36).slice(2, 14);
+  return `${prefix}_${Date.now().toString(36)}_${rand}`;
+}
+
+function clamp(val: string, max: number): string {
+  return (val || '').trim().slice(0, max);
+}
+
+function toMillis(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'number') return ts;
+  if (typeof ts === 'string') {
+    const parsed = Date.parse(ts);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+  if (typeof ts === 'object' && ts !== null && 'toMillis' in ts) {
+    const fn = (ts as { toMillis?: () => number }).toMillis;
+    if (typeof fn === 'function') return fn();
+  }
+  if (typeof ts === 'object' && ts !== null && 'seconds' in ts) {
+    const sec = (ts as { seconds?: number }).seconds;
+    if (typeof sec === 'number') return sec * 1000;
+  }
+  return 0;
+}
+
+function slugify(input: string): string {
+  const clean = (input || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return clean.length >= 2 ? clean : `circle-${Date.now().toString(36).slice(-5)}`;
+}
+
+// =============================================================================
+// 1. SKILL BOUNTIES & REQUEST BOARD
+// =============================================================================
+
+export async function listBounties(viewerUid?: string): Promise<SkillBounty[]> {
+  const firestore = requireDb();
+  try {
+    const publicSnap = await getDocs(
+      query(
+        collection(firestore, 'bounties'),
+        where('status', 'in', ['open', 'in_progress', 'completed']),
+        limit(80)
+      )
+    );
+    const map = new Map<string, SkillBounty>();
+    publicSnap.docs.forEach((d) => {
+      map.set(d.id, d.data() as SkillBounty);
+    });
+    if (viewerUid) {
+      try {
+        const ownSnap = await getDocs(
+          query(collection(firestore, 'bounties'), where('authorId', '==', viewerUid), limit(40))
+        );
+        ownSnap.docs.forEach((d) => {
+          map.set(d.id, d.data() as SkillBounty);
+        });
+      } catch {
+        // ignore optional own-bounties lookup error
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'bounties');
+  }
+}
+
+export async function createBounty(params: {
+  authorId: string;
+  authorName: string;
+  authorAvatarUrl?: string;
+  title: string;
+  description: string;
+  category: string;
+  rewardCoins: number;
+  durationMinutes: number;
+}): Promise<SkillBounty> {
+  const firestore = requireDb();
+  const id = makeId('bty');
+  const title = clamp(params.title, 120);
+  const description = clamp(params.description, 1200);
+  const category = clamp(params.category, 60) || 'General';
+  const rewardCoins = Math.max(0, Math.min(100, Math.round(params.rewardCoins || 0)));
+  const durationMinutes = Math.max(15, Math.min(180, Math.round(params.durationMinutes || 30)));
+  if (title.length < 5) throw new Error('Title must be at least 5 characters.');
+  if (description.length < 10) throw new Error('Please describe what you need in at least 10 characters.');
+
+  const ref = doc(firestore, 'bounties', id);
+  const payload = {
+    id,
+    authorId: params.authorId,
+    authorName: clamp(params.authorName, 80) || 'Member',
+    authorAvatarUrl: clamp(params.authorAvatarUrl || '', 500),
+    title,
+    description,
+    category,
+    rewardCoins,
+    durationMinutes,
+    status: 'open' as const,
+    claimedById: '',
+    claimedByName: '',
+    claimsCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(ref, payload);
+    const snap = await getDoc(ref);
+    return snap.data() as SkillBounty;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `bounties/${id}`);
+  }
+}
+
+export async function listBountyClaims(bountyId: string): Promise<BountyClaim[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, 'bounties', bountyId, 'claims'), limit(50))
+    );
+    return snap.docs
+      .map((d) => d.data() as BountyClaim)
+      .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `bounties/${bountyId}/claims`);
+  }
+}
+
+export async function getMyBountyClaim(bountyId: string, uid: string): Promise<BountyClaim | null> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDoc(doc(firestore, 'bounties', bountyId, 'claims', uid));
+    return snap.exists() ? (snap.data() as BountyClaim) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function submitBountyClaim(params: {
+  bountyId: string;
+  claimantId: string;
+  claimantName: string;
+  claimantAvatarUrl?: string;
+  pitch: string;
+  proposedEta?: string;
+}): Promise<void> {
+  const firestore = requireDb();
+  const pitch = clamp(params.pitch, 600);
+  if (pitch.length < 5) throw new Error('Share a short pitch (at least 5 characters).');
+  const bountyRef = doc(firestore, 'bounties', params.bountyId);
+  const claimRef = doc(firestore, 'bounties', params.bountyId, 'claims', params.claimantId);
+
+  try {
+    await runTransaction(firestore, async (tx) => {
+      const bountySnap = await tx.get(bountyRef);
+      if (!bountySnap.exists()) throw new Error('Bounty not found.');
+      const bounty = bountySnap.data() as SkillBounty;
+      if (bounty.status !== 'open') throw new Error('This bounty is no longer open for claims.');
+      if (bounty.authorId === params.claimantId) throw new Error('You cannot claim your own bounty.');
+      const existingClaim = await tx.get(claimRef);
+      if (existingClaim.exists()) {
+        tx.update(claimRef, {
+          pitch,
+          proposedEta: clamp(params.proposedEta || '', 80),
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+      tx.set(claimRef, {
+        id: params.claimantId,
+        bountyId: params.bountyId,
+        claimantId: params.claimantId,
+        claimantName: clamp(params.claimantName, 80) || 'Member',
+        claimantAvatarUrl: clamp(params.claimantAvatarUrl || '', 500),
+        pitch,
+        proposedEta: clamp(params.proposedEta || '', 80),
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(bountyRef, {
+        claimsCount: (bounty.claimsCount || 0) + 1,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `bounties/${params.bountyId}/claims/${params.claimantId}`);
+  }
+}
+
+export async function acceptBountyClaim(params: {
+  bounty: SkillBounty;
+  claim: BountyClaim;
+  authorName: string;
+}): Promise<string> {
+  const firestore = requireDb();
+  const bountyRef = doc(firestore, 'bounties', params.bounty.id);
+  const claimRef = doc(firestore, 'bounties', params.bounty.id, 'claims', params.claim.claimantId);
+
+  try {
+    const batch = writeBatch(firestore);
+    batch.update(bountyRef, {
+      status: 'in_progress',
+      claimedById: params.claim.claimantId,
+      claimedByName: clamp(params.claim.claimantName, 80),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(claimRef, {
+      status: 'accepted',
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+
+    const conv = await getOrCreateConversation({
+      myUid: params.bounty.authorId,
+      myName: params.authorName,
+      otherUid: params.claim.claimantId,
+      otherName: params.claim.claimantName,
+    });
+    await sendMessage({
+      conversationId: conv.id,
+      senderId: params.bounty.authorId,
+      senderName: params.authorName,
+      recipientId: params.claim.claimantId,
+      text: `Bounty Accepted: "${params.bounty.title}" (${params.bounty.rewardCoins > 0 ? `${params.bounty.rewardCoins} SC reward` : 'Skill exchange'}). Let's coordinate our ${params.bounty.durationMinutes} min session here!`,
+    });
+    return conv.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `bounties/${params.bounty.id}`);
+  }
+}
+
+export async function completeAndPayBounty(bountyId: string): Promise<void> {
+  const firestore = requireDb();
+  const bountyRef = doc(firestore, 'bounties', bountyId);
+
+  try {
+    await runTransaction(firestore, async (tx) => {
+      const bSnap = await tx.get(bountyRef);
+      if (!bSnap.exists()) throw new Error('Bounty not found.');
+      const bounty = bSnap.data() as SkillBounty;
+      if (bounty.status !== 'in_progress' || !bounty.claimedById) {
+        throw new Error('Only an in-progress bounty with an assigned mentor can be completed.');
+      }
+
+      if (bounty.rewardCoins <= 0) {
+        tx.update(bountyRef, {
+          status: 'completed',
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+
+      const payerWalletRef = doc(firestore, 'wallets', bounty.authorId);
+      const mentorWalletRef = doc(firestore, 'wallets', bounty.claimedById);
+      const [payerSnap, mentorSnap] = await Promise.all([
+        tx.get(payerWalletRef),
+        tx.get(mentorWalletRef),
+      ]);
+      if (!payerSnap.exists()) {
+        throw new Error('Your SkillCoin wallet is not ready yet. Visit Rewards once and try again.');
+      }
+      if (!mentorSnap.exists()) {
+        throw new Error('The mentor wallet is not initialized yet. Ask them to sign in once and try again.');
+      }
+
+      const payerWallet = payerSnap.data() as Wallet;
+      const mentorWallet = mentorSnap.data() as Wallet;
+      if (payerWallet.balance < bounty.rewardCoins) {
+        throw new Error(`Insufficient SkillCoins (${payerWallet.balance} SC available, ${bounty.rewardCoins} SC needed).`);
+      }
+
+      const newPayerBal = payerWallet.balance - bounty.rewardCoins;
+      const newMentorBal = mentorWallet.balance + bounty.rewardCoins;
+
+      tx.update(bountyRef, {
+        status: 'completed',
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(payerWalletRef, {
+        balance: newPayerBal,
+        totalSpent: (payerWallet.totalSpent || 0) + bounty.rewardCoins,
+        lastActionRef: `bounty_pay_${bounty.id}`,
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(mentorWalletRef, {
+        balance: newMentorBal,
+        totalEarned: (mentorWallet.totalEarned || 0) + bounty.rewardCoins,
+        lastActionRef: `bounty_earn_${bounty.id}`,
+        updatedAt: serverTimestamp(),
+      });
+
+      const payTxId = makeId('tx');
+      const earnTxId = makeId('tx');
+      tx.set(doc(firestore, 'coinTransactions', payTxId), {
+        id: payTxId,
+        userId: bounty.authorId,
+        type: 'bounty_payout',
+        amount: -bounty.rewardCoins,
+        balanceAfter: newPayerBal,
+        reason: `Bounty completed: ${clamp(bounty.title, 120)}`,
+        relatedId: bounty.id,
+        actorId: bounty.authorId,
+        createdAt: serverTimestamp(),
+      });
+      tx.set(doc(firestore, 'coinTransactions', earnTxId), {
+        id: earnTxId,
+        userId: bounty.claimedById,
+        type: 'bounty_reward',
+        amount: bounty.rewardCoins,
+        balanceAfter: newMentorBal,
+        reason: `Bounty reward: ${clamp(bounty.title, 120)}`,
+        relatedId: bounty.id,
+        actorId: bounty.authorId,
+        createdAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (error instanceof Error && (error.message.includes('SkillCoin') || error.message.includes('Insufficient') || error.message.includes('wallet'))) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `bounties/${bountyId}`);
+  }
+}
+
+export async function cancelBounty(bountyId: string): Promise<void> {
+  const firestore = requireDb();
+  try {
+    await updateDoc(doc(firestore, 'bounties', bountyId), {
+      status: 'cancelled',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `bounties/${bountyId}`);
+  }
+}
+
+export async function deleteBounty(bountyId: string): Promise<void> {
+  const firestore = requireDb();
+  try {
+    await deleteDoc(doc(firestore, 'bounties', bountyId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `bounties/${bountyId}`);
+  }
+}
+
+// =============================================================================
+// 2. WEEKLY COMMUNITY CHALLENGES
+// =============================================================================
+
+export async function listChallenges(): Promise<CommunityChallenge[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(
+      query(
+        collection(firestore, 'challenges'),
+        where('status', 'in', ['active', 'voting', 'completed']),
+        limit(40)
+      )
+    );
+    return snap.docs
+      .map((d) => d.data() as CommunityChallenge)
+      .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'challenges');
+  }
+}
+
+export async function createChallenge(params: {
+  title: string;
+  prompt: string;
+  category: string;
+  rewardCoins: number;
+  startsAt: string;
+  endsAt: string;
+  createdBy: string;
+  createdByName: string;
+}): Promise<CommunityChallenge> {
+  const firestore = requireDb();
+  const id = makeId('chl');
+  const payload = {
+    id,
+    title: clamp(params.title, 120),
+    prompt: clamp(params.prompt, 1500),
+    category: clamp(params.category, 60) || 'General',
+    rewardCoins: Math.max(0, Math.min(100, Math.round(params.rewardCoins || 0))),
+    startsAt: params.startsAt,
+    endsAt: params.endsAt,
+    status: 'active' as ChallengeStatus,
+    createdBy: params.createdBy,
+    createdByName: clamp(params.createdByName, 80) || 'Admin',
+    submissionsCount: 0,
+    winnerSubmissionId: '',
+    winnerName: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    const ref = doc(firestore, 'challenges', id);
+    await setDoc(ref, payload);
+    const snap = await getDoc(ref);
+    return snap.data() as CommunityChallenge;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `challenges/${id}`);
+  }
+}
+
+export async function updateChallengeStatus(params: {
+  challengeId: string;
+  status: ChallengeStatus;
+  winnerSubmissionId?: string;
+  winnerName?: string;
+}): Promise<void> {
+  const firestore = requireDb();
+  const updates: Record<string, unknown> = {
+    status: params.status,
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof params.winnerSubmissionId === 'string') {
+    updates.winnerSubmissionId = clamp(params.winnerSubmissionId, 128);
+  }
+  if (typeof params.winnerName === 'string') {
+    updates.winnerName = clamp(params.winnerName, 80);
+  }
+  try {
+    await updateDoc(doc(firestore, 'challenges', params.challengeId), updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `challenges/${params.challengeId}`);
+  }
+}
+
+export async function listChallengeSubmissions(challengeId: string): Promise<ChallengeSubmission[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, 'challenges', challengeId, 'submissions'), limit(100))
+    );
+    return snap.docs
+      .map((d) => d.data() as ChallengeSubmission)
+      .sort((a, b) => (b.votesCount || 0) - (a.votesCount || 0) || toMillis(b.createdAt) - toMillis(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `challenges/${challengeId}/submissions`);
+  }
+}
+
+export async function getMyChallengeVote(challengeId: string, uid: string): Promise<ChallengeVote | null> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDoc(doc(firestore, 'challenges', challengeId, 'votes', uid));
+    return snap.exists() ? (snap.data() as ChallengeVote) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function submitChallengeEntry(params: {
+  challengeId: string;
+  authorId: string;
+  authorName: string;
+  authorAvatarUrl?: string;
+  title: string;
+  description: string;
+  linkUrl?: string;
+}): Promise<void> {
+  const firestore = requireDb();
+  const title = clamp(params.title, 100);
+  const description = clamp(params.description, 1000);
+  const rawLink = (params.linkUrl || '').trim();
+  const linkUrl = rawLink ? (rawLink.startsWith('https://') ? rawLink.slice(0, 500) : '') : '';
+  if (rawLink && !linkUrl) throw new Error('Project link must start with https://');
+  if (title.length < 3) throw new Error('Submission title must be at least 3 characters.');
+  if (description.length < 10) throw new Error('Describe your submission in at least 10 characters.');
+
+  const chRef = doc(firestore, 'challenges', params.challengeId);
+  const subRef = doc(firestore, 'challenges', params.challengeId, 'submissions', params.authorId);
+
+  try {
+    await runTransaction(firestore, async (tx) => {
+      const chSnap = await tx.get(chRef);
+      if (!chSnap.exists()) throw new Error('Challenge not found.');
+      const ch = chSnap.data() as CommunityChallenge;
+      const existingSub = await tx.get(subRef);
+      if (existingSub.exists()) {
+        tx.update(subRef, {
+          title,
+          description,
+          linkUrl,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+      if (ch.status !== 'active') throw new Error('Submissions are closed for this challenge.');
+      tx.set(subRef, {
+        id: params.authorId,
+        challengeId: params.challengeId,
+        authorId: params.authorId,
+        authorName: clamp(params.authorName, 80) || 'Member',
+        authorAvatarUrl: clamp(params.authorAvatarUrl || '', 500),
+        title,
+        description,
+        linkUrl,
+        votesCount: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(chRef, {
+        submissionsCount: (ch.submissionsCount || 0) + 1,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `challenges/${params.challengeId}/submissions/${params.authorId}`);
+  }
+}
+
+export async function toggleChallengeVote(params: {
+  challengeId: string;
+  submissionId: string;
+  voterId: string;
+}): Promise<'voted' | 'unvoted'> {
+  const firestore = requireDb();
+  const voteRef = doc(firestore, 'challenges', params.challengeId, 'votes', params.voterId);
+  const subRef = doc(firestore, 'challenges', params.challengeId, 'submissions', params.submissionId);
+
+  try {
+    return await runTransaction(firestore, async (tx) => {
+      const [voteSnap, subSnap] = await Promise.all([tx.get(voteRef), tx.get(subRef)]);
+      if (!subSnap.exists()) throw new Error('Submission not found.');
+      const sub = subSnap.data() as ChallengeSubmission;
+      if (sub.authorId === params.voterId) throw new Error('You cannot vote for your own entry.');
+
+      if (voteSnap.exists()) {
+        const existingVote = voteSnap.data() as ChallengeVote;
+        if (existingVote.submissionId === params.submissionId) {
+          tx.delete(voteRef);
+          tx.update(subRef, {
+            votesCount: Math.max(0, (sub.votesCount || 0) - 1),
+            updatedAt: serverTimestamp(),
+          });
+          return 'unvoted';
+        }
+        throw new Error('Remove your existing vote on the other entry first.');
+      }
+
+      tx.set(voteRef, {
+        id: params.voterId,
+        challengeId: params.challengeId,
+        submissionId: params.submissionId,
+        voterId: params.voterId,
+        createdAt: serverTimestamp(),
+      });
+      tx.update(subRef, {
+        votesCount: (sub.votesCount || 0) + 1,
+        updatedAt: serverTimestamp(),
+      });
+      return 'voted';
+    });
+  } catch (error) {
+    if (error instanceof Error && (error.message.includes('cannot vote') || error.message.includes('existing vote'))) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `challenges/${params.challengeId}/votes/${params.voterId}`);
+  }
+}
+
+// =============================================================================
+// 3. MENTOR AVAILABILITY CALENDAR & ONE-CLICK BOOKINGS
+// =============================================================================
+
+export const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+export function getNextDateForWeekday(dayOfWeek: number): string {
+  const now = new Date();
+  const currentDay = now.getDay();
+  let diff = (dayOfWeek - currentDay + 7) % 7;
+  if (diff === 0) diff = 7;
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
+  const y = target.getFullYear();
+  const m = String(target.getMonth() + 1).padStart(2, '0');
+  const d = String(target.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export async function listEnabledMentorAvailabilities(): Promise<MentorAvailability[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, 'mentorAvailability'), where('enabled', '==', true), limit(100))
+    );
+    return snap.docs.map((d) => d.data() as MentorAvailability);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'mentorAvailability');
+  }
+}
+
+export async function getMentorAvailability(userId: string): Promise<MentorAvailability | null> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDoc(doc(firestore, 'mentorAvailability', userId));
+    return snap.exists() ? (snap.data() as MentorAvailability) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMentorAvailability(params: {
+  userId: string;
+  displayName: string;
+  avatarUrl?: string;
+  timezone: string;
+  sessionMinutes: number;
+  headline: string;
+  enabled: boolean;
+  slots: AvailabilitySlot[];
+}): Promise<MentorAvailability> {
+  const firestore = requireDb();
+  const cleanSlots = params.slots
+    .filter(
+      (s) =>
+        Number.isInteger(s.dayOfWeek) &&
+        s.dayOfWeek >= 0 &&
+        s.dayOfWeek <= 6 &&
+        /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(s.startTime) &&
+        /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(s.endTime) &&
+        s.endTime > s.startTime
+    )
+    .slice(0, 28);
+
+  const payload = {
+    userId: params.userId,
+    displayName: clamp(params.displayName, 80) || 'Mentor',
+    avatarUrl: clamp(params.avatarUrl || '', 500),
+    timezone: clamp(params.timezone, 64) || 'UTC',
+    sessionMinutes: Math.max(15, Math.min(120, Math.round(params.sessionMinutes || 30))),
+    headline: clamp(params.headline, 120),
+    enabled: Boolean(params.enabled),
+    slots: cleanSlots,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const ref = doc(firestore, 'mentorAvailability', params.userId);
+    await setDoc(ref, payload);
+    const snap = await getDoc(ref);
+    return snap.data() as MentorAvailability;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `mentorAvailability/${params.userId}`);
+  }
+}
+
+export async function bookMentorSlot(params: {
+  mentor: MentorAvailability;
+  learnerId: string;
+  learnerName: string;
+  topic: string;
+  note?: string;
+  bookedDate: string;
+  startTime: string;
+}): Promise<{ bookingId: string; conversationId: string }> {
+  const firestore = requireDb();
+  const topic = clamp(params.topic, 120);
+  if (topic.length < 2) throw new Error('Enter a short topic for your session.');
+
+  const conv = await getOrCreateConversation({
+    myUid: params.learnerId,
+    myName: params.learnerName,
+    otherUid: params.mentor.userId,
+    otherName: params.mentor.displayName,
+  });
+
+  const id = makeId('bkg');
+  try {
+    await setDoc(doc(firestore, 'availabilityBookings', id), {
+      id,
+      mentorId: params.mentor.userId,
+      mentorName: clamp(params.mentor.displayName, 80),
+      learnerId: params.learnerId,
+      learnerName: clamp(params.learnerName, 80) || 'Member',
+      conversationId: conv.id,
+      topic,
+      note: clamp(params.note || '', 400),
+      bookedDate: params.bookedDate,
+      startTime: params.startTime,
+      durationMinutes: params.mentor.sessionMinutes,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const noteLine = params.note?.trim() ? `\nNote: ${params.note.trim()}` : '';
+    await sendMessage({
+      conversationId: conv.id,
+      senderId: params.learnerId,
+      senderName: params.learnerName,
+      recipientId: params.mentor.userId,
+      text: `Session Request (${params.bookedDate} at ${params.startTime}, ${params.mentor.sessionMinutes} min): "${topic}".${noteLine}`,
+    });
+    return { bookingId: id, conversationId: conv.id };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `availabilityBookings/${id}`);
+  }
+}
+
+export async function listMyBookings(userId: string): Promise<AvailabilityBooking[]> {
+  const firestore = requireDb();
+  try {
+    const [asMentor, asLearner] = await Promise.all([
+      getDocs(query(collection(firestore, 'availabilityBookings'), where('mentorId', '==', userId), limit(40))),
+      getDocs(query(collection(firestore, 'availabilityBookings'), where('learnerId', '==', userId), limit(40))),
+    ]);
+    const map = new Map<string, AvailabilityBooking>();
+    asMentor.docs.forEach((d) => map.set(d.id, d.data() as AvailabilityBooking));
+    asLearner.docs.forEach((d) => map.set(d.id, d.data() as AvailabilityBooking));
+    return Array.from(map.values()).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'availabilityBookings');
+  }
+}
+
+export async function updateBookingStatus(
+  bookingId: string,
+  status: AvailabilityBookingStatus
+): Promise<void> {
+  const firestore = requireDb();
+  try {
+    await updateDoc(doc(firestore, 'availabilityBookings', bookingId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `availabilityBookings/${bookingId}`);
+  }
+}
+
+// =============================================================================
+// 4. STUDY GROUPS & TOPIC CIRCLES (Real-time Chat via Firestore onSnapshot)
+// =============================================================================
+
+export async function listStudyGroups(viewerUid?: string): Promise<StudyGroup[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, 'studyGroups'), where('active', '==', true), limit(80))
+    );
+    const map = new Map<string, StudyGroup>();
+    snap.docs.forEach((d) => map.set(d.id, d.data() as StudyGroup));
+    if (viewerUid) {
+      try {
+        const ownSnap = await getDocs(
+          query(collection(firestore, 'studyGroups'), where('creatorId', '==', viewerUid), limit(20))
+        );
+        ownSnap.docs.forEach((d) => map.set(d.id, d.data() as StudyGroup));
+      } catch {
+        // ignore optional creator lookup
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => toMillis(b.updatedAt) - toMillis(a.updatedAt) || (b.membersCount || 0) - (a.membersCount || 0)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'studyGroups');
+  }
+}
+
+export async function createStudyGroup(params: {
+  name: string;
+  topic: string;
+  description: string;
+  creatorId: string;
+  creatorName: string;
+  creatorAvatarUrl?: string;
+}): Promise<StudyGroup> {
+  const firestore = requireDb();
+  const name = clamp(params.name, 80);
+  const topic = clamp(params.topic, 60) || 'General';
+  const description = clamp(params.description, 400);
+  if (name.length < 3) throw new Error('Group name must be at least 3 characters.');
+  if (description.length < 10) throw new Error('Describe the circle in at least 10 characters.');
+
+  const id = makeId('grp');
+  const slug = slugify(name);
+  const groupRef = doc(firestore, 'studyGroups', id);
+  const memberRef = doc(firestore, 'studyGroups', id, 'members', params.creatorId);
+
+  try {
+    const batch = writeBatch(firestore);
+    batch.set(groupRef, {
+      id,
+      slug,
+      name,
+      topic,
+      description,
+      creatorId: params.creatorId,
+      creatorName: clamp(params.creatorName, 80) || 'Member',
+      membersCount: 1,
+      messagesCount: 0,
+      lastMessage: '',
+      lastSenderName: '',
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(memberRef, {
+      userId: params.creatorId,
+      groupId: id,
+      displayName: clamp(params.creatorName, 80) || 'Member',
+      avatarUrl: clamp(params.creatorAvatarUrl || '', 500),
+      role: 'owner',
+      joinedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    const snap = await getDoc(groupRef);
+    return snap.data() as StudyGroup;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `studyGroups/${id}`);
+  }
+}
+
+export async function getStudyGroupMembership(
+  groupId: string,
+  userId: string
+): Promise<StudyGroupMember | null> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDoc(doc(firestore, 'studyGroups', groupId, 'members', userId));
+    return snap.exists() ? (snap.data() as StudyGroupMember) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function listStudyGroupMembers(groupId: string): Promise<StudyGroupMember[]> {
+  const firestore = requireDb();
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, 'studyGroups', groupId, 'members'), limit(60))
+    );
+    return snap.docs.map((d) => d.data() as StudyGroupMember);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `studyGroups/${groupId}/members`);
+  }
+}
+
+export async function joinStudyGroup(params: {
+  groupId: string;
+  userId: string;
+  displayName: string;
+  avatarUrl?: string;
+}): Promise<void> {
+  const firestore = requireDb();
+  const groupRef = doc(firestore, 'studyGroups', params.groupId);
+  const memberRef = doc(firestore, 'studyGroups', params.groupId, 'members', params.userId);
+
+  try {
+    await runTransaction(firestore, async (tx) => {
+      const [gSnap, mSnap] = await Promise.all([tx.get(groupRef), tx.get(memberRef)]);
+      if (!gSnap.exists()) throw new Error('Study group not found.');
+      if (mSnap.exists()) return;
+      const group = gSnap.data() as StudyGroup;
+      tx.set(memberRef, {
+        userId: params.userId,
+        groupId: params.groupId,
+        displayName: clamp(params.displayName, 80) || 'Member',
+        avatarUrl: clamp(params.avatarUrl || '', 500),
+        role: 'member',
+        joinedAt: serverTimestamp(),
+      });
+      tx.update(groupRef, {
+        membersCount: (group.membersCount || 0) + 1,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `studyGroups/${params.groupId}/members/${params.userId}`);
+  }
+}
+
+export async function leaveStudyGroup(groupId: string, userId: string): Promise<void> {
+  const firestore = requireDb();
+  const groupRef = doc(firestore, 'studyGroups', groupId);
+  const memberRef = doc(firestore, 'studyGroups', groupId, 'members', userId);
+
+  try {
+    await runTransaction(firestore, async (tx) => {
+      const [gSnap, mSnap] = await Promise.all([tx.get(groupRef), tx.get(memberRef)]);
+      if (!gSnap.exists() || !mSnap.exists()) return;
+      const group = gSnap.data() as StudyGroup;
+      tx.delete(memberRef);
+      tx.update(groupRef, {
+        membersCount: Math.max(0, (group.membersCount || 1) - 1),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `studyGroups/${groupId}/members/${userId}`);
+  }
+}
+
+export function subscribeToStudyGroupMessages(
+  groupId: string,
+  onData: (messages: StudyGroupMessage[]) => void,
+  onErr?: (err: unknown) => void
+): Unsubscribe {
+  const firestore = requireDb();
+  const q = query(
+    collection(firestore, 'studyGroups', groupId, 'messages'),
+    orderBy('createdAt', 'asc'),
+    limit(120)
+  );
+  return onSnapshot(
+    q,
+    (snap) => onData(snap.docs.map((d) => d.data() as StudyGroupMessage)),
+    (error) => {
+      if (onErr) onErr(error);
+      else handleFirestoreError(error, OperationType.LIST, `studyGroups/${groupId}/messages`);
+    }
+  );
+}
+
+export async function sendStudyGroupMessage(params: {
+  groupId: string;
+  senderId: string;
+  senderName: string;
+  senderAvatarUrl?: string;
+  text: string;
+}): Promise<void> {
+  const firestore = requireDb();
+  const cleanText = clamp(params.text, 1200);
+  if (!cleanText) return;
+  const msgId = makeId('gmsg');
+  const groupRef = doc(firestore, 'studyGroups', params.groupId);
+  const msgRef = doc(firestore, 'studyGroups', params.groupId, 'messages', msgId);
+
+  try {
+    await runTransaction(firestore, async (tx) => {
+      const gSnap = await tx.get(groupRef);
+      if (!gSnap.exists()) throw new Error('Study group not found.');
+      const group = gSnap.data() as StudyGroup;
+      tx.set(msgRef, {
+        id: msgId,
+        groupId: params.groupId,
+        senderId: params.senderId,
+        senderName: clamp(params.senderName, 80) || 'Member',
+        senderAvatarUrl: clamp(params.senderAvatarUrl || '', 500),
+        text: cleanText,
+        createdAt: serverTimestamp(),
+      });
+      tx.update(groupRef, {
+        messagesCount: (group.messagesCount || 0) + 1,
+        lastMessage: cleanText.slice(0, 240),
+        lastSenderName: clamp(params.senderName, 80) || 'Member',
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `studyGroups/${params.groupId}/messages/${msgId}`);
+  }
+}
+
+export async function deleteStudyGroup(groupId: string): Promise<void> {
+  const firestore = requireDb();
+  try {
+    await deleteDoc(doc(firestore, 'studyGroups', groupId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `studyGroups/${groupId}`);
+  }
+}

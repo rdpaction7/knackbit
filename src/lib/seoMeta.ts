@@ -64,6 +64,7 @@ export const PUBLIC_INDEXABLE_PAGES: readonly AppPage[] = [
   'landing',
   'discover',
   'courses',
+  'community',
   'privacy',
   'terms',
 ];
@@ -122,6 +123,20 @@ export const PAGE_SEO_CONFIG: Record<AppPage, PageSeoMeta> = {
     ogImage: OG_IMAGE_URL,
     ogImageAlt: 'SkillSwap Course Marketplace featuring free and SkillCoin-priced classes',
     breadcrumbName: 'Courses',
+  },
+  community: {
+    page: 'community',
+    path: '/community',
+    canonicalUrl: `${SITE_ORIGIN}/community`,
+    title: 'Community — Bounties, Challenges & Study Groups | SkillSwap',
+    description:
+      'Post skill bounties, enter weekly community challenges, join live topic study groups, and book mentor office hours on SkillSwap.',
+    robots: INDEX_ROBOTS,
+    indexable: true,
+    ogType: 'website',
+    ogImage: OG_IMAGE_URL,
+    ogImageAlt: 'SkillSwap Community hub featuring bounties, weekly challenges, and study groups',
+    breadcrumbName: 'Community',
   },
   privacy: {
     page: 'privacy',
@@ -326,7 +341,9 @@ export function buildStructuredDataObject(page: AppPage): Record<string, unknown
   if (meta.indexable) {
     const pageUrl = `${SITE_ORIGIN}${getPathnameForPage(page)}`;
     const pageType =
-      page === 'courses' || page === 'discover' ? ['WebPage', 'CollectionPage'] : 'WebPage';
+      page === 'courses' || page === 'discover' || page === 'community'
+        ? ['WebPage', 'CollectionPage']
+        : 'WebPage';
 
     graph.push({
       '@type': pageType,

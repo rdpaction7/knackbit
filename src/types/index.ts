@@ -202,6 +202,8 @@ export type CoinTransactionType =
   | 'course_sale'
   | 'daily_streak'
   | 'creator_view_reward'
+  | 'bounty_payout'
+  | 'bounty_reward'
   | 'admin_grant'
   | 'admin_deduct';
 
@@ -574,3 +576,167 @@ export interface PublicPortfolio {
   updatedAt: unknown;
 }
 
+// ---------------------------------------------------------------------------
+// Skill Bounties & Request Board
+// ---------------------------------------------------------------------------
+
+export type BountyStatus = 'open' | 'in_progress' | 'completed' | 'cancelled';
+export type BountyClaimStatus = 'pending' | 'accepted' | 'declined';
+
+export interface SkillBounty {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorAvatarUrl: string;
+  title: string;
+  description: string;
+  category: string;
+  rewardCoins: number; // 0 = skill trade / free, 1..100 = SkillCoins
+  durationMinutes: number;
+  status: BountyStatus;
+  claimedById: string;
+  claimedByName: string;
+  claimsCount: number;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface BountyClaim {
+  id: string;
+  bountyId: string;
+  claimantId: string;
+  claimantName: string;
+  claimantAvatarUrl: string;
+  pitch: string;
+  proposedEta: string;
+  status: BountyClaimStatus;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+// ---------------------------------------------------------------------------
+// Weekly Community Challenges
+// ---------------------------------------------------------------------------
+
+export type ChallengeStatus = 'active' | 'voting' | 'completed';
+
+export interface CommunityChallenge {
+  id: string;
+  title: string;
+  prompt: string;
+  category: string;
+  rewardCoins: number;
+  startsAt: string; // YYYY-MM-DD
+  endsAt: string; // YYYY-MM-DD
+  status: ChallengeStatus;
+  createdBy: string;
+  createdByName: string;
+  submissionsCount: number;
+  winnerSubmissionId: string;
+  winnerName: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface ChallengeSubmission {
+  id: string;
+  challengeId: string;
+  authorId: string;
+  authorName: string;
+  authorAvatarUrl: string;
+  title: string;
+  description: string;
+  linkUrl: string;
+  votesCount: number;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface ChallengeVote {
+  id: string;
+  challengeId: string;
+  submissionId: string;
+  voterId: string;
+  createdAt: unknown;
+}
+
+// ---------------------------------------------------------------------------
+// Mentor Availability Calendar & Bookings
+// ---------------------------------------------------------------------------
+
+export interface AvailabilitySlot {
+  dayOfWeek: number; // 0 = Sun .. 6 = Sat
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
+}
+
+export interface MentorAvailability {
+  userId: string;
+  displayName: string;
+  avatarUrl: string;
+  timezone: string;
+  sessionMinutes: number;
+  headline: string;
+  enabled: boolean;
+  slots: AvailabilitySlot[];
+  updatedAt: unknown;
+}
+
+export type AvailabilityBookingStatus = 'pending' | 'confirmed' | 'declined' | 'cancelled';
+
+export interface AvailabilityBooking {
+  id: string;
+  mentorId: string;
+  mentorName: string;
+  learnerId: string;
+  learnerName: string;
+  conversationId: string;
+  topic: string;
+  note: string;
+  bookedDate: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+  durationMinutes: number;
+  status: AvailabilityBookingStatus;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+// ---------------------------------------------------------------------------
+// Study Groups & Topic Circles
+// ---------------------------------------------------------------------------
+
+export interface StudyGroup {
+  id: string;
+  slug: string;
+  name: string;
+  topic: string;
+  description: string;
+  creatorId: string;
+  creatorName: string;
+  membersCount: number;
+  messagesCount: number;
+  lastMessage: string;
+  lastSenderName: string;
+  active: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface StudyGroupMember {
+  userId: string;
+  groupId: string;
+  displayName: string;
+  avatarUrl: string;
+  role: 'owner' | 'member';
+  joinedAt: unknown;
+}
+
+export interface StudyGroupMessage {
+  id: string;
+  groupId: string;
+  senderId: string;
+  senderName: string;
+  senderAvatarUrl: string;
+  text: string;
+  createdAt: unknown;
+}

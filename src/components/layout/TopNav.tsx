@@ -8,6 +8,7 @@ export type AppPage =
   | 'landing'
   | 'discover'
   | 'courses'
+  | 'community'
   | 'messages'
   | 'wallet'
   | 'profile'
@@ -53,6 +54,7 @@ export function TopNav({
   const navItems: Array<{ id: AppPage; label: string }> = [
     { id: 'discover', label: 'Discover' },
     { id: 'courses', label: 'Courses' },
+    { id: 'community', label: 'Community' },
     { id: 'messages', label: 'Messages' },
     { id: 'wallet', label: 'Rewards' },
   ];
@@ -125,7 +127,7 @@ export function TopNav({
         <nav aria-label="Primary navigation" className="hidden items-center gap-6 md:flex">
           {navItems.map((item) => {
             const active = activePage === item.id;
-            const isPublicRoute = item.id === 'discover' || item.id === 'courses';
+            const isPublicRoute = item.id === 'discover' || item.id === 'courses' || item.id === 'community';
             const cls = `relative shrink-0 whitespace-nowrap py-1 text-[13px] font-medium transition-colors ${
               active ? 'text-[#231B15]' : 'text-[#847566] hover:text-[#231B15]'
             }`;

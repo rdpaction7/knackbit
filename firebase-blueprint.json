@@ -753,6 +753,192 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "displayName", "username", "avatarUrl", "headline", "bio", "location", "skillsOffered", "skillsWanted", "swapsCompleted", "coursesCompleted", "certificates", "enabled", "updatedAt"]
+    },
+    "SkillBounty": {
+      "title": "SkillBounty",
+      "description": "Learner-posted custom skill help request with optional SkillCoin bounty reward.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorAvatarUrl": { "type": "string", "maxLength": 500 },
+        "title": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 1200 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "rewardCoins": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["open", "in_progress", "completed", "cancelled"] },
+        "claimedById": { "type": "string", "maxLength": 128 },
+        "claimedByName": { "type": "string", "maxLength": 80 },
+        "claimsCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "authorAvatarUrl", "title", "description", "category", "rewardCoins", "durationMinutes", "status", "claimedById", "claimedByName", "claimsCount", "createdAt", "updatedAt"]
+    },
+    "BountyClaim": {
+      "title": "BountyClaim",
+      "description": "Mentor application / claim pitch submitted for an open skill bounty.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bountyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimantName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "claimantAvatarUrl": { "type": "string", "maxLength": 500 },
+        "pitch": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "proposedEta": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "bountyId", "claimantId", "claimantName", "claimantAvatarUrl", "pitch", "proposedEta", "status", "createdAt", "updatedAt"]
+    },
+    "CommunityChallenge": {
+      "title": "CommunityChallenge",
+      "description": "Time-limited weekly creative or technical community challenge.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "prompt": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "rewardCoins": { "type": "number" },
+        "startsAt": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "endsAt": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "status": { "type": "string", "enum": ["active", "voting", "completed"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "submissionsCount": { "type": "number" },
+        "winnerSubmissionId": { "type": "string", "maxLength": 128 },
+        "winnerName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "prompt", "category", "rewardCoins", "startsAt", "endsAt", "status", "createdBy", "createdByName", "submissionsCount", "winnerSubmissionId", "winnerName", "createdAt", "updatedAt"]
+    },
+    "ChallengeSubmission": {
+      "title": "ChallengeSubmission",
+      "description": "Member entry submitted to a weekly community challenge.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "challengeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorAvatarUrl": { "type": "string", "maxLength": 500 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 1000 },
+        "linkUrl": { "type": "string", "maxLength": 500 },
+        "votesCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "challengeId", "authorId", "authorName", "authorAvatarUrl", "title", "description", "linkUrl", "votesCount", "createdAt", "updatedAt"]
+    },
+    "ChallengeVote": {
+      "title": "ChallengeVote",
+      "description": "One-vote-per-member upvote record for a challenge submission.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "challengeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submissionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "challengeId", "submissionId", "voterId", "createdAt"]
+    },
+    "MentorAvailability": {
+      "title": "MentorAvailability",
+      "description": "Mentor weekly recurring session booking slots.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "sessionMinutes": { "type": "number" },
+        "headline": { "type": "string", "maxLength": 120 },
+        "enabled": { "type": "boolean" },
+        "slots": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "avatarUrl", "timezone", "sessionMinutes", "headline", "enabled", "slots", "updatedAt"]
+    },
+    "AvailabilityBooking": {
+      "title": "AvailabilityBooking",
+      "description": "One-click booked session request against a mentor weekly availability slot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mentorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mentorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "learnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "learnerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 400 },
+        "bookedDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "startTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        "durationMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "declined", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "mentorId", "mentorName", "learnerId", "learnerName", "conversationId", "topic", "note", "bookedDate", "startTime", "durationMinutes", "status", "createdAt", "updatedAt"]
+    },
+    "StudyGroup": {
+      "title": "StudyGroup",
+      "description": "Public topic-based study group and peer discussion circle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 60, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 400 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "membersCount": { "type": "number" },
+        "messagesCount": { "type": "number" },
+        "lastMessage": { "type": "string", "maxLength": 240 },
+        "lastSenderName": { "type": "string", "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "name", "topic", "description", "creatorId", "creatorName", "membersCount", "messagesCount", "lastMessage", "lastSenderName", "active", "createdAt", "updatedAt"]
+    },
+    "StudyGroupMember": {
+      "title": "StudyGroupMember",
+      "description": "Membership record granting read and chat access inside a study group circle.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["owner", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "groupId", "displayName", "avatarUrl", "role", "joinedAt"]
+    },
+    "StudyGroupMessage": {
+      "title": "StudyGroupMessage",
+      "description": "Real-time message inside a study group topic circle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderAvatarUrl": { "type": "string", "maxLength": 500 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "senderId", "senderName", "senderAvatarUrl", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -915,6 +1101,46 @@
     "/publicPortfolios/{userId}": {
       "schema": { "$ref": "#/entities/PublicPortfolio" },
       "description": "Opt-in public learner showcase pages with earned certificate summaries (zero PII)."
+    },
+    "/bounties/{bountyId}": {
+      "schema": { "$ref": "#/entities/SkillBounty" },
+      "description": "Public board of learner skill bounties and custom help requests."
+    },
+    "/bounties/{bountyId}/claims/{claimId}": {
+      "schema": { "$ref": "#/entities/BountyClaim" },
+      "description": "Mentor claim pitches per skill bounty."
+    },
+    "/challenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/CommunityChallenge" },
+      "description": "Weekly community challenges with deadlines and optional rewards."
+    },
+    "/challenges/{challengeId}/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/ChallengeSubmission" },
+      "description": "Member submissions per weekly community challenge."
+    },
+    "/challenges/{challengeId}/votes/{voteId}": {
+      "schema": { "$ref": "#/entities/ChallengeVote" },
+      "description": "One-per-user votes on challenge submissions."
+    },
+    "/mentorAvailability/{userId}": {
+      "schema": { "$ref": "#/entities/MentorAvailability" },
+      "description": "Mentor weekly recurring session booking slots."
+    },
+    "/availabilityBookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/AvailabilityBooking" },
+      "description": "Learner session bookings against mentor weekly availability slots."
+    },
+    "/studyGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/StudyGroup" },
+      "description": "Public study groups and topic circles."
+    },
+    "/studyGroups/{groupId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/StudyGroupMember" },
+      "description": "Group membership documents controlling live chat circle access."
+    },
+    "/studyGroups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/StudyGroupMessage" },
+      "description": "Live chat messages scoped to study group members."
     }
   }
 }

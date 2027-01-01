@@ -11,6 +11,7 @@ export const SML_ALLOWED_INTERNAL_ROUTES = [
   '/',
   '/discover',
   '/courses',
+  '/community',
   '/swaps',
   '/messages',
   '/wallet',

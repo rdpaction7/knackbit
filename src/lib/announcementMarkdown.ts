@@ -7,6 +7,7 @@ export const ALLOWED_ANNOUNCEMENT_ROUTES: Record<string, AppPage> = {
   '/': 'landing',
   '/discover': 'discover',
   '/courses': 'courses',
+  '/community': 'community',
   '/swaps': 'messages',
   '/messages': 'messages',
   '/wallet': 'wallet',

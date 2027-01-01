@@ -42,6 +42,7 @@ import type { Course, PlatformBroadcast } from '@/src/types';
 
 const loadDiscoverPage = () => import('@/src/pages/DiscoverPage');
 const loadCoursesPage = () => import('@/src/pages/CoursesPage');
+const loadCommunityPage = () => import('@/src/pages/CommunityPage');
 const loadMessagesPage = () => import('@/src/pages/MessagesPage');
 const loadWalletRewardsPage = () => import('@/src/pages/WalletRewardsPage');
 const loadProfilePage = () => import('@/src/pages/ProfilePage');
@@ -54,6 +55,7 @@ const loadPortfolioPage = () => import('@/src/pages/PortfolioPage');
 const routeLoaders: Partial<Record<AppPage, () => Promise<unknown>>> = {
   discover: loadDiscoverPage,
   courses: loadCoursesPage,
+  community: loadCommunityPage,
   messages: loadMessagesPage,
   wallet: loadWalletRewardsPage,
   profile: loadProfilePage,
@@ -83,6 +85,7 @@ const NativeGoogleAuthBridge = lazy(() =>
 );
 const DiscoverPage = lazy(() => loadDiscoverPage().then((m) => ({ default: m.DiscoverPage })));
 const CoursesPage = lazy(() => loadCoursesPage().then((m) => ({ default: m.CoursesPage })));
+const CommunityPage = lazy(() => loadCommunityPage().then((m) => ({ default: m.CommunityPage })));
 const MessagesPage = lazy(() => loadMessagesPage().then((m) => ({ default: m.MessagesPage })));
 const WalletRewardsPage = lazy(() =>
   loadWalletRewardsPage().then((m) => ({ default: m.WalletRewardsPage }))
@@ -226,6 +229,7 @@ function SkillSwapShell() {
     if (typeof window === 'undefined') return;
     const warmCorePages = () => {
       prefetchPage('courses');
+      prefetchPage('community');
       prefetchPage('discover');
       prefetchPage('messages');
       prefetchPage('profile');
@@ -478,6 +482,13 @@ function SkillSwapShell() {
                     initialSelectedCourse={initialCourse}
                     onClearInitialCourse={() => setInitialCourse(null)}
                     onOpenAuth={() => setAuthModalOpen(true)}
+                  />
+                )}
+
+                {activePage === 'community' && (
+                  <CommunityPage
+                    onOpenAuth={() => setAuthModalOpen(true)}
+                    onOpenConversation={handleOpenConversation}
                   />
                 )}
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  CalendarClock,
   CheckCircle2,
   Clock,
   MessageSquare,
@@ -45,7 +46,13 @@ import {
   setMemberRoleBadge,
   subscribeToMySkillVerification,
 } from '@/src/services/firestoreService';
+import {
+  BookMentorSlotModal,
+  MentorAvailabilityEditorModal,
+} from '@/src/components/community/MentorAvailabilityModal';
+import { listEnabledMentorAvailabilities } from '@/src/services/communityService';
 import type {
+  MentorAvailability,
   PublicProfile,
   RatingSummary,
   RatingTargetType,
@@ -69,8 +76,11 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
   const [profiles, setProfiles] = useState<PublicProfile[]>([]);
   const [categories, setCategories] = useState<SkillCategory[]>([]);
   const [badgesMap, setBadgesMap] = useState<Map<string, VerifiedMember>>(new Map());
+  const [availabilityMap, setAvailabilityMap] = useState<Map<string, MentorAvailability>>(new Map());
   const [ratingSummaries, setRatingSummaries] = useState<Map<string, RatingSummary>>(new Map());
   const [myVerification, setMyVerification] = useState<SkillDemoVerification | null>(null);
+  const [showMyAvailability, setShowMyAvailability] = useState(false);
+  const [bookingTarget, setBookingTarget] = useState<MentorAvailability | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -108,18 +118,20 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
   const loadData = async () => {
     setLoading(true);
     try {
-      const [sList, pList, cList, badges, ratings] = await Promise.all([
+      const [sList, pList, cList, badges, ratings, availList] = await Promise.all([
         listApprovedSkills(user?.uid),
         listPublicProfiles(),
         listCategories(),
         listVerifiedMemberBadges(),
         listPublicRatings(),
+        listEnabledMentorAvailabilities().catch(() => []),
       ]);
       setSkills(sList);
       setProfiles(pList);
       setCategories(cList);
       setBadgesMap(badges);
       setRatingSummaries(buildRatingSummaryMap(ratings));
+      setAvailabilityMap(new Map(availList.map((a) => [a.userId, a])));
     } catch {
       setSkills([]);
       setProfiles([]);
@@ -326,6 +338,14 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
             >
               browse structured courses
             </a>
+            {' '}or join{' '}
+            <a
+              href="/community"
+              onClick={(e) => navigateSpaLink(e, '/community')}
+              className="font-medium text-[#8C6239] underline-offset-4 hover:underline"
+            >
+              bounties, challenges &amp; study groups
+            </a>
             .
           </p>
         </div>
@@ -468,6 +488,28 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
         </div>
       )}
 
+      {viewMode === 'mentors' && (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <p className="text-[#847566]">
+            Book recurring 1-on-1 office hours directly with mentors who have open slots.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              if (!user || isDemo) {
+                onOpenAuth();
+                return;
+              }
+              setShowMyAvailability(true);
+            }}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#E2D8C8] bg-[#FFFDF9] px-4 py-1.5 font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
+          >
+            <CalendarClock className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+            My office hours
+          </button>
+        </div>
+      )}
+
       {/* Open Content Directory */}
       {loading ? (
         <div className="mt-10 grid grid-cols-1 gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
@@ -601,6 +643,8 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
             const isShowcaseMember = member.uid.startsWith('showcase-');
             const badge = resolveMemberBadgeState(badgesMap.get(member.uid));
             const memberRating = ratingSummaries.get(makeRatingTargetKey('user', member.uid)) || null;
+            const mentorAvail = availabilityMap.get(member.uid);
+            const hasBookableSlots = Boolean(mentorAvail && mentorAvail.enabled && mentorAvail.slots.length > 0);
             const canToggleMod =
               isAdmin &&
               !isShowcaseMember &&
@@ -640,6 +684,15 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                       isVerified={badge.isVerified}
                       className="pt-0.5"
                     />
+                    {hasBookableSlots && mentorAvail && (
+                      <p className="inline-flex items-center gap-1.5 pt-1 text-xs font-medium text-[var(--brand-mint-ink)]">
+                        <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                        <span className="font-mono-tabular">
+                          {mentorAvail.sessionMinutes} min · {mentorAvail.slots.length}{' '}
+                          {mentorAvail.slots.length === 1 ? 'weekly slot' : 'weekly slots'}
+                        </span>
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -703,6 +756,22 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                       >
                         <Star className="ss-star-color h-3.5 w-3.5" />
                         Rate
+                      </button>
+                    )}
+                    {user?.uid !== member.uid && hasBookableSlots && mentorAvail && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!user || isDemo) {
+                            onOpenAuth();
+                            return;
+                          }
+                          setBookingTarget(mentorAvail);
+                        }}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#231B15] px-4 py-1.5 text-xs font-medium text-[#FAF7F2] transition-colors hover:bg-[#3A2E25]"
+                      >
+                        <CalendarClock className="h-3.5 w-3.5" />
+                        Book slot
                       </button>
                     )}
                     {user?.uid !== member.uid && (
@@ -965,6 +1034,32 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
         );
         return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
       })()}
+
+      {/* Mentor Availability Editor Modal */}
+      <MentorAvailabilityEditorModal
+        open={showMyAvailability}
+        onClose={() => setShowMyAvailability(false)}
+        onOpenConversation={onOpenConversation}
+        onSaved={(saved) => {
+          setAvailabilityMap((prev) => {
+            const next = new Map(prev);
+            if (saved.enabled && saved.slots.length > 0) {
+              next.set(saved.userId, saved);
+            } else {
+              next.delete(saved.userId);
+            }
+            return next;
+          });
+        }}
+      />
+
+      {/* Book Mentor Slot Modal */}
+      <BookMentorSlotModal
+        availability={bookingTarget}
+        onClose={() => setBookingTarget(null)}
+        onBooked={onOpenConversation}
+        onOpenAuth={onOpenAuth}
+      />
     </div>
   );
 }
