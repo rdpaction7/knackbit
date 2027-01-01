@@ -738,5 +738,8 @@ export interface StudyGroupMessage {
   senderName: string;
   senderAvatarUrl: string;
   text: string;
+  isAi?: boolean;
+  aiModel?: string;
+  replyToSender?: string;
   createdAt: unknown;
 }

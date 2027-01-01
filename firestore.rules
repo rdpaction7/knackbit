@@ -1426,13 +1426,16 @@ service cloud.firestore {
 
     function isValidStudyGroupMessage(data) {
       return data.keys().hasAll(['id', 'groupId', 'senderId', 'senderName', 'senderAvatarUrl', 'text', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'groupId', 'senderId', 'senderName', 'senderAvatarUrl', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'groupId', 'senderId', 'senderName', 'senderAvatarUrl', 'text', 'isAi', 'aiModel', 'replyToSender', 'createdAt']) &&
         isValidId(data.id) &&
         isValidId(data.groupId) &&
         isValidId(data.senderId) &&
         data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
         data.senderAvatarUrl is string && data.senderAvatarUrl.size() <= 500 &&
         data.text is string && data.text.size() >= 1 && data.text.size() <= 1200 &&
+        (!('isAi' in data.keys()) || data.isAi is bool) &&
+        (!('aiModel' in data.keys()) || (data.aiModel is string && data.aiModel.size() <= 64)) &&
+        (!('replyToSender' in data.keys()) || (data.replyToSender is string && data.replyToSender.size() <= 80)) &&
         data.createdAt is timestamp;
     }
 

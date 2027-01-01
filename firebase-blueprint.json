@@ -936,6 +936,9 @@
         "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "senderAvatarUrl": { "type": "string", "maxLength": 500 },
         "text": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "isAi": { "type": "boolean" },
+        "aiModel": { "type": "string", "maxLength": 64 },
+        "replyToSender": { "type": "string", "maxLength": 80 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "groupId", "senderId", "senderName", "senderAvatarUrl", "text", "createdAt"]

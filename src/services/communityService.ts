@@ -974,6 +974,9 @@ export async function sendStudyGroupMessage(params: {
   senderName: string;
   senderAvatarUrl?: string;
   text: string;
+  isAi?: boolean;
+  aiModel?: string;
+  replyToSender?: string;
 }): Promise<void> {
   const firestore = requireDb();
   const cleanText = clamp(params.text, 1200);
@@ -982,20 +985,25 @@ export async function sendStudyGroupMessage(params: {
   const groupRef = doc(firestore, 'studyGroups', params.groupId);
   const msgRef = doc(firestore, 'studyGroups', params.groupId, 'messages', msgId);
 
+  const messageDoc: Record<string, unknown> = {
+    id: msgId,
+    groupId: params.groupId,
+    senderId: params.senderId,
+    senderName: clamp(params.senderName, 80) || 'Member',
+    senderAvatarUrl: clamp(params.senderAvatarUrl || '', 500),
+    text: cleanText,
+    createdAt: serverTimestamp(),
+  };
+  if (params.isAi) messageDoc.isAi = true;
+  if (params.aiModel) messageDoc.aiModel = clamp(params.aiModel, 64);
+  if (params.replyToSender) messageDoc.replyToSender = clamp(params.replyToSender, 80);
+
   try {
     await runTransaction(firestore, async (tx) => {
       const gSnap = await tx.get(groupRef);
       if (!gSnap.exists()) throw new Error('Study group not found.');
       const group = gSnap.data() as StudyGroup;
-      tx.set(msgRef, {
-        id: msgId,
-        groupId: params.groupId,
-        senderId: params.senderId,
-        senderName: clamp(params.senderName, 80) || 'Member',
-        senderAvatarUrl: clamp(params.senderAvatarUrl || '', 500),
-        text: cleanText,
-        createdAt: serverTimestamp(),
-      });
+      tx.set(msgRef, messageDoc);
       tx.update(groupRef, {
         messagesCount: (group.messagesCount || 0) + 1,
         lastMessage: cleanText.slice(0, 240),
@@ -1006,6 +1014,63 @@ export async function sendStudyGroupMessage(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `studyGroups/${params.groupId}/messages/${msgId}`);
   }
+}
+
+export const EDUHELP_MENTION_RE = /@eduhelp\b/i;
+
+export function parseEduhelpQuestion(text: string): string | null {
+  if (!EDUHELP_MENTION_RE.test(text)) return null;
+  const stripped = text
+    .replace(/@eduhelp\b[:,\-\s]*/i, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return stripped;
+}
+
+export async function askEduhelpAi(params: {
+  idToken: string;
+  groupId: string;
+  question: string;
+  context: Array<{ senderName: string; text: string }>;
+}): Promise<{ reply: string; model: string }> {
+  const response = await fetch('/api/eduhelp', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${params.idToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      groupId: params.groupId,
+      question: params.question.slice(0, 800),
+      context: params.context.slice(-6).map((m) => ({
+        senderName: clamp(m.senderName, 50),
+        text: clamp(m.text, 300),
+      })),
+    }),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    reply?: unknown;
+    model?: unknown;
+    error?: unknown;
+  };
+
+  if (!response.ok) {
+    throw new Error(
+      typeof data.error === 'string' && data.error.trim()
+        ? data.error
+        : 'EduHelp AI could not answer right now.'
+    );
+  }
+
+  if (typeof data.reply !== 'string' || !data.reply.trim()) {
+    throw new Error('EduHelp AI returned an empty response.');
+  }
+
+  return {
+    reply: clamp(data.reply, 1200),
+    model: typeof data.model === 'string' ? clamp(data.model, 64) : 'gemma-4-26b-a4b-it',
+  };
 }
 
 export async function deleteStudyGroup(groupId: string): Promise<void> {

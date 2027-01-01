@@ -7,6 +7,7 @@ import {
   Plus,
   Search,
   Send,
+  Sparkles,
   Trash2,
   Users,
   X,
@@ -17,6 +18,7 @@ import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
 import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 import { DEFAULT_CATEGORIES } from '@/src/lib/constants';
 import {
+  askEduhelpAi,
   createStudyGroup,
   deleteStudyGroup,
   getStudyGroupMembership,
@@ -24,6 +26,7 @@ import {
   leaveStudyGroup,
   listStudyGroupMembers,
   listStudyGroups,
+  parseEduhelpQuestion,
   sendStudyGroupMessage,
   subscribeToStudyGroupMessages,
 } from '@/src/services/communityService';
@@ -47,6 +50,20 @@ function formatMessageTime(ts: unknown): string {
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function renderMessageWithMentions(text: string): React.ReactNode {
+  const parts = text.split(/(@eduhelp\b)/gi);
+  if (parts.length === 1) return text;
+  return parts.map((part, idx) =>
+    /^@eduhelp$/i.test(part) ? (
+      <span key={idx} className="font-semibold text-[var(--brand-mint-ink)]">
+        {part}
+      </span>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
+}
+
 export function StudyGroupsPanel({ onOpenAuth }: StudyGroupsPanelProps) {
   const { user, profile, isDemo, isAdmin } = useAuth();
   const { showToast } = useToast();
@@ -60,6 +77,7 @@ export function StudyGroupsPanel({ onOpenAuth }: StudyGroupsPanelProps) {
   const [joining, setJoining] = useState(false);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [aiThinkingGroupId, setAiThinkingGroupId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [mobileShowRoom, setMobileShowRoom] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
@@ -72,6 +90,7 @@ export function StudyGroupsPanel({ onOpenAuth }: StudyGroupsPanelProps) {
   const [creating, setCreating] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLInputElement | null>(null);
 
   useBodyScrollLock(showCreate, () => setShowCreate(false));
 
@@ -233,22 +252,74 @@ export function StudyGroupsPanel({ onOpenAuth }: StudyGroupsPanelProps) {
     e.preventDefault();
     if (!user || isDemo || !activeGroup || !draft.trim()) return;
     setSending(true);
+    const groupId = activeGroup.id;
+    const senderName = profile?.displayName || user.displayName || 'Member';
     const text = draft.trim();
+    const recentContext = messages.slice(-6).map((m) => ({
+      senderName: m.senderName,
+      text: m.text,
+    }));
     setDraft('');
     try {
       await sendStudyGroupMessage({
-        groupId: activeGroup.id,
+        groupId,
         senderId: user.uid,
-        senderName: profile?.displayName || user.displayName || 'Member',
+        senderName,
         senderAvatarUrl: profile?.avatarUrl || '',
         text,
       });
+
+      const eduQuestion = parseEduhelpQuestion(text);
+      if (eduQuestion !== null) {
+        if (eduQuestion.length < 2) {
+          showToast('Add a question after @Eduhelp so the AI tutor can answer.', 'info');
+        } else {
+          setAiThinkingGroupId(groupId);
+          requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }));
+          void (async () => {
+            try {
+              const idToken = await user.getIdToken();
+              const aiRes = await askEduhelpAi({
+                idToken,
+                groupId,
+                question: eduQuestion,
+                context: recentContext,
+              });
+              await sendStudyGroupMessage({
+                groupId,
+                senderId: user.uid,
+                senderName: 'EduHelp AI',
+                senderAvatarUrl: '',
+                text: aiRes.reply,
+                isAi: true,
+                aiModel: aiRes.model,
+                replyToSender: senderName,
+              });
+            } catch (aiErr) {
+              showToast(
+                aiErr instanceof Error ? aiErr.message : 'EduHelp AI could not reply right now.',
+                'error'
+              );
+            } finally {
+              setAiThinkingGroupId((prev) => (prev === groupId ? null : prev));
+            }
+          })();
+        }
+      }
     } catch (err) {
       setDraft(text);
       showToast(err instanceof Error ? err.message : 'Failed to send message.', 'error');
     } finally {
       setSending(false);
     }
+  };
+
+  const handleInsertEduhelp = () => {
+    setDraft((prev) => {
+      if (/@eduhelp\b/i.test(prev)) return prev;
+      return prev.trim() ? `@Eduhelp ${prev}` : '@Eduhelp ';
+    });
+    composerRef.current?.focus();
   };
 
   const handleDeleteGroup = async (group: StudyGroup) => {
@@ -474,58 +545,138 @@ export function StudyGroupsPanel({ onOpenAuth }: StudyGroupsPanelProps) {
                     ) : (
                       messages.map((msg) => {
                         const isMine = msg.senderId === user.uid;
+                        const isAiMsg = Boolean(msg.isAi);
                         return (
-                          <div key={msg.id} className="flex items-start gap-3">
-                            <MemberAvatar
-                              name={msg.senderName}
-                              seed={msg.senderId}
-                              src={msg.senderAvatarUrl}
-                              size={32}
-                              interactive={false}
-                              className="mt-0.5 shrink-0"
-                            />
+                          <div
+                            key={msg.id}
+                            className={`flex items-start gap-3 ${
+                              isAiMsg
+                                ? 'rounded-2xl border px-3.5 py-3'
+                                : ''
+                            }`}
+                            style={
+                              isAiMsg
+                                ? {
+                                    backgroundColor: 'var(--lg-success-bg)',
+                                    borderColor: 'var(--lg-success-border)',
+                                  }
+                                : undefined
+                            }
+                          >
+                            {isAiMsg ? (
+                              <span
+                                aria-hidden="true"
+                                className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
+                                style={{
+                                  backgroundColor: 'var(--lg-surface)',
+                                  borderColor: 'var(--lg-success-border)',
+                                  color: 'var(--lg-success-text)',
+                                }}
+                              >
+                                <Sparkles className="h-4 w-4" />
+                              </span>
+                            ) : (
+                              <MemberAvatar
+                                name={msg.senderName}
+                                seed={msg.senderId}
+                                src={msg.senderAvatarUrl}
+                                size={32}
+                                interactive={false}
+                                className="mt-0.5 shrink-0"
+                              />
+                            )}
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-baseline gap-2">
-                                <span className={`text-xs font-semibold ${isMine ? 'text-[var(--brand-mint-ink)]' : 'text-[#231B15]'}`}>
-                                  {msg.senderName}
+                              <div className="flex flex-wrap items-baseline gap-2">
+                                <span
+                                  className={`text-xs font-semibold ${
+                                    isAiMsg
+                                      ? ''
+                                      : isMine
+                                        ? 'text-[var(--brand-mint-ink)]'
+                                        : 'text-[#231B15]'
+                                  }`}
+                                  style={isAiMsg ? { color: 'var(--lg-success-text)' } : undefined}
+                                >
+                                  {isAiMsg ? 'EduHelp AI' : msg.senderName}
                                 </span>
+                                {isAiMsg && (
+                                  <span className="text-[11px] text-[#5E5044]">
+                                    Gemma 4{msg.replyToSender ? ` · for ${msg.replyToSender}` : ''}
+                                  </span>
+                                )}
                                 <span className="font-mono-tabular text-[11px] text-[#847566]">
                                   {formatMessageTime(msg.createdAt)}
                                 </span>
                               </div>
-                              <p className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-[#5E5044]">
-                                {msg.text}
+                              <p
+                                className={`mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed ${
+                                  isAiMsg ? 'text-[#231B15]' : 'text-[#5E5044]'
+                                }`}
+                              >
+                                {isAiMsg ? msg.text : renderMessageWithMentions(msg.text)}
                               </p>
                             </div>
                           </div>
                         );
                       })
                     )}
+                    {aiThinkingGroupId === activeGroup.id && (
+                      <div
+                        className="flex items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-xs text-[#5E5044]"
+                        style={{
+                          backgroundColor: 'var(--lg-surface-subtle)',
+                          borderColor: 'var(--lg-border)',
+                        }}
+                      >
+                        <span
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                          style={{
+                            backgroundColor: 'var(--lg-success-bg)',
+                            color: 'var(--lg-success-text)',
+                          }}
+                        >
+                          <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+                        </span>
+                        <span>EduHelp AI is thinking with Gemma 4…</span>
+                      </div>
+                    )}
                     <div ref={bottomRef} />
                   </div>
 
                   {/* Live Message Composer */}
-                  <form
-                    onSubmit={handleSend}
-                    className="flex items-center gap-2 border-t border-[#E2D8C8] px-4 py-3"
-                  >
-                    <input
-                      type="text"
-                      maxLength={1200}
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                      placeholder={`Message #${activeGroup.name}`}
-                      className="min-h-[40px] flex-1 rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-4 py-2 text-sm text-[#231B15] focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      disabled={sending || !draft.trim()}
-                      aria-label="Send message"
-                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#231B15] text-[#FAF7F2] transition-opacity hover:opacity-90 disabled:opacity-40"
-                    >
-                      <Send className="h-4 w-4" />
-                    </button>
-                  </form>
+                  <div className="border-t border-[#E2D8C8] px-4 py-3">
+                    <form onSubmit={handleSend} className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleInsertEduhelp}
+                        title="Tag @Eduhelp AI tutor"
+                        className="inline-flex min-h-[38px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-3 py-1.5 text-xs font-medium text-[var(--brand-mint-ink)] transition-colors hover:bg-[#F3EDE2]"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">@Eduhelp</span>
+                      </button>
+                      <input
+                        ref={composerRef}
+                        type="text"
+                        maxLength={1200}
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        placeholder={`Message #${activeGroup.name} or @Eduhelp your question`}
+                        className="min-h-[40px] flex-1 rounded-full border border-[#E2D8C8] bg-[#FAF7F2] px-4 py-2 text-sm text-[#231B15] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={sending || !draft.trim()}
+                        aria-label="Send message"
+                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#231B15] text-[#FAF7F2] transition-opacity hover:opacity-90 disabled:opacity-40"
+                      >
+                        <Send className="h-4 w-4" />
+                      </button>
+                    </form>
+                    <p className="mt-1.5 pl-1 text-[11px] text-[#847566]">
+                      Tag <span className="font-medium text-[#5E5044]">@Eduhelp</span> followed by any question for an AI reply inside this circle.
+                    </p>
+                  </div>
                 </>
               )}
             </>
