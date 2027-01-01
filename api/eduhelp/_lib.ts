@@ -7,7 +7,12 @@ import {
 } from '../course-files/_lib.js';
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
-const EDUHELP_MODEL = 'gemma-4-26b-a4b-it';
+const EDUHELP_MODELS = [
+  'gemma-4-26b-a4b-it',
+  'gemma-4-31b-it',
+  'gemma-3-27b-it',
+] as const;
+
 const MAX_QUESTION_LEN = 800;
 const MAX_REPLY_LEN = 1150; // Keeps Firestore StudyGroupMessage text safely under its 1200-char rule limit
 const MAX_CONTEXT_ITEMS = 6;
@@ -31,7 +36,6 @@ function checkRateLimit(uid: string): void {
   prev.push(now);
   userRequestTimestamps.set(uid, prev);
 
-  // Light pruning if map grows large in long-lived server processes
   if (userRequestTimestamps.size > 2000) {
     for (const [k, list] of userRequestTimestamps.entries()) {
       const fresh = list.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
@@ -44,6 +48,124 @@ function checkRateLimit(uid: string): void {
 function clampString(val: unknown, maxLen: number): string {
   if (typeof val !== 'string') return '';
   return val.trim().slice(0, maxLen);
+}
+
+function cleanSecret(val: string | undefined): string {
+  const trimmed = (val || '').trim();
+  if (!trimmed || trimmed.startsWith('MY_GEMINI_') || trimmed.startsWith('YOUR_')) return '';
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function resolveAiKey(): { apiKey: string; keyVar: string | null } {
+  const candidates: Array<[string, string | undefined]> = [
+    ['AI', process.env.AI],
+    ['AI_API_KEY', process.env.AI_API_KEY],
+    ['GOOGLE_AI_API_KEY', process.env.GOOGLE_AI_API_KEY],
+    ['GEMINI_API_KEY', process.env.GEMINI_API_KEY],
+  ];
+  for (const [name, raw] of candidates) {
+    const cleaned = cleanSecret(raw);
+    if (cleaned) return { apiKey: cleaned, keyVar: name };
+  }
+  return { apiKey: '', keyVar: null };
+}
+
+function sanitizeErrorText(text: string): string {
+  return text
+    .replace(/AIza[0-9A-Za-z_\-]{20,}/g, '[redacted-key]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 260);
+}
+
+interface ParsedApiError {
+  status: number;
+  reason: string;
+  message: string;
+  rawText: string;
+}
+
+function parseGenAiError(err: unknown): ParsedApiError {
+  let status = 502;
+  let reason = '';
+  let message = '';
+  let rawText = '';
+
+  if (err && typeof err === 'object') {
+    const e = err as {
+      status?: unknown;
+      statusCode?: unknown;
+      body?: unknown;
+      error?: unknown;
+      message?: unknown;
+    };
+    if (typeof e.status === 'number') status = e.status;
+    else if (typeof e.statusCode === 'number') status = e.statusCode;
+
+    const candidates: unknown[] = [e.body, e.error, e.message];
+    for (const c of candidates) {
+      if (!c) continue;
+      if (typeof c === 'string') {
+        rawText += ` ${c}`;
+        try {
+          const parsed = JSON.parse(c) as unknown;
+          const item = Array.isArray(parsed) ? parsed[0] : parsed;
+          if (item && typeof item === 'object') {
+            const errObj = (item as { error?: Record<string, unknown> }).error || (item as Record<string, unknown>);
+            if (typeof errObj.code === 'number') status = errObj.code;
+            if (typeof errObj.status === 'string' && !reason) reason = errObj.status;
+            if (typeof errObj.message === 'string' && !message) message = errObj.message;
+            const details = errObj.details;
+            if (Array.isArray(details)) {
+              for (const d of details) {
+                if (d && typeof d === 'object' && typeof (d as { reason?: unknown }).reason === 'string') {
+                  reason = String((d as { reason: string }).reason);
+                }
+              }
+            }
+          }
+        } catch {
+          // Not JSON
+        }
+      } else if (typeof c === 'object') {
+        try {
+          rawText += ` ${JSON.stringify(c)}`;
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (!message && typeof e.message === 'string') {
+      message = e.message;
+    }
+  } else {
+    message = String(err);
+    rawText = message;
+  }
+
+  return {
+    status,
+    reason,
+    message: sanitizeErrorText(message),
+    rawText: sanitizeErrorText(rawText),
+  };
+}
+
+function isFatalAuthOrQuotaError(parsed: ParsedApiError): boolean {
+  const combined = `${parsed.reason} ${parsed.message} ${parsed.rawText}`;
+  return (
+    parsed.status === 401 ||
+    parsed.status === 403 ||
+    parsed.status === 429 ||
+    /API_KEY_INVALID|API key not valid|PERMISSION_DENIED|RESOURCE_EXHAUSTED|quota/i.test(combined)
+  );
 }
 
 function truncateForChat(raw: string, maxLen: number): string {
@@ -82,11 +204,97 @@ function extractInteractionText(interaction: unknown): string {
   return '';
 }
 
-function getAiApiKey(): string {
-  return (process.env.AI || process.env.GEMINI_API_KEY || '').trim();
+async function generateWithGemma(params: {
+  apiKey: string;
+  systemInstruction: string;
+  userPrompt: string;
+}): Promise<{ reply: string; model: string }> {
+  const ai = new GoogleGenAI({
+    apiKey: params.apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+
+  const combinedPrompt = `${params.systemInstruction}\n\n${params.userPrompt}`;
+  let lastError: ParsedApiError | null = null;
+
+  for (const model of EDUHELP_MODELS) {
+    // 1. Primary: Interactions API
+    try {
+      const interaction = await ai.interactions.create({
+        model,
+        input: params.userPrompt,
+        system_instruction: params.systemInstruction,
+        store: false,
+      });
+      const reply = extractInteractionText(interaction);
+      if (reply) return { reply, model };
+    } catch (err) {
+      const parsed = parseGenAiError(err);
+      lastError = parsed;
+      console.error(`[eduhelp] interactions.create failed for ${model}:`, parsed.status, parsed.reason, parsed.message);
+      if (isFatalAuthOrQuotaError(parsed)) throw parsed;
+    }
+
+    // 2. Fallback: generateContent with systemInstruction (full compatibility for Gemma endpoints)
+    try {
+      const res = await ai.models.generateContent({
+        model,
+        contents: params.userPrompt,
+        config: {
+          systemInstruction: params.systemInstruction,
+          maxOutputTokens: 450,
+        },
+      });
+      const reply = (res?.text || '').trim();
+      if (reply) return { reply, model };
+    } catch (err) {
+      const parsed = parseGenAiError(err);
+      lastError = parsed;
+      console.error(`[eduhelp] generateContent failed for ${model}:`, parsed.status, parsed.reason, parsed.message);
+      if (isFatalAuthOrQuotaError(parsed)) throw parsed;
+
+      // 3. Fallback if a Gemma model rejects developer/system instructions
+      if (/system|developer instruction/i.test(`${parsed.message} ${parsed.rawText}`)) {
+        try {
+          const res = await ai.models.generateContent({
+            model,
+            contents: combinedPrompt,
+            config: {
+              maxOutputTokens: 450,
+            },
+          });
+          const reply = (res?.text || '').trim();
+          if (reply) return { reply, model };
+        } catch (innerErr) {
+          const innerParsed = parseGenAiError(innerErr);
+          lastError = innerParsed;
+          console.error(`[eduhelp] generateContent(plain) failed for ${model}:`, innerParsed.status, innerParsed.reason, innerParsed.message);
+          if (isFatalAuthOrQuotaError(innerParsed)) throw innerParsed;
+        }
+      }
+    }
+  }
+
+  throw lastError || {
+    status: 502,
+    reason: 'EMPTY_RESPONSE',
+    message: 'All Gemma 4 models returned an empty response.',
+    rawText: '',
+  };
 }
 
 export async function handleEduhelpRequest(req: Request): Promise<Response> {
+  if (req.method === 'GET') {
+    const { apiKey, keyVar } = resolveAiKey();
+    return jsonResponse(req, {
+      ok: true,
+      configured: Boolean(apiKey),
+      keySource: keyVar,
+      primaryModel: EDUHELP_MODELS[0],
+      fallbackModels: EDUHELP_MODELS.slice(1),
+    });
+  }
+
   if (req.method !== 'POST') {
     return jsonResponse(req, { error: 'Method not allowed. Use POST.' }, 405);
   }
@@ -133,11 +341,11 @@ export async function handleEduhelpRequest(req: Request): Promise<Response> {
       throw new HttpError(403, 'Join this study circle before asking @Eduhelp.');
     }
 
-    const apiKey = getAiApiKey();
+    const { apiKey, keyVar } = resolveAiKey();
     if (!apiKey) {
       throw new HttpError(
         503,
-        'EduHelp AI is not configured yet. Add your Google AI Studio API key as the AI secret in Vercel.'
+        'EduHelp AI secret is missing on this server. Add your Google AI Studio API key as AI in Vercel Environment Variables and redeploy.'
       );
     }
 
@@ -176,58 +384,58 @@ export async function handleEduhelpRequest(req: Request): Promise<Response> {
     }
     userPromptParts.push(`Question tagged for @Eduhelp:\n${question}`);
 
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
+    try {
+      const result = await generateWithGemma({
+        apiKey,
+        systemInstruction,
+        userPrompt: userPromptParts.join('\n\n'),
+      });
+      return jsonResponse(req, {
+        reply: truncateForChat(result.reply, MAX_REPLY_LEN),
+        model: result.model,
+      });
+    } catch (apiErr) {
+      const parsed = parseGenAiError(apiErr);
+      const combined = `${parsed.reason} ${parsed.message} ${parsed.rawText}`;
 
-    const interaction = await ai.interactions.create({
-      model: EDUHELP_MODEL,
-      input: userPromptParts.join('\n\n'),
-      system_instruction: systemInstruction,
-      generation_config: {
-        thinking_level: 'low',
-      },
-      store: false,
-    });
+      if (parsed.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(combined)) {
+        return jsonResponse(
+          req,
+          { error: `EduHelp AI rate limit reached (${parsed.reason || '429'}). Please wait a moment and try again.` },
+          429
+        );
+      }
+      if (
+        parsed.status === 401 ||
+        parsed.status === 403 ||
+        /API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(combined)
+      ) {
+        return jsonResponse(
+          req,
+          {
+            error: `Google AI Studio rejected the ${keyVar || 'AI'} secret (${parsed.reason || parsed.status}). Verify the key value and make sure there are no extra quotes or spaces, then redeploy.`,
+          },
+          502
+        );
+      }
 
-    const rawReply = extractInteractionText(interaction);
-    if (!rawReply) {
-      throw new HttpError(502, 'EduHelp AI returned an empty answer. Please try rephrasing your question.');
+      return jsonResponse(
+        req,
+        {
+          error: `EduHelp AI failed (${parsed.status}${parsed.reason ? ` ${parsed.reason}` : ''}): ${parsed.message || 'Check Vercel function logs for details.'}`,
+        },
+        502
+      );
     }
-
-    return jsonResponse(req, {
-      reply: truncateForChat(rawReply, MAX_REPLY_LEN),
-      model: EDUHELP_MODEL,
-    });
   } catch (err) {
     if (err instanceof HttpError) {
       return jsonResponse(req, { error: err.message }, err.status);
     }
-
-    const msg = err instanceof Error ? err.message : String(err);
-    const statusMatch = msg.match(/\b(400|401|403|404|429|500|502|503)\b/);
-    const code = statusMatch ? Number(statusMatch[1]) : 502;
-
-    if (code === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg)) {
-      return jsonResponse(
-        req,
-        { error: 'EduHelp AI rate limit reached. Please wait a moment and try again.' },
-        429
-      );
-    }
-    if (code === 401 || code === 403 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)) {
-      return jsonResponse(
-        req,
-        { error: 'EduHelp AI key was rejected by Google AI Studio. Check the AI secret in Vercel.' },
-        502
-      );
-    }
-
-    console.error('[eduhelp] error:', msg);
+    const parsed = parseGenAiError(err);
+    console.error('[eduhelp] unhandled error:', parsed.status, parsed.reason, parsed.message);
     return jsonResponse(
       req,
-      { error: 'EduHelp AI could not generate an answer right now. Please try again.' },
+      { error: parsed.message || 'EduHelp AI could not generate an answer right now.' },
       502
     );
   }

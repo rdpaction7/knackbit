@@ -17,6 +17,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '@/src/lib/firebase';
+import { getSkillSwapConfig, isConfiguredValue } from '@/src/lib/appConfig';
 import { getOrCreateConversation, sendMessage } from '@/src/services/firestoreService';
 import type {
   AvailabilityBooking,
@@ -1027,13 +1028,25 @@ export function parseEduhelpQuestion(text: string): string | null {
   return stripped;
 }
 
+function resolveEduhelpEndpoint(endpointPath: string): string {
+  const cfg = getSkillSwapConfig();
+  if (isConfiguredValue(cfg.renderServerUrl)) {
+    const base = cfg.renderServerUrl.trim().replace(/\/+$/, '');
+    if (/^https?:\/\//i.test(base)) {
+      return `${base}${endpointPath}`;
+    }
+  }
+  return endpointPath;
+}
+
 export async function askEduhelpAi(params: {
   idToken: string;
   groupId: string;
   question: string;
   context: Array<{ senderName: string; text: string }>;
 }): Promise<{ reply: string; model: string }> {
-  const response = await fetch('/api/eduhelp', {
+  const endpoint = resolveEduhelpEndpoint('/api/eduhelp');
+  const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${params.idToken}`,
@@ -1059,7 +1072,7 @@ export async function askEduhelpAi(params: {
     throw new Error(
       typeof data.error === 'string' && data.error.trim()
         ? data.error
-        : 'EduHelp AI could not answer right now.'
+        : `EduHelp AI error (HTTP ${response.status}). Check /api/eduhelp on your deployed site.`
     );
   }
 
