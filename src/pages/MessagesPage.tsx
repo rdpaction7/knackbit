@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
   CalendarClock,
@@ -6,7 +6,9 @@ import {
   Clock,
   FileVideo,
   Flag,
+  Hash,
   Lock,
+  Plus,
   Search,
   Send,
   ShieldCheck,
@@ -24,9 +26,17 @@ import { SkillDemoVerificationModal } from '@/src/components/skills/SkillDemoVer
 import { RateTargetPanel, StarRatingBadge } from '@/src/components/ratings/StarRating';
 import { ScheduledLessonsPanel } from '@/src/components/messages/ScheduledLessonsPanel';
 import {
+  CreateStudyGroupModal,
+  StudyGroupRoom,
+} from '@/src/components/community/StudyGroupRoom';
+import {
   buildRatingSummaryMap,
   makeRatingTargetKey,
 } from '@/src/lib/ratingsAndQuota';
+import {
+  getStudyGroupMembership,
+  listStudyGroups,
+} from '@/src/services/communityService';
 import {
   computeScheduledLessonWindowMs,
   createSafetyReport,
@@ -46,20 +56,40 @@ import type {
   RatingSummary,
   ScheduledVideoLesson,
   SkillDemoVerification,
+  StudyGroup,
   VerifiedMember,
 } from '@/src/types';
 
+type InboxFilter = 'all' | 'direct' | 'groups';
+type ActiveTarget =
+  | { type: 'dm'; id: string }
+  | { type: 'group'; id: string }
+  | null;
+
 interface MessagesPageProps {
   initialConversationId?: string | null;
+  initialStudyGroupId?: string | null;
   onOpenAuth: () => void;
 }
 
-export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPageProps) {
+export function MessagesPage({
+  initialConversationId,
+  initialStudyGroupId,
+  onOpenAuth,
+}: MessagesPageProps) {
   const { user, profile, isDemo, isAdmin, isOwner } = useAuth();
   const { showToast } = useToast();
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(initialConversationId || null);
+  const [studyGroups, setStudyGroups] = useState<StudyGroup[]>([]);
+  const [joinedGroupIds, setJoinedGroupIds] = useState<Set<string>>(new Set());
+  const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all');
+  const [activeTarget, setActiveTarget] = useState<ActiveTarget>(() => {
+    if (initialStudyGroupId) return { type: 'group', id: initialStudyGroupId };
+    if (initialConversationId) return { type: 'dm', id: initialConversationId };
+    return null;
+  });
+
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [scheduledLessons, setScheduledLessons] = useState<ScheduledVideoLesson[]>([]);
   const [badgesMap, setBadgesMap] = useState<Map<string, VerifiedMember>>(new Map());
@@ -71,16 +101,79 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
   const [sending, setSending] = useState(false);
   const [busyInviteId, setBusyInviteId] = useState<string | null>(null);
   const [loadingThreads, setLoadingThreads] = useState(true);
-  const [mobileShowChat, setMobileShowChat] = useState(Boolean(initialConversationId));
+  const [loadingGroups, setLoadingGroups] = useState(true);
+  const [mobileShowChat, setMobileShowChat] = useState(
+    Boolean(initialConversationId || initialStudyGroupId)
+  );
   const [showLessonsPanel, setShowLessonsPanel] = useState(false);
   const [showRatingPanel, setShowRatingPanel] = useState(false);
   const [showDemoModal, setShowDemoModal] = useState(false);
+  const [showCreateGroup, setShowCreateGroup] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
+  const refreshStudyGroups = useCallback(
+    async (preferredGroupId?: string) => {
+      if (!user || isDemo) {
+        setStudyGroups([]);
+        setJoinedGroupIds(new Set());
+        setLoadingGroups(false);
+        return;
+      }
+      setLoadingGroups(true);
+      try {
+        const list = await listStudyGroups(user.uid);
+        setStudyGroups(list);
+
+        const nextJoined = new Set<string>();
+        const toCheck: StudyGroup[] = [];
+        for (const g of list) {
+          if (g.creatorId === user.uid) {
+            nextJoined.add(g.id);
+          } else if (toCheck.length < 30) {
+            toCheck.push(g);
+          }
+        }
+        const results = await Promise.all(
+          toCheck.map(async (g) => {
+            const mem = await getStudyGroupMembership(g.id, user.uid);
+            return mem ? g.id : null;
+          })
+        );
+        for (const id of results) {
+          if (id) nextJoined.add(id);
+        }
+        setJoinedGroupIds(nextJoined);
+
+        if (preferredGroupId) {
+          setActiveTarget({ type: 'group', id: preferredGroupId });
+          setMobileShowChat(true);
+        } else {
+          setActiveTarget((prev) => {
+            if (prev) return prev;
+            if (list.length > 0) return { type: 'group', id: list[0].id };
+            return null;
+          });
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Unable to load study groups.', 'error');
+      } finally {
+        setLoadingGroups(false);
+      }
+    },
+    [user?.uid, isDemo, showToast]
+  );
+
+  useEffect(() => {
+    if (initialStudyGroupId) {
+      setActiveTarget({ type: 'group', id: initialStudyGroupId });
+      setMobileShowChat(true);
+    }
+  }, [initialStudyGroupId]);
+
   useEffect(() => {
     if (initialConversationId) {
-      setSelectedId(initialConversationId);
+      setActiveTarget({ type: 'dm', id: initialConversationId });
       setMobileShowChat(true);
     }
   }, [initialConversationId]);
@@ -88,8 +181,11 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
   useEffect(() => {
     if (!user || isDemo) {
       setConversations([]);
+      setStudyGroups([]);
+      setJoinedGroupIds(new Set());
       setMyVerification(null);
       setLoadingThreads(false);
+      setLoadingGroups(false);
       return;
     }
     setLoadingThreads(true);
@@ -98,9 +194,11 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
       (list) => {
         setConversations(list);
         setLoadingThreads(false);
-        if (!selectedId && list.length > 0) {
-          setSelectedId(list[0].id);
-        }
+        setActiveTarget((prev) => {
+          if (prev) return prev;
+          if (list.length > 0) return { type: 'dm', id: list[0].id };
+          return null;
+        });
       },
       () => setLoadingThreads(false)
     );
@@ -109,6 +207,7 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
       setBadgesMap(badges);
       setRatingSummaries(buildRatingSummaryMap(ratings));
     });
+    void refreshStudyGroups();
 
     return () => {
       unsubConvs();
@@ -116,19 +215,22 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
     };
   }, [user?.uid, isDemo]);
 
+  const activeDmId = activeTarget?.type === 'dm' ? activeTarget.id : null;
+  const activeGroupId = activeTarget?.type === 'group' ? activeTarget.id : null;
+
   useEffect(() => {
-    if (!user || isDemo || !selectedId) {
+    if (!user || isDemo || !activeDmId) {
       setMessages([]);
       setScheduledLessons([]);
       return;
     }
-    const unsubMsgs = subscribeToMessages(selectedId, (list) => {
+    const unsubMsgs = subscribeToMessages(activeDmId, (list) => {
       setMessages(list);
       setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
     });
     const unsubLessons = subscribeToConversationScheduledLessons(
       user.uid,
-      selectedId,
+      activeDmId,
       setScheduledLessons
     );
     setShowRatingPanel(false);
@@ -136,16 +238,36 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
       unsubMsgs();
       unsubLessons();
     };
-  }, [user?.uid, isDemo, selectedId]);
+  }, [user?.uid, isDemo, activeDmId]);
+
+  const handleMembershipChanged = useCallback((groupId: string, joined: boolean) => {
+    setJoinedGroupIds((prev) => {
+      const has = prev.has(groupId);
+      if (has === joined) return prev;
+      const next = new Set(prev);
+      if (joined) next.add(groupId);
+      else next.delete(groupId);
+      return next;
+    });
+  }, []);
+
+  const sortedStudyGroups = useMemo(() => {
+    return [...studyGroups].sort((a, b) => {
+      const aJoined = joinedGroupIds.has(a.id) ? 1 : 0;
+      const bJoined = joinedGroupIds.has(b.id) ? 1 : 0;
+      if (aJoined !== bJoined) return bJoined - aJoined;
+      return 0;
+    });
+  }, [studyGroups, joinedGroupIds]);
 
   if (!user || isDemo) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-16 pb-24 text-center sm:px-6 sm:py-24">
         <h1 className="text-4xl font-semibold tracking-[-0.03em] text-[var(--text-espresso)] sm:text-5xl">
-          Direct Messages
+          Messages &amp; Study Groups
         </h1>
         <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--text-umber)]">
-          Sign in with your SkillSwap account for private, real-time messaging and verified-only scheduled video lessons.
+          Sign in with your SkillSwap account for private direct messages, study group circles, and verified-only scheduled video lessons.
         </p>
         <button
           type="button"
@@ -158,7 +280,10 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
     );
   }
 
-  const activeConv = conversations.find((c) => c.id === selectedId) || null;
+  const activeConv = activeDmId ? conversations.find((c) => c.id === activeDmId) || null : null;
+  const activeGroup = activeGroupId ? studyGroups.find((g) => g.id === activeGroupId) || null : null;
+  const hasActivePane = Boolean(activeConv || activeGroup);
+
   const getOtherInfo = (c: Conversation) => {
     const isA = c.participantA === user.uid;
     return {
@@ -184,10 +309,27 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
     ? ratingSummaries.get(makeRatingTargetKey('user', activeOther.uid)) || null
     : null;
 
+  const q = search.trim().toLowerCase();
   const filteredConvs = conversations.filter((c) => {
+    if (!q) return true;
     const other = getOtherInfo(c);
-    return !search.trim() || other.name.toLowerCase().includes(search.trim().toLowerCase());
+    return (
+      other.name.toLowerCase().includes(q) ||
+      (c.lastMessage || '').toLowerCase().includes(q)
+    );
   });
+  const filteredGroups = sortedStudyGroups.filter((g) => {
+    if (!q) return true;
+    return (
+      g.name.toLowerCase().includes(q) ||
+      g.topic.toLowerCase().includes(q) ||
+      g.description.toLowerCase().includes(q) ||
+      (g.lastMessage || '').toLowerCase().includes(q)
+    );
+  });
+
+  const showDirectSection = inboxFilter === 'all' || inboxFilter === 'direct';
+  const showGroupsSection = inboxFilter === 'all' || inboxFilter === 'groups';
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -243,92 +385,247 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
     }
   };
 
+  const renderDirectList = () =>
+    filteredConvs.map((conv) => {
+      const other = getOtherInfo(conv);
+      const selected = activeTarget?.type === 'dm' && activeTarget.id === conv.id;
+      const badge = resolveMemberBadgeState(badgesMap.get(other.uid));
+      return (
+        <button
+          key={conv.id}
+          type="button"
+          onClick={() => {
+            setActiveTarget({ type: 'dm', id: conv.id });
+            setMobileShowChat(true);
+          }}
+          className={`flex w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+            selected ? 'bg-[var(--lg-surface-subtle)]' : 'hover:bg-[var(--lg-surface-hover)]'
+          }`}
+        >
+          <MemberAvatar
+            name={other.name}
+            seed={other.uid}
+            size={38}
+            interactive={false}
+            className="shrink-0 ring-1 ring-[var(--lg-border)]"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[var(--text-espresso)]">
+              <span className="truncate">{other.name}</span>
+              <MemberNameBadges roleBadge={badge.roleBadge} isVerified={badge.isVerified} />
+            </p>
+            <p className="mt-0.5 truncate text-xs text-[var(--text-umber)]">
+              {conv.lastMessage || 'Start your conversation'}
+            </p>
+          </div>
+        </button>
+      );
+    });
+
+  const renderGroupList = () =>
+    filteredGroups.map((group) => {
+      const selected = activeTarget?.type === 'group' && activeTarget.id === group.id;
+      const isJoined = joinedGroupIds.has(group.id);
+      return (
+        <button
+          key={group.id}
+          type="button"
+          onClick={() => {
+            setActiveTarget({ type: 'group', id: group.id });
+            setMobileShowChat(true);
+          }}
+          className={`flex w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+            selected ? 'bg-[var(--lg-surface-subtle)]' : 'hover:bg-[var(--lg-surface-hover)]'
+          }`}
+        >
+          <span className="inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--brand-mint-ink)]">
+            <Hash className="h-4 w-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-sm font-semibold tracking-[-0.01em] text-[var(--text-espresso)]">
+                {group.name}
+              </span>
+              <span
+                className={`font-mono-tabular shrink-0 text-[11px] ${
+                  isJoined ? 'font-medium text-[var(--brand-mint-ink)]' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {isJoined ? 'Joined' : group.membersCount}
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-xs text-[var(--text-umber)]">
+              {group.lastMessage
+                ? `${group.lastSenderName ? `${group.lastSenderName}: ` : ''}${group.lastMessage}`
+                : `${group.topic} · ${group.description}`}
+            </p>
+          </div>
+        </button>
+      );
+    });
+
+  const filterTabs: Array<{ id: InboxFilter; label: string; count: number }> = [
+    { id: 'all', label: 'All', count: conversations.length + studyGroups.length },
+    { id: 'direct', label: 'Direct', count: conversations.length },
+    { id: 'groups', label: 'Groups', count: studyGroups.length },
+  ];
+
+  const isLoading = loadingThreads && loadingGroups;
+
   return (
     <div className="mx-auto w-full max-w-6xl min-w-0 px-0 sm:px-6 lg:px-8">
-      <div className="grid h-[calc(100dvh-124px)] min-h-[420px] w-full min-w-0 overflow-hidden border-t border-[var(--lg-border)] bg-[var(--lg-surface)] sm:my-4 sm:h-[calc(100dvh-100px)] sm:rounded-2xl sm:border md:grid-cols-12">
+      <div className="grid h-[calc(100dvh-124px)] min-h-[460px] w-full min-w-0 overflow-hidden border-t border-[var(--lg-border)] bg-[var(--lg-surface)] sm:my-4 sm:h-[calc(100dvh-100px)] sm:rounded-2xl sm:border md:grid-cols-12">
         {/* Left Clean Inbox Sidebar */}
         <aside
           className={`${
-            mobileShowChat && activeConv ? 'hidden md:flex' : 'flex'
+            mobileShowChat && hasActivePane ? 'hidden md:flex' : 'flex'
           } h-full min-w-0 flex-col overflow-hidden border-b border-[var(--lg-border)] md:col-span-4 md:border-b-0 md:border-r`}
         >
-          <div className="shrink-0 px-4 pb-3.5 pt-4 sm:px-5">
-            <div className="flex items-baseline justify-between gap-2">
+          <div className="shrink-0 px-4 pt-4 sm:px-5">
+            <div className="flex items-center justify-between gap-2">
               <h1 className="text-xl font-semibold tracking-[-0.03em] text-[var(--text-espresso)] sm:text-2xl">
                 Messages
               </h1>
+              <button
+                type="button"
+                onClick={() => setShowCreateGroup(true)}
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
+              >
+                <Plus className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+                <span>Circle</span>
+              </button>
             </div>
-            <div className="relative mt-3.5">
+            <div className="relative mt-3">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search threads..."
+                placeholder="Search chats or circles..."
                 className="w-full min-w-0 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] py-2 pl-9 pr-4 text-xs text-[var(--text-espresso)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)]"
               />
             </div>
-          </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4">
-            {loadingThreads ? (
-              <div className="p-4 text-xs text-[var(--text-muted)]">Loading conversations...</div>
-            ) : filteredConvs.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[var(--text-umber)]">
-                No conversations yet. Message any creator or mentor from Discover!
-              </div>
-            ) : (
-              filteredConvs.map((conv) => {
-                const other = getOtherInfo(conv);
-                const selected = conv.id === selectedId;
-                const badge = resolveMemberBadgeState(badgesMap.get(other.uid));
+            {/* Clean Underline Tabs */}
+            <nav
+              aria-label="Inbox filter"
+              className="mt-3.5 flex items-center gap-5 border-b border-[var(--lg-border)]"
+            >
+              {filterTabs.map((tab) => {
+                const active = inboxFilter === tab.id;
                 return (
                   <button
-                    key={conv.id}
+                    key={tab.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedId(conv.id);
-                      setMobileShowChat(true);
-                    }}
-                    className={`flex w-full min-w-0 items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors ${
-                      selected
-                        ? 'bg-[var(--lg-surface-subtle)]'
-                        : 'hover:bg-[var(--lg-surface-hover)]'
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => setInboxFilter(tab.id)}
+                    className={`relative shrink-0 whitespace-nowrap pb-2.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'text-[var(--text-espresso)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-espresso)]'
                     }`}
                   >
-                    <MemberAvatar
-                      name={other.name}
-                      seed={other.uid}
-                      size={40}
-                      interactive={false}
-                      className="shrink-0 ring-1 ring-[var(--lg-border)]"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[var(--text-espresso)]">
-                        <span className="truncate">{other.name}</span>
-                        <MemberNameBadges
-                          roleBadge={badge.roleBadge}
-                          isVerified={badge.isVerified}
-                        />
-                      </p>
-                      <p className="mt-0.5 truncate text-xs text-[var(--text-umber)]">
-                        {conv.lastMessage || 'Start your conversation'}
-                      </p>
-                    </div>
+                    <span>{tab.label}</span>
+                    {tab.count > 0 && (
+                      <span className="font-mono-tabular ml-1.5 text-[11px] opacity-75">
+                        {tab.count}
+                      </span>
+                    )}
+                    {active && (
+                      <span
+                        className="absolute inset-x-0 bottom-0 h-[2px] rounded-full"
+                        style={{ backgroundColor: 'var(--brand-mint)' }}
+                      />
+                    )}
                   </button>
                 );
-              })
+              })}
+            </nav>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2.5">
+            {isLoading ? (
+              <div className="p-4 text-xs text-[var(--text-muted)]">Loading inbox...</div>
+            ) : inboxFilter === 'direct' ? (
+              filteredConvs.length === 0 ? (
+                <div className="p-6 text-center text-xs text-[var(--text-umber)]">
+                  No direct messages yet. Message any creator or mentor from Discover!
+                </div>
+              ) : (
+                <div className="space-y-0.5">{renderDirectList()}</div>
+              )
+            ) : inboxFilter === 'groups' ? (
+              filteredGroups.length === 0 ? (
+                <div className="p-6 text-center">
+                  <Hash className="mx-auto h-5 w-5 text-[var(--brand-mint-ink)]" />
+                  <p className="mt-2 text-xs font-medium text-[var(--text-espresso)]">
+                    No study groups found.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateGroup(true)}
+                    className="mt-3 inline-flex min-h-[34px] items-center gap-1 rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Start a circle
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-0.5">{renderGroupList()}</div>
+              )
+            ) : filteredConvs.length === 0 && filteredGroups.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[var(--text-umber)]">
+                No conversations or study groups yet. Start a chat from Discover or create a circle above.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {showDirectSection && filteredConvs.length > 0 && (
+                  <div>
+                    <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                      Direct Messages
+                    </p>
+                    <div className="space-y-0.5">{renderDirectList()}</div>
+                  </div>
+                )}
+
+                {showGroupsSection && filteredGroups.length > 0 && (
+                  <div>
+                    <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                      Study Groups
+                    </p>
+                    <div className="space-y-0.5">{renderGroupList()}</div>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </aside>
 
-        {/* Right Clean Conversation Stream */}
+        {/* Right Clean Conversation / Study Group Stream */}
         <section
           className={`${
-            mobileShowChat && activeConv ? 'flex' : 'hidden md:flex'
+            mobileShowChat && hasActivePane ? 'flex' : 'hidden md:flex'
           } h-full min-w-0 flex-col overflow-hidden md:col-span-8`}
         >
-          {activeConv && activeOther ? (
+          {activeGroup ? (
+            <StudyGroupRoom
+              group={activeGroup}
+              onOpenAuth={onOpenAuth}
+              onBack={() => setMobileShowChat(false)}
+              backButtonClassName="md:hidden"
+              onMembershipChanged={handleMembershipChanged}
+              onGroupUpdated={async (groupId) => {
+                await refreshStudyGroups(groupId);
+              }}
+              onGroupDeleted={async (deletedId) => {
+                setActiveTarget((prev) =>
+                  prev?.type === 'group' && prev.id === deletedId ? null : prev
+                );
+                setMobileShowChat(false);
+                await refreshStudyGroups();
+              }}
+            />
+          ) : activeConv && activeOther ? (
             <>
               <div className="flex shrink-0 flex-col gap-2.5 border-b border-[var(--lg-border)] px-3.5 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
@@ -619,8 +916,8 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
                                 ? 'border border-[#00D68F]/35 bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)]'
                                 : 'border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
                               : mine
-                              ? 'bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)]'
-                              : 'bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
+                                ? 'bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)]'
+                                : 'bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
                           }`}
                         >
                           {isVideoSwap && m.videoUrl ? (
@@ -676,7 +973,7 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
             </>
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-[var(--text-muted)]">
-              Select a conversation to read messages or schedule a verified video lesson.
+              Select a conversation or study group to start chatting.
             </div>
           )}
         </section>
@@ -702,6 +999,14 @@ export function MessagesPage({ initialConversationId, onOpenAuth }: MessagesPage
           onClose={() => setShowLessonsPanel(false)}
         />
       )}
+
+      <CreateStudyGroupModal
+        open={showCreateGroup}
+        onClose={() => setShowCreateGroup(false)}
+        onCreated={async (created) => {
+          await refreshStudyGroups(created.id);
+        }}
+      />
 
       <SkillDemoVerificationModal
         open={showDemoModal}

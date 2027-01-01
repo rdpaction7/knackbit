@@ -184,6 +184,7 @@ function SkillSwapShell() {
   const [featuredCourses, setFeaturedCourses] = useState<Course[]>([]);
   const [initialCourse, setInitialCourse] = useState<Course | null>(null);
   const [initialConversationId, setInitialConversationId] = useState<string | null>(null);
+  const [initialStudyGroupId, setInitialStudyGroupId] = useState<string | null>(null);
   const [broadcasts, setBroadcasts] = useState<{
     header: PlatformBroadcast | null;
     popup: PlatformBroadcast | null;
@@ -361,7 +362,14 @@ function SkillSwapShell() {
   };
 
   const handleOpenConversation = (convId: string) => {
+    setInitialStudyGroupId(null);
     setInitialConversationId(convId);
+    navigateTo('messages');
+  };
+
+  const handleOpenStudyGroup = (groupId: string) => {
+    setInitialConversationId(null);
+    setInitialStudyGroupId(groupId);
     navigateTo('messages');
   };
 
@@ -489,12 +497,14 @@ function SkillSwapShell() {
                   <CommunityPage
                     onOpenAuth={() => setAuthModalOpen(true)}
                     onOpenConversation={handleOpenConversation}
+                    onOpenStudyGroup={handleOpenStudyGroup}
                   />
                 )}
 
                 {activePage === 'messages' && (
                   <MessagesPage
                     initialConversationId={initialConversationId}
+                    initialStudyGroupId={initialStudyGroupId}
                     onOpenAuth={() => setAuthModalOpen(true)}
                   />
                 )}

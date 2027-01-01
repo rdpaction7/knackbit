@@ -12,6 +12,7 @@ export type CommunityTab = 'bounties' | 'challenges' | 'groups';
 interface CommunityPageProps {
   onOpenAuth: () => void;
   onOpenConversation: (convId: string) => void;
+  onOpenStudyGroup?: (groupId: string) => void;
   initialTab?: CommunityTab;
 }
 
@@ -24,6 +25,7 @@ const COMMUNITY_TABS: Array<{ id: CommunityTab; label: string; accent: string }>
 export function CommunityPage({
   onOpenAuth,
   onOpenConversation,
+  onOpenStudyGroup,
   initialTab = 'bounties',
 }: CommunityPageProps) {
   const { user, isDemo } = useAuth();
@@ -115,7 +117,7 @@ export function CommunityPage({
           <ChallengesPanel onOpenAuth={onOpenAuth} />
         )}
         {activeTab === 'groups' && (
-          <StudyGroupsPanel onOpenAuth={onOpenAuth} />
+          <StudyGroupsPanel onOpenAuth={onOpenAuth} onOpenInMessages={onOpenStudyGroup} />
         )}
       </div>
 
