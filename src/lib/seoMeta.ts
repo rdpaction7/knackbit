@@ -128,14 +128,14 @@ export const PAGE_SEO_CONFIG: Record<AppPage, PageSeoMeta> = {
     page: 'community',
     path: '/community',
     canonicalUrl: `${SITE_ORIGIN}/community`,
-    title: 'Community — Bounties, Challenges & Study Groups | SkillSwap',
+    title: 'Community — Bounties & Weekly Challenges | SkillSwap',
     description:
-      'Post skill bounties, enter weekly community challenges, join live topic study groups, and book mentor office hours on SkillSwap.',
+      'Post skill bounties, enter weekly community challenges, and book mentor office hours on SkillSwap.',
     robots: INDEX_ROBOTS,
     indexable: true,
     ogType: 'website',
     ogImage: OG_IMAGE_URL,
-    ogImageAlt: 'SkillSwap Community hub featuring bounties, weekly challenges, and study groups',
+    ogImageAlt: 'SkillSwap Community hub featuring skill bounties and weekly challenges',
     breadcrumbName: 'Community',
   },
   privacy: {

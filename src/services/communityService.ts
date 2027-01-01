@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   onSnapshot,
   orderBy,
@@ -31,8 +32,10 @@ import type {
   MentorAvailability,
   SkillBounty,
   StudyGroup,
+  StudyGroupInvite,
   StudyGroupMember,
   StudyGroupMessage,
+  UserStudyGroupRef,
   Wallet,
 } from '@/src/types';
 
@@ -785,29 +788,97 @@ export async function updateBookingStatus(
 }
 
 // =============================================================================
-// 4. STUDY GROUPS & TOPIC CIRCLES (Real-time Chat via Firestore onSnapshot)
+// 4. INVITE-ONLY STUDY GROUPS & TOPIC CIRCLES (Real-time Chat via onSnapshot)
 // =============================================================================
 
-export async function listStudyGroups(viewerUid?: string): Promise<StudyGroup[]> {
-  const firestore = requireDb();
-  try {
-    const snap = await getDocs(
-      query(collection(firestore, 'studyGroups'), where('active', '==', true), limit(80))
-    );
-    const map = new Map<string, StudyGroup>();
-    snap.docs.forEach((d) => map.set(d.id, d.data() as StudyGroup));
-    if (viewerUid) {
-      try {
-        const ownSnap = await getDocs(
-          query(collection(firestore, 'studyGroups'), where('creatorId', '==', viewerUid), limit(20))
-        );
-        ownSnap.docs.forEach((d) => map.set(d.id, d.data() as StudyGroup));
-      } catch {
-        // ignore optional creator lookup
-      }
+const INVITE_CODE_RE = /^[a-zA-Z0-9_\-]{12,64}$/;
+
+export function generateInviteCode(): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const length = 22;
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(length);
+    crypto.getRandomValues(bytes);
+    let out = '';
+    for (let i = 0; i < length; i++) {
+      out += alphabet[bytes[i] % alphabet.length];
     }
+    return out;
+  }
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
+export function buildStudyGroupInviteUrl(inviteCode: string): string {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://skillswap.is-a.dev';
+  return `${origin}/messages?invite=${encodeURIComponent(inviteCode)}`;
+}
+
+export function extractInviteCode(input: string): string | null {
+  const raw = (input || '').trim();
+  if (!raw) return null;
+  if (INVITE_CODE_RE.test(raw)) return raw;
+  try {
+    const parsed = new URL(raw);
+    const param = parsed.searchParams.get('invite')?.trim() || '';
+    if (INVITE_CODE_RE.test(param)) return param;
+  } catch {
+    const match = raw.match(/[?&]invite=([a-zA-Z0-9_\-]{12,64})/);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+export async function listStudyGroups(viewerUid: string): Promise<StudyGroup[]> {
+  const firestore = requireDb();
+  if (!viewerUid) return [];
+  try {
+    const [refSnap, ownSnap] = await Promise.all([
+      getDocs(query(collection(firestore, 'users', viewerUid, 'studyGroups'), limit(60))).catch(
+        () => null
+      ),
+      getDocs(
+        query(collection(firestore, 'studyGroups'), where('creatorId', '==', viewerUid), limit(40))
+      ).catch(() => null),
+    ]);
+
+    const map = new Map<string, StudyGroup>();
+    ownSnap?.docs.forEach((d) => map.set(d.id, d.data() as StudyGroup));
+
+    const missingIds: string[] = [];
+    refSnap?.docs.forEach((d) => {
+      const refData = d.data() as UserStudyGroupRef;
+      const gid = refData.groupId || d.id;
+      if (gid && !map.has(gid)) {
+        missingIds.push(gid);
+      }
+    });
+
+    if (missingIds.length > 0) {
+      const fetched = await Promise.all(
+        missingIds.map(async (gid) => {
+          try {
+            const snap = await getDoc(doc(firestore, 'studyGroups', gid));
+            return snap.exists() ? (snap.data() as StudyGroup) : null;
+          } catch {
+            return null;
+          }
+        })
+      );
+      fetched.forEach((g) => {
+        if (g) map.set(g.id, g);
+      });
+    }
+
     return Array.from(map.values()).sort(
-      (a, b) => toMillis(b.updatedAt) - toMillis(a.updatedAt) || (b.membersCount || 0) - (a.membersCount || 0)
+      (a, b) =>
+        toMillis(b.updatedAt) - toMillis(a.updatedAt) || (b.membersCount || 0) - (a.membersCount || 0)
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'studyGroups');
@@ -831,8 +902,12 @@ export async function createStudyGroup(params: {
 
   const id = makeId('grp');
   const slug = slugify(name);
+  const inviteCode = generateInviteCode();
+  const cleanCreatorName = clamp(params.creatorName, 80) || 'Member';
   const groupRef = doc(firestore, 'studyGroups', id);
   const memberRef = doc(firestore, 'studyGroups', id, 'members', params.creatorId);
+  const userGroupRef = doc(firestore, 'users', params.creatorId, 'studyGroups', id);
+  const inviteRef = doc(firestore, 'studyGroupInvites', inviteCode);
 
   try {
     const batch = writeBatch(firestore);
@@ -843,11 +918,12 @@ export async function createStudyGroup(params: {
       topic,
       description,
       creatorId: params.creatorId,
-      creatorName: clamp(params.creatorName, 80) || 'Member',
+      creatorName: cleanCreatorName,
       membersCount: 1,
       messagesCount: 0,
       lastMessage: '',
       lastSenderName: '',
+      inviteCode,
       active: true,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -855,16 +931,86 @@ export async function createStudyGroup(params: {
     batch.set(memberRef, {
       userId: params.creatorId,
       groupId: id,
-      displayName: clamp(params.creatorName, 80) || 'Member',
+      displayName: cleanCreatorName,
       avatarUrl: clamp(params.creatorAvatarUrl || '', 500),
       role: 'owner',
       joinedAt: serverTimestamp(),
+    });
+    batch.set(userGroupRef, {
+      groupId: id,
+      role: 'owner',
+      joinedAt: serverTimestamp(),
+    });
+    batch.set(inviteRef, {
+      inviteCode,
+      groupId: id,
+      groupName: name,
+      topic,
+      description,
+      creatorId: params.creatorId,
+      creatorName: cleanCreatorName,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
     await batch.commit();
     const snap = await getDoc(groupRef);
     return snap.data() as StudyGroup;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `studyGroups/${id}`);
+  }
+}
+
+export async function getStudyGroupInvite(inviteCode: string): Promise<StudyGroupInvite | null> {
+  const firestore = requireDb();
+  const clean = extractInviteCode(inviteCode);
+  if (!clean) return null;
+  try {
+    const snap = await getDoc(doc(firestore, 'studyGroupInvites', clean));
+    return snap.exists() ? (snap.data() as StudyGroupInvite) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function rotateStudyGroupInvite(group: StudyGroup): Promise<string> {
+  const firestore = requireDb();
+  const newCode = generateInviteCode();
+  const groupRef = doc(firestore, 'studyGroups', group.id);
+  const newInviteRef = doc(firestore, 'studyGroupInvites', newCode);
+
+  try {
+    const batch = writeBatch(firestore);
+    if (group.inviteCode && INVITE_CODE_RE.test(group.inviteCode)) {
+      const oldInviteRef = doc(firestore, 'studyGroupInvites', group.inviteCode);
+      const oldSnap = await getDoc(oldInviteRef).catch(() => null);
+      if (oldSnap?.exists()) {
+        batch.update(oldInviteRef, {
+          active: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    batch.set(newInviteRef, {
+      inviteCode: newCode,
+      groupId: group.id,
+      groupName: clamp(group.name, 80),
+      topic: clamp(group.topic, 60) || 'General',
+      description: clamp(group.description, 400),
+      creatorId: group.creatorId,
+      creatorName: clamp(group.creatorName, 80) || 'Member',
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(groupRef, {
+      inviteCode: newCode,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return newCode;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `studyGroups/${group.id}`);
   }
 }
 
@@ -893,37 +1039,60 @@ export async function listStudyGroupMembers(groupId: string): Promise<StudyGroup
   }
 }
 
-export async function joinStudyGroup(params: {
-  groupId: string;
+export async function joinStudyGroupViaInvite(params: {
+  invite: StudyGroupInvite;
   userId: string;
   displayName: string;
   avatarUrl?: string;
-}): Promise<void> {
+}): Promise<string> {
   const firestore = requireDb();
-  const groupRef = doc(firestore, 'studyGroups', params.groupId);
-  const memberRef = doc(firestore, 'studyGroups', params.groupId, 'members', params.userId);
+  if (!params.invite.active) {
+    throw new Error('This invite link has been revoked or expired.');
+  }
+  const groupId = params.invite.groupId;
+  const existingMem = await getStudyGroupMembership(groupId, params.userId);
+  if (existingMem) {
+    // Ensure user index doc exists even if joined earlier
+    const userGroupRef = doc(firestore, 'users', params.userId, 'studyGroups', groupId);
+    const idxSnap = await getDoc(userGroupRef).catch(() => null);
+    if (!idxSnap?.exists()) {
+      await setDoc(userGroupRef, {
+        groupId,
+        role: existingMem.role,
+        joinedAt: serverTimestamp(),
+      }).catch(() => undefined);
+    }
+    return groupId;
+  }
+
+  const groupRef = doc(firestore, 'studyGroups', groupId);
+  const memberRef = doc(firestore, 'studyGroups', groupId, 'members', params.userId);
+  const userGroupRef = doc(firestore, 'users', params.userId, 'studyGroups', groupId);
 
   try {
-    await runTransaction(firestore, async (tx) => {
-      const [gSnap, mSnap] = await Promise.all([tx.get(groupRef), tx.get(memberRef)]);
-      if (!gSnap.exists()) throw new Error('Study group not found.');
-      if (mSnap.exists()) return;
-      const group = gSnap.data() as StudyGroup;
-      tx.set(memberRef, {
-        userId: params.userId,
-        groupId: params.groupId,
-        displayName: clamp(params.displayName, 80) || 'Member',
-        avatarUrl: clamp(params.avatarUrl || '', 500),
-        role: 'member',
-        joinedAt: serverTimestamp(),
-      });
-      tx.update(groupRef, {
-        membersCount: (group.membersCount || 0) + 1,
-        updatedAt: serverTimestamp(),
-      });
+    const batch = writeBatch(firestore);
+    batch.set(memberRef, {
+      userId: params.userId,
+      groupId,
+      displayName: clamp(params.displayName, 80) || 'Member',
+      avatarUrl: clamp(params.avatarUrl || '', 500),
+      role: 'member',
+      inviteCode: params.invite.inviteCode,
+      joinedAt: serverTimestamp(),
     });
+    batch.set(userGroupRef, {
+      groupId,
+      role: 'member',
+      joinedAt: serverTimestamp(),
+    });
+    batch.update(groupRef, {
+      membersCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return groupId;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `studyGroups/${params.groupId}/members/${params.userId}`);
+    handleFirestoreError(error, OperationType.WRITE, `studyGroups/${groupId}/members/${params.userId}`);
   }
 }
 
@@ -931,18 +1100,17 @@ export async function leaveStudyGroup(groupId: string, userId: string): Promise<
   const firestore = requireDb();
   const groupRef = doc(firestore, 'studyGroups', groupId);
   const memberRef = doc(firestore, 'studyGroups', groupId, 'members', userId);
+  const userGroupRef = doc(firestore, 'users', userId, 'studyGroups', groupId);
 
   try {
-    await runTransaction(firestore, async (tx) => {
-      const [gSnap, mSnap] = await Promise.all([tx.get(groupRef), tx.get(memberRef)]);
-      if (!gSnap.exists() || !mSnap.exists()) return;
-      const group = gSnap.data() as StudyGroup;
-      tx.delete(memberRef);
-      tx.update(groupRef, {
-        membersCount: Math.max(0, (group.membersCount || 1) - 1),
-        updatedAt: serverTimestamp(),
-      });
+    const batch = writeBatch(firestore);
+    batch.delete(memberRef);
+    batch.delete(userGroupRef);
+    batch.update(groupRef, {
+      membersCount: increment(-1),
+      updatedAt: serverTimestamp(),
     });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `studyGroups/${groupId}/members/${userId}`);
   }
@@ -1086,11 +1254,17 @@ export async function askEduhelpAi(params: {
   };
 }
 
-export async function deleteStudyGroup(groupId: string): Promise<void> {
+export async function deleteStudyGroup(group: StudyGroup): Promise<void> {
   const firestore = requireDb();
   try {
-    await deleteDoc(doc(firestore, 'studyGroups', groupId));
+    await deleteDoc(doc(firestore, 'studyGroups', group.id));
+    await Promise.allSettled([
+      group.inviteCode
+        ? deleteDoc(doc(firestore, 'studyGroupInvites', group.inviteCode))
+        : Promise.resolve(),
+      deleteDoc(doc(firestore, 'users', group.creatorId, 'studyGroups', group.id)),
+    ]);
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `studyGroups/${groupId}`);
+    handleFirestoreError(error, OperationType.DELETE, `studyGroups/${group.id}`);
   }
 }

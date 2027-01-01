@@ -1386,6 +1386,10 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 12 && code.size() <= 64 && code.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidStudyGroup(data) {
       return data.keys().hasAll([
           'id', 'slug', 'name', 'topic', 'description', 'creatorId', 'creatorName',
@@ -1395,7 +1399,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'slug', 'name', 'topic', 'description', 'creatorId', 'creatorName',
           'membersCount', 'messagesCount', 'lastMessage', 'lastSenderName',
-          'active', 'createdAt', 'updatedAt'
+          'inviteCode', 'active', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 60 && data.slug.matches('^[a-z0-9\\-]+$') &&
@@ -1408,19 +1412,50 @@ service cloud.firestore {
         data.messagesCount is int && data.messagesCount >= 0 && data.messagesCount <= 1000000 &&
         data.lastMessage is string && data.lastMessage.size() <= 240 &&
         data.lastSenderName is string && data.lastSenderName.size() <= 80 &&
+        (!('inviteCode' in data.keys()) || isValidInviteCode(data.inviteCode)) &&
         data.active is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
+    function isValidStudyGroupInvite(data) {
+      return data.keys().hasAll([
+          'inviteCode', 'groupId', 'groupName', 'topic', 'description',
+          'creatorId', 'creatorName', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'inviteCode', 'groupId', 'groupName', 'topic', 'description',
+          'creatorId', 'creatorName', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidInviteCode(data.inviteCode) &&
+        isValidId(data.groupId) &&
+        data.groupName is string && data.groupName.size() >= 3 && data.groupName.size() <= 80 &&
+        data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 60 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 400 &&
+        isValidId(data.creatorId) &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserStudyGroupRef(data) {
+      return data.keys().hasAll(['groupId', 'role', 'joinedAt']) &&
+        data.keys().hasOnly(['groupId', 'role', 'joinedAt']) &&
+        isValidId(data.groupId) &&
+        data.role in ['owner', 'member'] &&
+        data.joinedAt is timestamp;
+    }
+
     function isValidStudyGroupMember(data) {
       return data.keys().hasAll(['userId', 'groupId', 'displayName', 'avatarUrl', 'role', 'joinedAt']) &&
-        data.keys().hasOnly(['userId', 'groupId', 'displayName', 'avatarUrl', 'role', 'joinedAt']) &&
+        data.keys().hasOnly(['userId', 'groupId', 'displayName', 'avatarUrl', 'role', 'inviteCode', 'joinedAt']) &&
         isValidId(data.userId) &&
         isValidId(data.groupId) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         data.avatarUrl is string && data.avatarUrl.size() <= 500 &&
         data.role in ['owner', 'member'] &&
+        (!('inviteCode' in data.keys()) || isValidInviteCode(data.inviteCode)) &&
         data.joinedAt is timestamp;
     }
 
@@ -1487,6 +1522,25 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(userId) && isOwnerRank();
+
+      match /studyGroups/{groupId} {
+        allow get: if isValidId(userId) && isValidId(groupId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) &&
+          isValidId(groupId) &&
+          isOwner(userId) &&
+          isNotSuspended() &&
+          isValidUserStudyGroupRef(incoming()) &&
+          incoming().groupId == groupId &&
+          incoming().joinedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(userId)) &&
+          (
+            incoming().role == 'member' ||
+            getAfter(/databases/$(database)/documents/studyGroups/$(groupId)).data.creatorId == userId
+          );
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(groupId) && (isOwner(userId) || isAdmin());
+      }
     }
 
     match /publicProfiles/{userId} {
@@ -3437,18 +3491,52 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // Study Groups & Topic Circles (Master Gate on Members + Live Chat)
+    // Invite-Only Study Groups & Topic Circles (Master Gate on Invite + Members)
     // -------------------------------------------------------------------------
-    match /studyGroups/{groupId} {
-      allow get: if isValidId(groupId) && (
-        resource == null ||
-        existing().active == true ||
-        isOwner(existing().creatorId) ||
-        isAdmin()
+    match /studyGroupInvites/{inviteCode} {
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+      allow list: if isAdmin();
+      allow create: if isValidInviteCode(inviteCode) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidStudyGroupInvite(incoming()) &&
+        incoming().inviteCode == inviteCode &&
+        incoming().creatorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        getAfter(/databases/$(database)/documents/studyGroups/$(incoming().groupId)).data.creatorId == request.auth.uid;
+      allow update: if isValidInviteCode(inviteCode) &&
+        isSignedIn() &&
+        isValidStudyGroupInvite(incoming()) &&
+        incoming().inviteCode == existing().inviteCode &&
+        incoming().groupId == existing().groupId &&
+        incoming().creatorId == existing().creatorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(existing().creatorId) &&
+            isNotSuspended() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'groupName', 'topic', 'description', 'active', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidInviteCode(inviteCode) && (
+        isOwner(existing().creatorId) || isAdmin()
       );
-      allow list: if isAdmin() ||
-        resource.data.active == true ||
-        (isSignedIn() && resource.data.creatorId == request.auth.uid);
+    }
+
+    match /studyGroups/{groupId} {
+      allow get: if isValidId(groupId) && isSignedIn() && (
+        resource == null ||
+        isAdmin() ||
+        isOwner(existing().creatorId) ||
+        exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && resource.data.creatorId == request.auth.uid
+      );
       allow create: if isValidId(groupId) &&
         isSignedIn() &&
         isNotSuspended() &&
@@ -3475,7 +3563,7 @@ service cloud.firestore {
             incoming().membersCount == existing().membersCount &&
             incoming().messagesCount == existing().messagesCount &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'topic', 'description', 'active', 'updatedAt'
+              'name', 'topic', 'description', 'inviteCode', 'active', 'updatedAt'
             ])
           ) ||
           (
@@ -3512,9 +3600,13 @@ service cloud.firestore {
         allow get: if isValidId(groupId) && isValidId(memberId) && isSignedIn() && (
           resource == null ||
           memberId == request.auth.uid ||
-          exists(/databases/$(database)/documents/studyGroups/$(groupId))
+          isAdmin() ||
+          exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
         );
-        allow list: if isSignedIn() && exists(/databases/$(database)/documents/studyGroups/$(groupId));
+        allow list: if isSignedIn() && (
+          isAdmin() ||
+          exists(/databases/$(database)/documents/studyGroups/$(groupId)/members/$(request.auth.uid))
+        );
         allow create: if isValidId(groupId) &&
           isValidId(memberId) &&
           isSignedIn() &&
@@ -3526,8 +3618,17 @@ service cloud.firestore {
           incoming().joinedAt == request.time &&
           existsAfter(/databases/$(database)/documents/studyGroups/$(groupId)) &&
           (
-            incoming().role == 'member' ||
-            getAfter(/databases/$(database)/documents/studyGroups/$(groupId)).data.creatorId == request.auth.uid
+            (
+              incoming().role == 'owner' &&
+              getAfter(/databases/$(database)/documents/studyGroups/$(groupId)).data.creatorId == request.auth.uid
+            ) ||
+            (
+              incoming().role == 'member' &&
+              'inviteCode' in incoming().keys() &&
+              exists(/databases/$(database)/documents/studyGroupInvites/$(incoming().inviteCode)) &&
+              get(/databases/$(database)/documents/studyGroupInvites/$(incoming().inviteCode)).data.groupId == groupId &&
+              get(/databases/$(database)/documents/studyGroupInvites/$(incoming().inviteCode)).data.active == true
+            )
           );
         allow update: if false;
         allow delete: if isValidId(groupId) && isValidId(memberId) && (

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Ban,
   CalendarClock,
@@ -7,6 +7,7 @@ import {
   FileVideo,
   Flag,
   Hash,
+  Link2,
   Lock,
   Plus,
   Search,
@@ -27,6 +28,7 @@ import { RateTargetPanel, StarRatingBadge } from '@/src/components/ratings/StarR
 import { ScheduledLessonsPanel } from '@/src/components/messages/ScheduledLessonsPanel';
 import {
   CreateStudyGroupModal,
+  JoinViaInviteModal,
   StudyGroupRoom,
 } from '@/src/components/community/StudyGroupRoom';
 import {
@@ -34,7 +36,8 @@ import {
   makeRatingTargetKey,
 } from '@/src/lib/ratingsAndQuota';
 import {
-  getStudyGroupMembership,
+  getStudyGroupInvite,
+  joinStudyGroupViaInvite,
   listStudyGroups,
 } from '@/src/services/communityService';
 import {
@@ -57,6 +60,7 @@ import type {
   ScheduledVideoLesson,
   SkillDemoVerification,
   StudyGroup,
+  StudyGroupInvite,
   VerifiedMember,
 } from '@/src/types';
 
@@ -64,17 +68,20 @@ type InboxFilter = 'all' | 'direct' | 'groups';
 type ActiveTarget =
   | { type: 'dm'; id: string }
   | { type: 'group'; id: string }
+  | { type: 'invite'; code: string }
   | null;
 
 interface MessagesPageProps {
   initialConversationId?: string | null;
-  initialStudyGroupId?: string | null;
+  initialInviteCode?: string | null;
+  onClearInviteCode?: () => void;
   onOpenAuth: () => void;
 }
 
 export function MessagesPage({
   initialConversationId,
-  initialStudyGroupId,
+  initialInviteCode,
+  onClearInviteCode,
   onOpenAuth,
 }: MessagesPageProps) {
   const { user, profile, isDemo, isAdmin, isOwner } = useAuth();
@@ -82,13 +89,17 @@ export function MessagesPage({
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [studyGroups, setStudyGroups] = useState<StudyGroup[]>([]);
-  const [joinedGroupIds, setJoinedGroupIds] = useState<Set<string>>(new Set());
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all');
   const [activeTarget, setActiveTarget] = useState<ActiveTarget>(() => {
-    if (initialStudyGroupId) return { type: 'group', id: initialStudyGroupId };
+    if (initialInviteCode) return { type: 'invite', code: initialInviteCode };
     if (initialConversationId) return { type: 'dm', id: initialConversationId };
     return null;
   });
+
+  const [invitePreview, setInvitePreview] = useState<StudyGroupInvite | null>(null);
+  const [inviteLoading, setInviteLoading] = useState(false);
+  const [inviteError, setInviteError] = useState('');
+  const [joiningInvite, setJoiningInvite] = useState(false);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [scheduledLessons, setScheduledLessons] = useState<ScheduledVideoLesson[]>([]);
@@ -103,20 +114,33 @@ export function MessagesPage({
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [loadingGroups, setLoadingGroups] = useState(true);
   const [mobileShowChat, setMobileShowChat] = useState(
-    Boolean(initialConversationId || initialStudyGroupId)
+    Boolean(initialConversationId || initialInviteCode)
   );
   const [showLessonsPanel, setShowLessonsPanel] = useState(false);
   const [showRatingPanel, setShowRatingPanel] = useState(false);
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [showCreateGroup, setShowCreateGroup] = useState(false);
+  const [showJoinModal, setShowJoinModal] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const clearInviteUrlParam = useCallback(() => {
+    onClearInviteCode?.();
+    if (typeof window !== 'undefined' && window.location.search.includes('invite=')) {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('invite');
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+      } catch {
+        // ignore restricted history environments
+      }
+    }
+  }, [onClearInviteCode]);
 
   const refreshStudyGroups = useCallback(
     async (preferredGroupId?: string) => {
       if (!user || isDemo) {
         setStudyGroups([]);
-        setJoinedGroupIds(new Set());
         setLoadingGroups(false);
         return;
       }
@@ -124,26 +148,6 @@ export function MessagesPage({
       try {
         const list = await listStudyGroups(user.uid);
         setStudyGroups(list);
-
-        const nextJoined = new Set<string>();
-        const toCheck: StudyGroup[] = [];
-        for (const g of list) {
-          if (g.creatorId === user.uid) {
-            nextJoined.add(g.id);
-          } else if (toCheck.length < 30) {
-            toCheck.push(g);
-          }
-        }
-        const results = await Promise.all(
-          toCheck.map(async (g) => {
-            const mem = await getStudyGroupMembership(g.id, user.uid);
-            return mem ? g.id : null;
-          })
-        );
-        for (const id of results) {
-          if (id) nextJoined.add(id);
-        }
-        setJoinedGroupIds(nextJoined);
 
         if (preferredGroupId) {
           setActiveTarget({ type: 'group', id: preferredGroupId });
@@ -165,11 +169,11 @@ export function MessagesPage({
   );
 
   useEffect(() => {
-    if (initialStudyGroupId) {
-      setActiveTarget({ type: 'group', id: initialStudyGroupId });
+    if (initialInviteCode) {
+      setActiveTarget({ type: 'invite', code: initialInviteCode });
       setMobileShowChat(true);
     }
-  }, [initialStudyGroupId]);
+  }, [initialInviteCode]);
 
   useEffect(() => {
     if (initialConversationId) {
@@ -182,7 +186,6 @@ export function MessagesPage({
     if (!user || isDemo) {
       setConversations([]);
       setStudyGroups([]);
-      setJoinedGroupIds(new Set());
       setMyVerification(null);
       setLoadingThreads(false);
       setLoadingGroups(false);
@@ -215,6 +218,51 @@ export function MessagesPage({
     };
   }, [user?.uid, isDemo]);
 
+  // Load invite preview whenever activeTarget is an invite code
+  const activeInviteCode = activeTarget?.type === 'invite' ? activeTarget.code : null;
+  useEffect(() => {
+    if (!user || isDemo || !activeInviteCode) {
+      setInvitePreview(null);
+      setInviteError('');
+      setInviteLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setInviteLoading(true);
+    setInviteError('');
+    setInvitePreview(null);
+
+    void (async () => {
+      const invite = await getStudyGroupInvite(activeInviteCode);
+      if (cancelled) return;
+      if (!invite || !invite.active) {
+        setInviteError(
+          invite && !invite.active
+            ? 'This invite link has been reset or revoked by the circle owner.'
+            : 'This invite link is invalid or the circle no longer exists.'
+        );
+        setInviteLoading(false);
+        return;
+      }
+
+      const alreadyMember = studyGroups.some((g) => g.id === invite.groupId);
+      if (alreadyMember) {
+        setInviteLoading(false);
+        clearInviteUrlParam();
+        setActiveTarget({ type: 'group', id: invite.groupId });
+        setMobileShowChat(true);
+        return;
+      }
+
+      setInvitePreview(invite);
+      setInviteLoading(false);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, isDemo, activeInviteCode, studyGroups, clearInviteUrlParam]);
+
   const activeDmId = activeTarget?.type === 'dm' ? activeTarget.id : null;
   const activeGroupId = activeTarget?.type === 'group' ? activeTarget.id : null;
 
@@ -240,25 +288,26 @@ export function MessagesPage({
     };
   }, [user?.uid, isDemo, activeDmId]);
 
-  const handleMembershipChanged = useCallback((groupId: string, joined: boolean) => {
-    setJoinedGroupIds((prev) => {
-      const has = prev.has(groupId);
-      if (has === joined) return prev;
-      const next = new Set(prev);
-      if (joined) next.add(groupId);
-      else next.delete(groupId);
-      return next;
-    });
-  }, []);
-
-  const sortedStudyGroups = useMemo(() => {
-    return [...studyGroups].sort((a, b) => {
-      const aJoined = joinedGroupIds.has(a.id) ? 1 : 0;
-      const bJoined = joinedGroupIds.has(b.id) ? 1 : 0;
-      if (aJoined !== bJoined) return bJoined - aJoined;
-      return 0;
-    });
-  }, [studyGroups, joinedGroupIds]);
+  const handleAcceptInvite = async () => {
+    if (!user || isDemo || !invitePreview) return;
+    setJoiningInvite(true);
+    try {
+      const joinedGroupId = await joinStudyGroupViaInvite({
+        invite: invitePreview,
+        userId: user.uid,
+        displayName: profile?.displayName || user.displayName || 'Member',
+        avatarUrl: profile?.avatarUrl || '',
+      });
+      clearInviteUrlParam();
+      setInvitePreview(null);
+      await refreshStudyGroups(joinedGroupId);
+      showToast(`Joined #${invitePreview.groupName}.`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to join this circle.', 'error');
+    } finally {
+      setJoiningInvite(false);
+    }
+  };
 
   if (!user || isDemo) {
     return (
@@ -267,14 +316,16 @@ export function MessagesPage({
           Messages &amp; Study Groups
         </h1>
         <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--text-umber)]">
-          Sign in with your SkillSwap account for private direct messages, study group circles, and verified-only scheduled video lessons.
+          {initialInviteCode
+            ? 'You received an invite to a private study group circle. Sign in to accept the invite and join the conversation.'
+            : 'Sign in with your SkillSwap account for private direct messages, invite-only study groups, and verified-only scheduled video lessons.'}
         </p>
         <button
           type="button"
           onClick={onOpenAuth}
           className="mt-7 rounded-full bg-[var(--lg-cta-bg)] px-7 py-2.5 text-sm font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)]"
         >
-          Sign In to Open Messages
+          {initialInviteCode ? 'Sign In to Accept Invite' : 'Sign In to Open Messages'}
         </button>
       </div>
     );
@@ -282,7 +333,8 @@ export function MessagesPage({
 
   const activeConv = activeDmId ? conversations.find((c) => c.id === activeDmId) || null : null;
   const activeGroup = activeGroupId ? studyGroups.find((g) => g.id === activeGroupId) || null : null;
-  const hasActivePane = Boolean(activeConv || activeGroup);
+  const showingInvite = activeTarget?.type === 'invite';
+  const hasActivePane = Boolean(activeConv || activeGroup || showingInvite);
 
   const getOtherInfo = (c: Conversation) => {
     const isA = c.participantA === user.uid;
@@ -318,7 +370,7 @@ export function MessagesPage({
       (c.lastMessage || '').toLowerCase().includes(q)
     );
   });
-  const filteredGroups = sortedStudyGroups.filter((g) => {
+  const filteredGroups = studyGroups.filter((g) => {
     if (!q) return true;
     return (
       g.name.toLowerCase().includes(q) ||
@@ -425,7 +477,6 @@ export function MessagesPage({
   const renderGroupList = () =>
     filteredGroups.map((group) => {
       const selected = activeTarget?.type === 'group' && activeTarget.id === group.id;
-      const isJoined = joinedGroupIds.has(group.id);
       return (
         <button
           key={group.id}
@@ -443,15 +494,12 @@ export function MessagesPage({
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-sm font-semibold tracking-[-0.01em] text-[var(--text-espresso)]">
-                {group.name}
+              <span className="flex min-w-0 items-center gap-1 text-sm font-semibold tracking-[-0.01em] text-[var(--text-espresso)]">
+                <span className="truncate">{group.name}</span>
+                <Lock className="h-2.5 w-2.5 shrink-0 text-[var(--text-muted)]" />
               </span>
-              <span
-                className={`font-mono-tabular shrink-0 text-[11px] ${
-                  isJoined ? 'font-medium text-[var(--brand-mint-ink)]' : 'text-[var(--text-muted)]'
-                }`}
-              >
-                {isJoined ? 'Joined' : group.membersCount}
+              <span className="font-mono-tabular shrink-0 text-[11px] text-[var(--text-muted)]">
+                {group.membersCount}
               </span>
             </div>
             <p className="mt-0.5 truncate text-xs text-[var(--text-umber)]">
@@ -486,14 +534,25 @@ export function MessagesPage({
               <h1 className="text-xl font-semibold tracking-[-0.03em] text-[var(--text-espresso)] sm:text-2xl">
                 Messages
               </h1>
-              <button
-                type="button"
-                onClick={() => setShowCreateGroup(true)}
-                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
-              >
-                <Plus className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
-                <span>Circle</span>
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  title="Join circle with invite link"
+                  aria-label="Join circle with invite link"
+                  onClick={() => setShowJoinModal(true)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
+                >
+                  <Link2 className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateGroup(true)}
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
+                >
+                  <Plus className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+                  <span>Circle</span>
+                </button>
+              </div>
             </div>
             <div className="relative mt-3">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
@@ -501,7 +560,7 @@ export function MessagesPage({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search chats or circles..."
+                placeholder="Search chats or your circles..."
                 className="w-full min-w-0 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] py-2 pl-9 pr-4 text-xs text-[var(--text-espresso)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)]"
               />
             </div>
@@ -557,25 +616,38 @@ export function MessagesPage({
             ) : inboxFilter === 'groups' ? (
               filteredGroups.length === 0 ? (
                 <div className="p-6 text-center">
-                  <Hash className="mx-auto h-5 w-5 text-[var(--brand-mint-ink)]" />
+                  <Lock className="mx-auto h-5 w-5 text-[var(--brand-mint-ink)]" />
                   <p className="mt-2 text-xs font-medium text-[var(--text-espresso)]">
-                    No study groups found.
+                    No circles yet
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateGroup(true)}
-                    className="mt-3 inline-flex min-h-[34px] items-center gap-1 rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Start a circle
-                  </button>
+                  <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                    Study groups are invite-only. Start one or paste an invite link.
+                  </p>
+                  <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowJoinModal(true)}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[var(--lg-border)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]"
+                    >
+                      <Link2 className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+                      Join link
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateGroup(true)}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Start circle
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-0.5">{renderGroupList()}</div>
               )
             ) : filteredConvs.length === 0 && filteredGroups.length === 0 ? (
               <div className="p-6 text-center text-xs text-[var(--text-umber)]">
-                No conversations or study groups yet. Start a chat from Discover or create a circle above.
+                No conversations or circles yet. Message someone from Discover, create a circle, or join with an invite link.
               </div>
             ) : (
               <div className="space-y-4">
@@ -591,7 +663,7 @@ export function MessagesPage({
                 {showGroupsSection && filteredGroups.length > 0 && (
                   <div>
                     <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                      Study Groups
+                      Your Study Groups
                     </p>
                     <div className="space-y-0.5">{renderGroupList()}</div>
                   </div>
@@ -601,19 +673,97 @@ export function MessagesPage({
           </div>
         </aside>
 
-        {/* Right Clean Conversation / Study Group Stream */}
+        {/* Right Clean Conversation / Study Group / Invite Preview Stream */}
         <section
           className={`${
             mobileShowChat && hasActivePane ? 'flex' : 'hidden md:flex'
           } h-full min-w-0 flex-col overflow-hidden md:col-span-8`}
         >
-          {activeGroup ? (
+          {showingInvite ? (
+            <div className="flex flex-1 flex-col items-center justify-center p-6 text-center sm:p-10">
+              {inviteLoading ? (
+                <p className="text-sm text-[var(--text-muted)]">Checking invite link...</p>
+              ) : inviteError || !invitePreview ? (
+                <>
+                  <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--lg-danger-text)]">
+                    <Lock className="h-5 w-5" />
+                  </span>
+                  <h2 className="mt-4 font-brand-display text-xl font-bold text-[var(--text-espresso)]">
+                    Invite unavailable
+                  </h2>
+                  <p className="mt-2 max-w-sm text-sm text-[var(--text-umber)]">
+                    {inviteError || 'This invite link is no longer valid.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearInviteUrlParam();
+                      setActiveTarget(
+                        conversations[0]
+                          ? { type: 'dm', id: conversations[0].id }
+                          : studyGroups[0]
+                            ? { type: 'group', id: studyGroups[0].id }
+                            : null
+                      );
+                      setMobileShowChat(false);
+                    }}
+                    className="mt-6 rounded-full border border-[var(--lg-border)] px-5 py-2 text-xs font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]"
+                  >
+                    Back to Messages
+                  </button>
+                </>
+              ) : (
+                <div className="w-full max-w-md rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-6 text-left">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--brand-mint-ink)]">
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>Invite-only study group</span>
+                  </div>
+                  <h2 className="mt-2 font-brand-display text-2xl font-bold text-[var(--text-espresso)]">
+                    #{invitePreview.groupName}
+                  </h2>
+                  <p className="mt-1 text-xs text-[var(--text-muted)]">
+                    {invitePreview.topic} · Hosted by {invitePreview.creatorName}
+                  </p>
+                  <p className="mt-4 text-sm leading-relaxed text-[var(--text-umber)]">
+                    {invitePreview.description}
+                  </p>
+                  <div className="mt-6 flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={joiningInvite}
+                      onClick={() => void handleAcceptInvite()}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-6 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-50"
+                    >
+                      {joiningInvite ? 'Joining...' : 'Join circle'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearInviteUrlParam();
+                        setInvitePreview(null);
+                        setActiveTarget(
+                          conversations[0]
+                            ? { type: 'dm', id: conversations[0].id }
+                            : studyGroups[0]
+                              ? { type: 'group', id: studyGroups[0].id }
+                              : null
+                        );
+                        setMobileShowChat(false);
+                      }}
+                      className="min-h-[42px] rounded-full border border-[var(--lg-border)] px-5 py-2 text-xs font-medium text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)]"
+                    >
+                      Not now
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : activeGroup ? (
             <StudyGroupRoom
               group={activeGroup}
               onOpenAuth={onOpenAuth}
               onBack={() => setMobileShowChat(false)}
               backButtonClassName="md:hidden"
-              onMembershipChanged={handleMembershipChanged}
               onGroupUpdated={async (groupId) => {
                 await refreshStudyGroups(groupId);
               }}
@@ -973,7 +1123,7 @@ export function MessagesPage({
             </>
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-[var(--text-muted)]">
-              Select a conversation or study group to start chatting.
+              Select a conversation or study group, or join a circle with an invite link.
             </div>
           )}
         </section>
@@ -1005,6 +1155,15 @@ export function MessagesPage({
         onClose={() => setShowCreateGroup(false)}
         onCreated={async (created) => {
           await refreshStudyGroups(created.id);
+        }}
+      />
+
+      <JoinViaInviteModal
+        open={showJoinModal}
+        onClose={() => setShowJoinModal(false)}
+        onSubmitCode={(code) => {
+          setActiveTarget({ type: 'invite', code });
+          setMobileShowChat(true);
         }}
       />
 

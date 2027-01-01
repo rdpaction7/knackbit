@@ -717,9 +717,29 @@ export interface StudyGroup {
   messagesCount: number;
   lastMessage: string;
   lastSenderName: string;
+  inviteCode?: string;
   active: boolean;
   createdAt: unknown;
   updatedAt: unknown;
+}
+
+export interface StudyGroupInvite {
+  inviteCode: string;
+  groupId: string;
+  groupName: string;
+  topic: string;
+  description: string;
+  creatorId: string;
+  creatorName: string;
+  active: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface UserStudyGroupRef {
+  groupId: string;
+  role: 'owner' | 'member';
+  joinedAt: unknown;
 }
 
 export interface StudyGroupMember {
@@ -728,6 +748,7 @@ export interface StudyGroupMember {
   displayName: string;
   avatarUrl: string;
   role: 'owner' | 'member';
+  inviteCode?: string;
   joinedAt: unknown;
 }
 

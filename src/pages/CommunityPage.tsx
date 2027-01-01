@@ -4,28 +4,24 @@ import studioHeroImg from '@/src/assets/images/community_studio_table_1798800087
 import { useAuth } from '@/src/contexts/AuthContext';
 import { BountiesPanel } from '@/src/components/community/BountiesPanel';
 import { ChallengesPanel } from '@/src/components/community/ChallengesPanel';
-import { StudyGroupsPanel } from '@/src/components/community/StudyGroupsPanel';
 import { MentorAvailabilityEditorModal } from '@/src/components/community/MentorAvailabilityModal';
 
-export type CommunityTab = 'bounties' | 'challenges' | 'groups';
+export type CommunityTab = 'bounties' | 'challenges';
 
 interface CommunityPageProps {
   onOpenAuth: () => void;
   onOpenConversation: (convId: string) => void;
-  onOpenStudyGroup?: (groupId: string) => void;
   initialTab?: CommunityTab;
 }
 
 const COMMUNITY_TABS: Array<{ id: CommunityTab; label: string; accent: string }> = [
   { id: 'bounties', label: 'Skill Bounties', accent: '#00D68F' },
   { id: 'challenges', label: 'Weekly Challenges', accent: '#FF5A36' },
-  { id: 'groups', label: 'Study Groups', accent: '#004D40' },
 ];
 
 export function CommunityPage({
   onOpenAuth,
   onOpenConversation,
-  onOpenStudyGroup,
   initialTab = 'bounties',
 }: CommunityPageProps) {
   const { user, isDemo } = useAuth();
@@ -45,7 +41,7 @@ export function CommunityPage({
             Learn out loud, together.
           </h1>
           <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-[#5E5044]">
-            Post skill bounties with SkillCoin rewards, join weekly creative sprints, and collaborate inside live topic circles.
+            Post skill bounties with SkillCoin rewards and join weekly creative sprints with peers.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -115,9 +111,6 @@ export function CommunityPage({
         )}
         {activeTab === 'challenges' && (
           <ChallengesPanel onOpenAuth={onOpenAuth} />
-        )}
-        {activeTab === 'groups' && (
-          <StudyGroupsPanel onOpenAuth={onOpenAuth} onOpenInMessages={onOpenStudyGroup} />
         )}
       </div>
 

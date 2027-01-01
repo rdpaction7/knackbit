@@ -160,13 +160,20 @@ function SkillSwapShell() {
     logout,
   } = useAuth();
 
-  const initialPage = useMemo(
-    () => (typeof window !== 'undefined' ? getPageFromPathname(window.location.pathname) : 'landing'),
-    []
-  );
+  const initialInviteFromUrl = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('invite')?.trim() || '';
+    return /^[a-zA-Z0-9_\-]{12,64}$/.test(raw) ? raw : null;
+  }, []);
+
+  const initialPage = useMemo(() => {
+    if (initialInviteFromUrl) return 'messages' as AppPage;
+    return typeof window !== 'undefined' ? getPageFromPathname(window.location.pathname) : 'landing';
+  }, [initialInviteFromUrl]);
   const isDirectLegalRoute = initialPage === 'privacy' || initialPage === 'terms';
 
   const [activePage, setActivePage] = useState<AppPage>(initialPage);
+  const [initialInviteCode, setInitialInviteCode] = useState<string | null>(initialInviteFromUrl);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [creditOpen, setCreditOpen] = useState(!isDirectLegalRoute);
   const insideAndroidApp = useMemo(() => isInsideAndroidAppWrapper(), []);
@@ -184,7 +191,6 @@ function SkillSwapShell() {
   const [featuredCourses, setFeaturedCourses] = useState<Course[]>([]);
   const [initialCourse, setInitialCourse] = useState<Course | null>(null);
   const [initialConversationId, setInitialConversationId] = useState<string | null>(null);
-  const [initialStudyGroupId, setInitialStudyGroupId] = useState<string | null>(null);
   const [broadcasts, setBroadcasts] = useState<{
     header: PlatformBroadcast | null;
     popup: PlatformBroadcast | null;
@@ -250,6 +256,12 @@ function SkillSwapShell() {
 
   useEffect(() => {
     const handlePopState = () => {
+      const invite = new URLSearchParams(window.location.search).get('invite')?.trim() || '';
+      if (/^[a-zA-Z0-9_\-]{12,64}$/.test(invite)) {
+        setInitialInviteCode(invite);
+        setActivePage('messages');
+        return;
+      }
       setActivePage(getPageFromPathname(window.location.pathname));
     };
     window.addEventListener('popstate', handlePopState);
@@ -362,14 +374,7 @@ function SkillSwapShell() {
   };
 
   const handleOpenConversation = (convId: string) => {
-    setInitialStudyGroupId(null);
     setInitialConversationId(convId);
-    navigateTo('messages');
-  };
-
-  const handleOpenStudyGroup = (groupId: string) => {
-    setInitialConversationId(null);
-    setInitialStudyGroupId(groupId);
     navigateTo('messages');
   };
 
@@ -497,14 +502,14 @@ function SkillSwapShell() {
                   <CommunityPage
                     onOpenAuth={() => setAuthModalOpen(true)}
                     onOpenConversation={handleOpenConversation}
-                    onOpenStudyGroup={handleOpenStudyGroup}
                   />
                 )}
 
                 {activePage === 'messages' && (
                   <MessagesPage
                     initialConversationId={initialConversationId}
-                    initialStudyGroupId={initialStudyGroupId}
+                    initialInviteCode={initialInviteCode}
+                    onClearInviteCode={() => setInitialInviteCode(null)}
                     onOpenAuth={() => setAuthModalOpen(true)}
                   />
                 )}

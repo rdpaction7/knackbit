@@ -891,7 +891,7 @@
     },
     "StudyGroup": {
       "title": "StudyGroup",
-      "description": "Public topic-based study group and peer discussion circle.",
+      "description": "Invite-only study group and peer discussion circle inside Messages.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -905,15 +905,45 @@
         "messagesCount": { "type": "number" },
         "lastMessage": { "type": "string", "maxLength": 240 },
         "lastSenderName": { "type": "string", "maxLength": 80 },
+        "inviteCode": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "slug", "name", "topic", "description", "creatorId", "creatorName", "membersCount", "messagesCount", "lastMessage", "lastSenderName", "active", "createdAt", "updatedAt"]
     },
+    "StudyGroupInvite": {
+      "title": "StudyGroupInvite",
+      "description": "Secret invite-code lookup document enabling preview and join for an invite-only study group.",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupName": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 400 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteCode", "groupId", "groupName", "topic", "description", "creatorId", "creatorName", "active", "createdAt", "updatedAt"]
+    },
+    "UserStudyGroupRef": {
+      "title": "UserStudyGroupRef",
+      "description": "Per-user index doc tracking which invite-only study groups the user belongs to.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "role", "joinedAt"]
+    },
     "StudyGroupMember": {
       "title": "StudyGroupMember",
-      "description": "Membership record granting read and chat access inside a study group circle.",
+      "description": "Membership record granting read and chat access inside an invite-only study group circle.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -921,6 +951,7 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "avatarUrl": { "type": "string", "maxLength": 500 },
         "role": { "type": "string", "enum": ["owner", "member"] },
+        "inviteCode": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "groupId", "displayName", "avatarUrl", "role", "joinedAt"]
@@ -1133,9 +1164,17 @@
       "schema": { "$ref": "#/entities/AvailabilityBooking" },
       "description": "Learner session bookings against mentor weekly availability slots."
     },
+    "/users/{userId}/studyGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/UserStudyGroupRef" },
+      "description": "Private per-user index of joined invite-only study groups."
+    },
+    "/studyGroupInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/StudyGroupInvite" },
+      "description": "Secret invite-link preview documents (get-by-exact-code only, list admin-only)."
+    },
     "/studyGroups/{groupId}": {
       "schema": { "$ref": "#/entities/StudyGroup" },
-      "description": "Public study groups and topic circles."
+      "description": "Invite-only study groups and topic circles (members, creator, and admins only)."
     },
     "/studyGroups/{groupId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/StudyGroupMember" },

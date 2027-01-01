@@ -2,9 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
-  ExternalLink,
+  Check,
+  Copy,
   Hash,
+  Link2,
+  Lock,
   LogOut,
+  RefreshCw,
   Send,
   Sparkles,
   Trash2,
@@ -18,13 +22,15 @@ import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 import { DEFAULT_CATEGORIES } from '@/src/lib/constants';
 import {
   askEduhelpAi,
+  buildStudyGroupInviteUrl,
   createStudyGroup,
   deleteStudyGroup,
+  extractInviteCode,
   getStudyGroupMembership,
-  joinStudyGroup,
   leaveStudyGroup,
   listStudyGroupMembers,
   parseEduhelpQuestion,
+  rotateStudyGroupInvite,
   sendStudyGroupMessage,
   subscribeToStudyGroupMessages,
 } from '@/src/services/communityService';
@@ -63,7 +69,6 @@ interface StudyGroupRoomProps {
   onOpenAuth: () => void;
   onBack?: () => void;
   backButtonClassName?: string;
-  onOpenInMessages?: (groupId: string) => void;
   onGroupUpdated?: (groupId: string) => void | Promise<void>;
   onGroupDeleted?: (groupId: string) => void | Promise<void>;
   onMembershipChanged?: (groupId: string, joined: boolean) => void;
@@ -73,8 +78,7 @@ export function StudyGroupRoom({
   group,
   onOpenAuth,
   onBack,
-  backButtonClassName = 'lg:hidden',
-  onOpenInMessages,
+  backButtonClassName = 'md:hidden',
   onGroupUpdated,
   onGroupDeleted,
   onMembershipChanged,
@@ -86,17 +90,27 @@ export function StudyGroupRoom({
   const [members, setMembers] = useState<StudyGroupMember[]>([]);
   const [messages, setMessages] = useState<StudyGroupMessage[]>([]);
   const [checkingAccess, setCheckingAccess] = useState(false);
-  const [joining, setJoining] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [aiThinkingGroupId, setAiThinkingGroupId] = useState<string | null>(null);
   const [showMembers, setShowMembers] = useState(false);
+  const [showInvite, setShowInvite] = useState(false);
+  const [rotatingInvite, setRotatingInvite] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [localInviteCode, setLocalInviteCode] = useState(group.inviteCode || '');
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    setLocalInviteCode(group.inviteCode || '');
+  }, [group.id, group.inviteCode]);
+
+  useEffect(() => {
     setShowMembers(false);
+    setShowInvite(false);
+    setCopiedInvite(false);
     setDraft('');
   }, [group.id]);
 
@@ -144,50 +158,56 @@ export function StudyGroupRoom({
     );
   }, [group.id, user?.uid, isDemo, membership?.userId, isAdmin]);
 
-  const handleJoin = async () => {
-    if (!user || isDemo) {
-      onOpenAuth();
-      return;
-    }
-    setJoining(true);
+  const handleCopyInvite = async () => {
+    if (!localInviteCode) return;
+    const url = buildStudyGroupInviteUrl(localInviteCode);
     try {
-      await joinStudyGroup({
-        groupId: group.id,
-        userId: user.uid,
-        displayName: profile?.displayName || user.displayName || 'Member',
-        avatarUrl: profile?.avatarUrl || '',
+      await navigator.clipboard.writeText(url);
+      setCopiedInvite(true);
+      showToast('Invite link copied.', 'success');
+      window.setTimeout(() => setCopiedInvite(false), 1800);
+    } catch {
+      showToast('Select and copy the invite link below.', 'info');
+    }
+  };
+
+  const handleRotateInvite = async () => {
+    if (!user || user.uid !== group.creatorId) return;
+    setRotatingInvite(true);
+    try {
+      const newCode = await rotateStudyGroupInvite({
+        ...group,
+        inviteCode: localInviteCode || group.inviteCode,
       });
-      const [mine, memList] = await Promise.all([
-        getStudyGroupMembership(group.id, user.uid),
-        listStudyGroupMembers(group.id).catch(() => []),
-      ]);
-      setMembership(mine);
-      setMembers(memList);
-      onMembershipChanged?.(group.id, Boolean(mine));
+      setLocalInviteCode(newCode);
+      showToast(
+        localInviteCode ? 'New invite link generated. Previous link revoked.' : 'Invite link created.',
+        'success'
+      );
       await onGroupUpdated?.(group.id);
-      showToast(`Joined ${group.name}.`, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not join circle.', 'error');
+      showToast(err instanceof Error ? err.message : 'Unable to update invite link.', 'error');
     } finally {
-      setJoining(false);
+      setRotatingInvite(false);
     }
   };
 
   const handleLeave = async () => {
     if (!user) return;
-    setJoining(true);
+    setLeaving(true);
     try {
       await leaveStudyGroup(group.id, user.uid);
       setMembership(null);
       setMessages([]);
       setShowMembers(false);
+      setShowInvite(false);
       onMembershipChanged?.(group.id, false);
       await onGroupUpdated?.(group.id);
       showToast(`Left ${group.name}.`, 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not leave circle.', 'error');
     } finally {
-      setJoining(false);
+      setLeaving(false);
     }
   };
 
@@ -267,7 +287,10 @@ export function StudyGroupRoom({
 
   const handleDeleteGroup = async () => {
     try {
-      await deleteStudyGroup(group.id);
+      await deleteStudyGroup({
+        ...group,
+        inviteCode: localInviteCode || group.inviteCode,
+      });
       showToast(`${group.name} removed.`, 'info');
       await onGroupDeleted?.(group.id);
     } catch (err) {
@@ -275,7 +298,9 @@ export function StudyGroupRoom({
     }
   };
 
+  const isGroupOwner = Boolean(user && user.uid === group.creatorId);
   const canAccessRoom = Boolean(user && !isDemo && (membership || isAdmin));
+  const inviteUrl = localInviteCode ? buildStudyGroupInviteUrl(localInviteCode) : '';
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -296,31 +321,41 @@ export function StudyGroupRoom({
             <Hash className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <h3 className="truncate text-sm font-semibold text-[var(--text-espresso)] sm:text-base">
-              {group.name}
+            <h3 className="flex items-center gap-1.5 truncate text-sm font-semibold text-[var(--text-espresso)] sm:text-base">
+              <span className="truncate">{group.name}</span>
+              <Lock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" aria-label="Invite-only" />
             </h3>
             <p className="truncate text-[11px] text-[var(--text-muted)]">
-              {group.topic} · <span className="font-mono-tabular">{group.membersCount}</span> members
+              {group.topic} · Invite-only · <span className="font-mono-tabular">{group.membersCount}</span> members
             </p>
           </div>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          {onOpenInMessages && (
+          {canAccessRoom && (
             <button
               type="button"
-              onClick={() => onOpenInMessages(group.id)}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
+              onClick={() => {
+                setShowInvite((v) => !v);
+                setShowMembers(false);
+              }}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                showInvite
+                  ? 'border-[var(--brand-mint)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
+                  : 'border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]'
+              }`}
             >
-              <ExternalLink className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
-              <span className="hidden sm:inline">Open in Messages</span>
-              <span className="sm:hidden">Inbox</span>
+              <Link2 className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+              <span>Invite</span>
             </button>
           )}
           {canAccessRoom && (
             <button
               type="button"
-              onClick={() => setShowMembers((v) => !v)}
+              onClick={() => {
+                setShowMembers((v) => !v);
+                setShowInvite(false);
+              }}
               className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--lg-border)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
             >
               <Users className="h-3.5 w-3.5" />
@@ -330,7 +365,7 @@ export function StudyGroupRoom({
           {user && !isDemo && membership && membership.role !== 'owner' && (
             <button
               type="button"
-              disabled={joining}
+              disabled={leaving}
               onClick={() => void handleLeave()}
               className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[var(--lg-border)] px-3 py-1 text-xs font-medium text-[var(--text-umber)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
             >
@@ -338,7 +373,7 @@ export function StudyGroupRoom({
               <span>Leave</span>
             </button>
           )}
-          {(isAdmin || user?.uid === group.creatorId) && (
+          {(isAdmin || isGroupOwner) && (
             <button
               type="button"
               aria-label={`Delete ${group.name}`}
@@ -350,6 +385,57 @@ export function StudyGroupRoom({
           )}
         </div>
       </div>
+
+      {/* Invite Link Drawer */}
+      {showInvite && canAccessRoom && (
+        <div className="shrink-0 border-b border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-3 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-medium text-[var(--text-espresso)]">
+              Private invite link
+            </p>
+            {isGroupOwner && (
+              <button
+                type="button"
+                disabled={rotatingInvite}
+                onClick={() => void handleRotateInvite()}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--brand-mint-ink)] hover:opacity-80 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${rotatingInvite ? 'animate-spin' : ''}`} />
+                <span>{localInviteCode ? 'Reset link' : 'Generate link'}</span>
+              </button>
+            )}
+          </div>
+          {localInviteCode ? (
+            <div className="mt-2 flex min-w-0 items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={inviteUrl}
+                onFocus={(e) => e.currentTarget.select()}
+                aria-label="Study group invite link"
+                className="min-h-[36px] min-w-0 flex-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] px-3.5 py-1.5 text-xs text-[var(--text-umber)] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => void handleCopyInvite()}
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)]"
+              >
+                {copiedInvite ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copiedInvite ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+          ) : (
+            <p className="mt-1.5 text-xs text-[var(--text-muted)]">
+              {isGroupOwner
+                ? 'Generate an invite link to let others join this circle.'
+                : 'Ask the circle creator to generate an invite link.'}
+            </p>
+          )}
+          <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+            Only people with this active link can view and join #{group.name}. Resetting revokes the old link immediately.
+          </p>
+        </div>
+      )}
 
       {/* Optional Members Drawer */}
       {showMembers && members.length > 0 && (
@@ -377,25 +463,23 @@ export function StudyGroupRoom({
       ) : !canAccessRoom ? (
         <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-14 text-center">
           <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--brand-mint-ink)]">
-            <Hash className="h-6 w-6" />
+            <Lock className="h-5 w-5" />
           </span>
           <h4 className="mt-4 font-brand-display text-xl font-bold text-[var(--text-espresso)]">
-            Join #{group.name}
+            Invite-only circle
           </h4>
-          <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--text-umber)]">
-            {group.description}
+          <p className="mt-2 max-w-sm text-sm leading-relaxed text-[var(--text-umber)]">
+            You need a valid invite link from a member to join #{group.name}.
           </p>
-          <p className="mt-3 text-xs text-[var(--text-muted)]">
-            Hosted by {group.creatorName} · <span className="font-mono-tabular">{group.messagesCount}</span> messages exchanged
-          </p>
-          <button
-            type="button"
-            disabled={joining}
-            onClick={() => void handleJoin()}
-            className="mt-6 inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-6 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-50"
-          >
-            {joining ? 'Joining...' : user && !isDemo ? 'Join circle' : 'Sign in to join'}
-          </button>
+          {(!user || isDemo) && (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="mt-6 inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-6 py-2 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)]"
+            >
+              Sign in
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -407,7 +491,7 @@ export function StudyGroupRoom({
             </div>
             {messages.length === 0 ? (
               <p className="py-10 text-center text-sm text-[var(--text-muted)]">
-                Say hello and kick off the conversation in #{group.name}.
+                Say hello and kick off the conversation in #{group.name}. Share the invite link above to bring others in.
               </p>
             ) : (
               messages.map((msg) => {
@@ -580,7 +664,7 @@ export function CreateStudyGroupModal({ open, onClose, onCreated }: CreateStudyG
         creatorName: profile?.displayName || user.displayName || 'Member',
         creatorAvatarUrl: profile?.avatarUrl || '',
       });
-      showToast(`${created.name} circle created.`, 'success');
+      showToast(`${created.name} created. Share its invite link to add members.`, 'success');
       setName('');
       setDescription('');
       onClose();
@@ -596,7 +680,7 @@ export function CreateStudyGroupModal({ open, onClose, onCreated }: CreateStudyG
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Start a study circle"
+      aria-label="Start an invite-only study circle"
       onClick={onClose}
       className="ss-modal-overlay"
     >
@@ -612,10 +696,13 @@ export function CreateStudyGroupModal({ open, onClose, onCreated }: CreateStudyG
         >
           <X className="h-4 w-4" />
         </button>
-        <p className="text-xs font-semibold text-[var(--brand-mint-ink)]">New Circle</p>
+        <p className="text-xs font-semibold text-[var(--brand-mint-ink)]">Invite-only Circle</p>
         <h3 className="mt-1 font-brand-display text-2xl font-bold text-[var(--text-espresso)]">
           Start a study group
         </h3>
+        <p className="mt-1 text-xs text-[var(--text-muted)]">
+          Hidden from everyone else — only people with your invite link can join.
+        </p>
         <form onSubmit={handleCreate} className="mt-5 space-y-4">
           <div>
             <label className="block text-xs font-medium text-[var(--text-umber)]">Circle name</label>
@@ -655,7 +742,7 @@ export function CreateStudyGroupModal({ open, onClose, onCreated }: CreateStudyG
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Share what learners discuss, review, or practice together here."
+              placeholder="Share what members discuss, review, or practice together here."
               className="mt-1 w-full rounded-xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-espresso)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)]"
             />
           </div>
@@ -673,6 +760,95 @@ export function CreateStudyGroupModal({ open, onClose, onCreated }: CreateStudyG
               className="rounded-full bg-[var(--lg-cta-bg)] px-5 py-2 text-xs font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)] disabled:opacity-50"
             >
               {creating ? 'Creating...' : 'Create circle'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+interface JoinViaInviteModalProps {
+  open: boolean;
+  onClose: () => void;
+  onSubmitCode: (code: string) => void;
+}
+
+export function JoinViaInviteModal({ open, onClose, onSubmitCode }: JoinViaInviteModalProps) {
+  const [raw, setRaw] = useState('');
+  const [error, setError] = useState('');
+
+  useBodyScrollLock(open, onClose);
+
+  if (!open) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = extractInviteCode(raw);
+    if (!code) {
+      setError('Paste a valid SkillSwap circle invite link or code.');
+      return;
+    }
+    setError('');
+    setRaw('');
+    onClose();
+    onSubmitCode(code);
+  };
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Join a study group with an invite link"
+      onClick={onClose}
+      className="ss-modal-overlay"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="lg-modal ss-modal-card max-w-md rounded-[24px] p-5 sm:p-6"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close modal"
+          className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)]"
+        >
+          <X className="h-4 w-4" />
+        </button>
+        <p className="text-xs font-semibold text-[var(--brand-mint-ink)]">Private Invite</p>
+        <h3 className="mt-1 font-brand-display text-2xl font-bold text-[var(--text-espresso)]">
+          Join with invite link
+        </h3>
+        <p className="mt-1 text-xs text-[var(--text-muted)]">
+          Paste the invite URL or code shared by a study group member.
+        </p>
+        <form onSubmit={handleSubmit} className="mt-5 space-y-3">
+          <input
+            type="text"
+            required
+            value={raw}
+            onChange={(e) => {
+              setRaw(e.target.value);
+              if (error) setError('');
+            }}
+            placeholder="https://.../messages?invite=..."
+            className="w-full rounded-xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-espresso)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)]"
+          />
+          {error && <p className="text-xs text-[var(--lg-danger-text)]">{error}</p>}
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-full border border-[var(--lg-border)] px-4 py-2 text-xs font-medium text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="rounded-full bg-[var(--lg-cta-bg)] px-5 py-2 text-xs font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
+            >
+              Preview invite
             </button>
           </div>
         </form>
