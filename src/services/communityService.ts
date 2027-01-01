@@ -1506,6 +1506,10 @@ export async function runStudyGroupDailyAudit(params: {
 }): Promise<StudyGroupDailyAudit> {
   const firestore = requireDb();
   const { dateKey, dayStartMs, dayEndMs } = getTodayAuditWindow();
+  const existing = await getStudyGroupDailyAudit(params.groupId, dateKey);
+  if (existing && existing.checkedMessagesCount > 0) {
+    throw new Error('Today’s AI check has already been used for this circle (limit: 1 per day).');
+  }
   const endpoint = resolveEduhelpEndpoint('/api/eduhelp');
 
   const response = await fetch(endpoint, {
@@ -1560,18 +1564,21 @@ export async function runStudyGroupDailyAudit(params: {
         .filter((f) => Boolean(f.userId && f.reason))
     : [];
 
+  const checkedCount = Math.max(0, Number(data.checkedMessagesCount) || 0);
   const auditPayload = {
     id: dateKey,
     groupId: params.groupId,
     dateKey,
-    checkedMessagesCount: Math.max(0, Number(data.checkedMessagesCount) || 0),
+    checkedMessagesCount: checkedCount,
     summary: clamp(String(data.summary || 'Today’s chat check complete.'), 600),
     flaggedUsers,
     model: clamp(String(data.model || 'gemma-4-26b-a4b-it'), 64) || 'none',
     auditedAt: serverTimestamp(),
   };
 
-  await setDoc(doc(firestore, 'studyGroups', params.groupId, 'dailyAudits', dateKey), auditPayload);
+  if (checkedCount > 0) {
+    await setDoc(doc(firestore, 'studyGroups', params.groupId, 'dailyAudits', dateKey), auditPayload);
+  }
 
   return {
     ...auditPayload,

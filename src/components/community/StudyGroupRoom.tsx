@@ -171,7 +171,6 @@ export function StudyGroupRoom({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLInputElement | null>(null);
-  const autoAuditedDateRef = useRef<string | null>(null);
 
   const scrollToLatest = () => {
     requestAnimationFrame(() => {
@@ -205,7 +204,6 @@ export function StudyGroupRoom({
     setDraft('');
     setReplyingTo(null);
     setDailyAudit(null);
-    autoAuditedDateRef.current = null;
   }, [group.id]);
 
   // Periodically tick clock so timed mutes lift cleanly on the UI
@@ -336,39 +334,6 @@ export function StudyGroupRoom({
     };
   }, [group.id, user?.uid, isDemo, isGroupOwner, isAdmin]);
 
-  // End-of-day automatic check (8 PM+ local time) if owner views circle & un-audited today with today's messages
-  useEffect(() => {
-    if (!user || isDemo || !isGroupOwner || loadingAudit || runningAudit) return;
-    const now = new Date();
-    if (now.getHours() < 20) return;
-    const { dateKey, dayStartMs, dayEndMs } = getTodayAuditWindow(now);
-    if (autoAuditedDateRef.current === dateKey) return;
-
-    const todaysCount = messages.filter((m) => {
-      if (m.isAi) return false;
-      const ms = toEpochMs(m.createdAt);
-      return ms >= dayStartMs && ms <= dayEndMs;
-    }).length;
-    if (todaysCount === 0) return;
-    if (dailyAudit && dailyAudit.dateKey === dateKey && dailyAudit.checkedMessagesCount >= todaysCount) {
-      return;
-    }
-
-    autoAuditedDateRef.current = dateKey;
-    void (async () => {
-      try {
-        setRunningAudit(true);
-        const idToken = await user.getIdToken();
-        const res = await runStudyGroupDailyAudit({ idToken, groupId: group.id });
-        setDailyAudit(res);
-      } catch {
-        // Silent fallback on auto end-of-day check; owner can click manually anytime
-      } finally {
-        setRunningAudit(false);
-      }
-    })();
-  }, [group.id, user?.uid, isDemo, isGroupOwner, loadingAudit, runningAudit, messages, dailyAudit]);
-
   const refreshMembersList = async () => {
     try {
       const memList = await listStudyGroupMembers(group.id);
@@ -380,17 +345,26 @@ export function StudyGroupRoom({
 
   const handleRunDailyAudit = async () => {
     if (!user || !isGroupOwner || runningAudit) return;
+    const { dateKey } = getTodayAuditWindow();
+    if (dailyAudit && dailyAudit.dateKey === dateKey && dailyAudit.checkedMessagesCount > 0) {
+      showToast('Already checked today (1 check per circle per day).', 'info');
+      return;
+    }
     setRunningAudit(true);
     try {
       const idToken = await user.getIdToken();
       const res = await runStudyGroupDailyAudit({ idToken, groupId: group.id });
       setDailyAudit(res);
-      showToast(
-        res.flaggedUsers.length > 0
-          ? `Found ${res.flaggedUsers.length} member${res.flaggedUsers.length === 1 ? '' : 's'} talking rubbish today.`
-          : 'Today’s chat looks clean!',
-        res.flaggedUsers.length > 0 ? 'info' : 'success'
-      );
+      if (res.checkedMessagesCount === 0) {
+        showToast('No member messages today yet — your daily check was not used.', 'info');
+      } else {
+        showToast(
+          res.flaggedUsers.length > 0
+            ? `Found ${res.flaggedUsers.length} member${res.flaggedUsers.length === 1 ? '' : 's'} talking rubbish today.`
+            : 'Today’s chat looks clean!',
+          res.flaggedUsers.length > 0 ? 'info' : 'success'
+        );
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to check today’s chat.', 'error');
     } finally {
@@ -729,6 +703,9 @@ export function StudyGroupRoom({
   const memberById = new Map<string, StudyGroupMember>(members.map((m) => [m.userId, m]));
   const nonOwnerMembers = members.filter((m) => m.userId !== liveGroup.creatorId);
   const { dateKey: todayDateKey } = getTodayAuditWindow();
+  const alreadyCheckedToday = Boolean(
+    dailyAudit && dailyAudit.dateKey === todayDateKey && dailyAudit.checkedMessagesCount > 0
+  );
 
   const chatLockBanner = isGroupChatDisabled
     ? `Messages in #${liveGroup.name} were disabled by a moderator.${liveGroup.chatModerationNote ? ` Note: ${liveGroup.chatModerationNote}` : ''}`
@@ -925,17 +902,23 @@ export function StudyGroupRoom({
                     <span>Today’s AI Chat Check ({todayDateKey})</span>
                   </p>
                   <p className="text-[11px] text-[var(--text-muted)]">
-                    Checks only today’s member texts and highlights anyone talking rubbish. Runs automatically at end of day.
+                    Manual check · analyzes only today’s member texts for rubbish or abuse. Limit: 1 check per circle per day.
                   </p>
                 </div>
                 <button
                   type="button"
-                  disabled={runningAudit}
+                  disabled={runningAudit || alreadyCheckedToday}
                   onClick={() => void handleRunDailyAudit()}
                   className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-3.5 py-1 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-55"
                 >
                   <RefreshCw className={`h-3 w-3 ${runningAudit ? 'animate-spin' : ''}`} />
-                  <span>{runningAudit ? 'Checking today...' : "Check Today's Chat"}</span>
+                  <span>
+                    {runningAudit
+                      ? 'Checking today...'
+                      : alreadyCheckedToday
+                        ? 'Checked Today (1/1)'
+                        : "Check Today's Chat"}
+                  </span>
                 </button>
               </div>
 

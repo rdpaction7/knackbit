@@ -3827,7 +3827,7 @@ service cloud.firestore {
           isAdmin() ||
           isStudyGroupOwner(groupId)
         );
-        allow create, update: if isValidId(groupId) &&
+        allow create: if isValidId(groupId) &&
           isValidId(dateKey) &&
           isSignedIn() &&
           isNotSuspended() &&
@@ -3838,7 +3838,8 @@ service cloud.firestore {
             isAdmin() ||
             isStudyGroupOwner(groupId)
           );
-        allow delete: if isAdmin() || isStudyGroupOwner(groupId);
+        allow update: if false;
+        allow delete: if isAdmin();
       }
     }
   }

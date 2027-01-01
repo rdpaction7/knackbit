@@ -614,6 +614,17 @@ export async function handleEduhelpRequest(req: Request): Promise<Response> {
         throw new HttpError(403, 'Only the study circle owner can run today’s AI chat audit.');
       }
 
+      const existingAudit = await readFirestoreDoc(
+        `studyGroups/${groupId}/dailyAudits/${dateKey}`,
+        caller.idToken
+      );
+      if (existingAudit && Number(existingAudit.checkedMessagesCount || 0) > 0) {
+        throw new HttpError(
+          409,
+          'Today’s AI check has already been used for this circle (limit: 1 per day).'
+        );
+      }
+
       const { apiKey, keyVar } = resolveAiKey();
       if (!apiKey) {
         throw new HttpError(
@@ -659,9 +670,10 @@ export async function handleEduhelpRequest(req: Request): Promise<Response> {
           ok: true,
           dateKey,
           checkedMessagesCount: 0,
-          summary: 'No member messages have been posted today yet.',
+          summary: 'No member messages have been posted today yet. Your 1 daily AI check was not used.',
           flaggedUsers: [],
           model: 'none',
+          saved: false,
         });
       }
 
