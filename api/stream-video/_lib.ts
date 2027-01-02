@@ -118,29 +118,14 @@ export async function handleStreamVideoRequest(req: Request): Promise<Response> 
       console.warn('Stream upsertUsers warning:', syncErr);
     }
 
-    // Ensure the call is created with unrestricted media publishing and call termination capability
     try {
       const call = streamClient.video.call(callType, callId);
       await call.getOrCreate({
         data: {
           created_by_id: caller.uid,
-          members: [{ user_id: caller.uid, role: 'admin' }],
-          settings_override: {
-            screensharing: { enabled: true, access_request_enabled: false },
-            audio: {
-              default_device: 'speaker',
-              access_request_enabled: false,
-              mic_default_on: true,
-              opus_dtx_enabled: true,
-              redundant_coding_enabled: false,
-              hifi_audio_enabled: false,
-            },
-            video: {
-              access_request_enabled: false,
-              camera_default_on: true,
-              target_resolution: { width: 640, height: 360, bitrate: 400000 },
-            },
-          },
+          members: [
+            { user_id: caller.uid, role: 'admin' },
+          ],
         },
       });
     } catch (callErr) {
