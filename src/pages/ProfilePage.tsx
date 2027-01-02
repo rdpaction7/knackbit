@@ -20,6 +20,7 @@ import { DisplaySettingsPanel } from '@/src/components/ui/DisplaySettingsPanel';
 import { SkillDemoVerificationModal } from '@/src/components/skills/SkillDemoVerificationModal';
 import { ProtectedVideoPlayer } from '@/src/components/ui/ProtectedVideoPlayer';
 import { ProfileAnimationOverlay } from '@/src/components/profile/ProfileAnimationOverlay';
+import { ProfileAvatarEffect } from '@/src/components/profile/ProfileAvatarEffect';
 import { getProfileAnimationDef } from '@/src/lib/profileAnimations';
 import {
   MemberAvatar,
@@ -87,11 +88,15 @@ export function ProfilePage({ onNavigate, onOpenAuth, onOpenCredits }: ProfilePa
   const [copiedPortfolioUrl, setCopiedPortfolioUrl] = useState(false);
   const [animOverlay, setAnimOverlay] = useState<{ id: string; key: number; force: boolean } | null>(null);
 
+  const autoPlayedRef = React.useRef<string | null>(null);
+
   useEffect(() => {
-    if (profile?.profileAnimation && profile.profileAnimation !== 'none') {
-      setAnimOverlay({ id: profile.profileAnimation, key: Date.now(), force: false });
-    }
-  }, [profile?.uid]);
+    const anim = profile?.profileAnimation;
+    if (!profile?.uid || !anim || anim === 'none') return;
+    if (autoPlayedRef.current === profile.uid) return;
+    autoPlayedRef.current = profile.uid;
+    setAnimOverlay({ id: anim, key: Date.now(), force: false });
+  }, [profile?.uid, profile?.profileAnimation]);
 
   const handlePreviewAnimation = (animationId: string) => {
     setAnimOverlay((prev) => ({
@@ -275,13 +280,19 @@ export function ProfilePage({ onNavigate, onOpenAuth, onOpenCredits }: ProfilePa
         <aside className="lg:col-span-4">
           <div className="lg:sticky lg:top-24">
             <div className="flex flex-col items-start">
-              <MemberAvatar
-                name={displayName || user.displayName || 'Member'}
-                seed={user.uid}
-                src={avatarUrl}
+              <ProfileAvatarEffect
+                animationId={profile?.profileAnimation}
+                playKey={animOverlay?.key ?? 0}
                 size={76}
-                className="ring-1 ring-[#E2D8C8]"
-              />
+              >
+                <MemberAvatar
+                  name={displayName || user.displayName || 'Member'}
+                  seed={user.uid}
+                  src={avatarUrl}
+                  size={76}
+                  className="ring-1 ring-[#E2D8C8]"
+                />
+              </ProfileAvatarEffect>
               <h1 className="mt-5 flex flex-wrap items-center gap-2 text-3xl font-semibold tracking-[-0.03em] text-[#231B15]">
                 <span>{profile?.displayName || user.displayName || 'Member'}</span>
                 {(() => {

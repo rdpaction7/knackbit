@@ -28,6 +28,7 @@ import {
 } from '@/src/components/ui/MemberBadges';
 import { RateTargetPanel, StarRatingBadge } from '@/src/components/ratings/StarRating';
 import { ProfileAnimationOverlay } from '@/src/components/profile/ProfileAnimationOverlay';
+import { ProfileAvatarEffect } from '@/src/components/profile/ProfileAvatarEffect';
 import { getProfileAnimationDef } from '@/src/lib/profileAnimations';
 import { buildRatingSummaryMap, makeRatingTargetKey } from '@/src/lib/ratingsAndQuota';
 import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
@@ -1124,14 +1125,21 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
               {/* Body */}
               <div className="relative px-6 pb-6 pt-0">
                 <div className="-mt-10 flex items-end justify-between gap-3">
-                  <MemberAvatar
-                    name={viewedMember.displayName}
-                    seed={viewedMember.uid}
-                    src={viewedMember.avatarUrl}
+                  <ProfileAvatarEffect
+                    animationId={animDef.id}
+                    playKey={memberAnimKey}
                     size={76}
-                    interactive={false}
-                    className="shrink-0 ring-4 ring-[var(--lg-surface-elevated)]"
-                  />
+                    className="shrink-0"
+                  >
+                    <MemberAvatar
+                      name={viewedMember.displayName}
+                      seed={viewedMember.uid}
+                      src={viewedMember.avatarUrl}
+                      size={76}
+                      interactive={false}
+                      className="shrink-0 ring-4 ring-[var(--lg-surface-elevated)]"
+                    />
+                  </ProfileAvatarEffect>
                   {animDef.id !== 'none' && (
                     <button
                       type="button"
@@ -1227,6 +1235,7 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                   animationId={animDef.id}
                   playKey={memberAnimKey}
                   mode="viewport"
+                  forcePlay={memberAnimKey > 1}
                 />
               )}
             </div>

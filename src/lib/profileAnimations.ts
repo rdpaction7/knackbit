@@ -9,6 +9,7 @@ export type ProfileAnimationId =
   | 'golden_confetti'
   | 'neon_plasma'
   | 'bioluminescence'
+  | 'water_vortex'
   | 'meteor_shower'
   | 'solar_eclipse';
 
@@ -22,6 +23,8 @@ export interface ProfileAnimationDef {
   rarity: ProfileAnimationRarity;
   accentColor: string;
   swatchGradient: string;
+  videoUrl?: string;
+  durationMs?: number;
 }
 
 export const PROFILE_ANIMATIONS: ProfileAnimationDef[] = [
@@ -114,6 +117,15 @@ export const PROFILE_ANIMATIONS: ProfileAnimationDef[] = [
     rarity: 'legendary',
     accentColor: '#22D3EE',
     swatchGradient: 'linear-gradient(135deg, #06283D 0%, #020E19 55%, #22D3EE55 100%)',
+  },
+  {
+    id: 'water_vortex',
+    name: 'Water Vortex',
+    description: 'High-energy swirling ocean maelstrom with spiraling foam arcs, shockwave ripples, and crashing spray.',
+    requiredStreakDays: 210,
+    rarity: 'legendary',
+    accentColor: '#38BDF8',
+    swatchGradient: 'radial-gradient(circle at 50% 50%, #031320 20%, #0EA5E9 56%, #032236 100%)',
   },
   {
     id: 'meteor_shower',

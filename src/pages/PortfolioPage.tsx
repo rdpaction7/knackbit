@@ -4,6 +4,7 @@ import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
 import { ProfileAnimationOverlay } from '@/src/components/profile/ProfileAnimationOverlay';
+import { ProfileAvatarEffect } from '@/src/components/profile/ProfileAvatarEffect';
 import { getProfileAnimationDef } from '@/src/lib/profileAnimations';
 import { getPortfolioUidFromPath } from '@/src/lib/appRoutes';
 import { formatCertificateDate } from '@/src/lib/certificates';
@@ -159,14 +160,20 @@ export function PortfolioPage({ onNavigate, onOpenAuth }: PortfolioPageProps) {
       {/* Editorial Masthead */}
       <header className="flex flex-col justify-between gap-8 border-b border-[var(--lg-border)] pb-10 sm:flex-row sm:items-end">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-          <MemberAvatar
-            name={portfolio.displayName}
-            seed={portfolio.userId}
-            src={portfolio.avatarUrl}
+          <ProfileAvatarEffect
+            animationId={portfolio.profileAnimation}
+            playKey={animPlayKey}
             size={88}
-            interactive={false}
-            className="shrink-0 ring-1 ring-[var(--lg-border)]"
-          />
+          >
+            <MemberAvatar
+              name={portfolio.displayName}
+              seed={portfolio.userId}
+              src={portfolio.avatarUrl}
+              size={88}
+              interactive={false}
+              className="shrink-0 ring-1 ring-[var(--lg-border)]"
+            />
+          </ProfileAvatarEffect>
           <div className="min-w-0">
             <p className="text-xs font-medium text-[var(--brand-mint-ink)]">Learner showcase</p>
             <h1
