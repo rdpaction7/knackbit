@@ -330,13 +330,11 @@ export function LiveVideoCallModal({
       ? Math.max(1, Math.round((Date.now() - callStartTimeRef.current) / 1000))
       : undefined;
 
-    // Send the ended message in messages if we had joined the session
-    if (hasJoinedRef.current && (mode === 'call' || role === 'host')) {
-      try {
-        onEndCall?.({ durationSeconds, callId, mode });
-      } catch (err) {
-        console.warn('onEndCall callback error:', err);
-      }
+    // Always send the call ended message so the chat card transitions to Call Ended
+    try {
+      onEndCall?.({ durationSeconds, callId, mode });
+    } catch (err) {
+      console.warn('onEndCall callback error:', err);
     }
 
     if (currentCall) {
@@ -347,13 +345,9 @@ export function LiveVideoCallModal({
         await currentCall.screenShare.disable().catch(() => {});
 
         // Terminate call on Stream server so it cuts cleanly for both sides
-        if (mode === 'call' || role === 'host') {
-          await currentCall.endCall().catch(async () => {
-            await currentCall.leave().catch(() => {});
-          });
-        } else {
+        await currentCall.endCall().catch(async () => {
           await currentCall.leave().catch(() => {});
-        }
+        });
       } catch (err) {
         console.warn('Call termination error:', err);
       }
@@ -369,6 +363,31 @@ export function LiveVideoCallModal({
 
     onClose();
   };
+
+  // Auto-end call if participant count drops to 1 (the other participant left)
+  useEffect(() => {
+    if (!call || !hasJoinedRef.current) return;
+    const unsubscribe = call.state.participants$.subscribe((participants) => {
+      if (
+        participants &&
+        participants.length <= 1 &&
+        hasJoinedRef.current &&
+        !hasEndedRef.current &&
+        (mode === 'call' || role === 'host')
+      ) {
+        // Give a short 2-second grace period in case of quick reconnection, then auto-end
+        const timer = setTimeout(() => {
+          if (call.state.participants.length <= 1 && !hasEndedRef.current) {
+            void performCleanCut();
+          }
+        }, 2000);
+        return () => clearTimeout(timer);
+      }
+    });
+    return () => {
+      unsubscribe.unsubscribe();
+    };
+  }, [call, mode, role]);
 
   useEffect(() => {
     if (!open) return;
@@ -390,12 +409,26 @@ export function LiveVideoCallModal({
       setCall(null);
       setClient(null);
 
+      if (!hasEndedRef.current) {
+        hasEndedRef.current = true;
+        const durationSeconds = callStartTimeRef.current
+          ? Math.max(1, Math.round((Date.now() - callStartTimeRef.current) / 1000))
+          : undefined;
+        try {
+          onEndCall?.({ durationSeconds, callId, mode });
+        } catch {
+          // ignore callback error
+        }
+      }
+
       if (prevCall) {
         try {
           await prevCall.camera.disable().catch(() => {});
           await prevCall.microphone.disable().catch(() => {});
           await prevCall.screenShare.disable().catch(() => {});
-          await prevCall.leave().catch(() => {});
+          await prevCall.endCall().catch(async () => {
+            await prevCall.leave().catch(() => {});
+          });
         } catch {
           // ignore cleanup errors
         }
@@ -584,7 +617,7 @@ export function LiveVideoCallModal({
               )}
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => void performCleanCut()}
                 className="mt-6 rounded-full bg-white/15 px-5 py-2 text-xs font-semibold text-white hover:bg-white/25"
               >
                 Close

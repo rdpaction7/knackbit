@@ -116,6 +116,29 @@ function formatMessageTime(raw: unknown): string {
   }).format(new Date(ms));
 }
 
+function toEpochMillis(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'number') return ts;
+  if (ts instanceof Date) return ts.getTime();
+  if (
+    typeof ts === 'object' &&
+    ts !== null &&
+    'toMillis' in ts &&
+    typeof (ts as { toMillis: unknown }).toMillis === 'function'
+  ) {
+    return (ts as { toMillis: () => number }).toMillis();
+  }
+  if (
+    typeof ts === 'object' &&
+    ts !== null &&
+    'seconds' in ts &&
+    typeof (ts as { seconds: unknown }).seconds === 'number'
+  ) {
+    return (ts as { seconds: number }).seconds * 1000;
+  }
+  return 0;
+}
+
 type InboxFilter = 'all' | 'direct' | 'groups';
 type ActiveTarget =
   | { type: 'dm'; id: string }

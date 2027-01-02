@@ -74,20 +74,21 @@ export function parseStreamInviteMessage(
   text: string
 ): { mode: StreamVideoMode; callId: string; label: string } | null {
   if (!text) return null;
-  const liveMatch = text.match(/^\[LIVESTREAM:([a-zA-Z0-9_-]{3,64})\]\s*(.*)$/);
+  const clean = text.trim();
+  const liveMatch = clean.match(/^\[LIVESTREAM:([^\]]+)\]\s*([\s\S]*)$/);
   if (liveMatch) {
     return {
       mode: 'livestream',
-      callId: liveMatch[1],
-      label: liveMatch[2] || 'Live stream lesson started.',
+      callId: liveMatch[1].trim(),
+      label: liveMatch[2]?.trim() || 'Live stream lesson started.',
     };
   }
-  const callMatch = text.match(/^\[LIVE_CALL:([a-zA-Z0-9_-]{3,64})\]\s*(.*)$/);
+  const callMatch = clean.match(/^\[LIVE_CALL:([^\]]+)\]\s*([\s\S]*)$/);
   if (callMatch) {
     return {
       mode: 'call',
-      callId: callMatch[1],
-      label: callMatch[2] || 'Live video call started.',
+      callId: callMatch[1].trim(),
+      label: callMatch[2]?.trim() || 'Live video call started.',
     };
   }
   return null;
@@ -97,20 +98,21 @@ export function parseStreamCallEndedMessage(
   text: string
 ): { mode: StreamVideoMode; callId: string; label: string } | null {
   if (!text) return null;
-  const liveMatch = text.match(/^\[LIVESTREAM_ENDED:([a-zA-Z0-9_-]{3,64})\]\s*(.*)$/);
+  const clean = text.trim();
+  const liveMatch = clean.match(/^\[LIVESTREAM_ENDED:([^\]]+)\]\s*([\s\S]*)$/);
   if (liveMatch) {
     return {
       mode: 'livestream',
-      callId: liveMatch[1],
-      label: liveMatch[2] || 'Livestream ended.',
+      callId: liveMatch[1].trim(),
+      label: liveMatch[2]?.trim() || 'Livestream ended.',
     };
   }
-  const callMatch = text.match(/^\[CALL_ENDED:([a-zA-Z0-9_-]{3,64})\]\s*(.*)$/);
+  const callMatch = clean.match(/^\[CALL_ENDED:([^\]]+)\]\s*([\s\S]*)$/);
   if (callMatch) {
     return {
       mode: 'call',
-      callId: callMatch[1],
-      label: callMatch[2] || 'Video call ended.',
+      callId: callMatch[1].trim(),
+      label: callMatch[2]?.trim() || 'Video call ended.',
     };
   }
   return null;
