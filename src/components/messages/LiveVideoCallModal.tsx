@@ -375,12 +375,12 @@ export function LiveVideoCallModal({
         !hasEndedRef.current &&
         (mode === 'call' || role === 'host')
       ) {
-        // Give a short 2-second grace period in case of quick reconnection, then auto-end
+        // Give a 1-minute grace period (60 seconds) for the other participant to join or pick up
         const timer = setTimeout(() => {
           if (call.state.participants.length <= 1 && !hasEndedRef.current) {
             void performCleanCut();
           }
-        }, 2000);
+        }, 60000);
         return () => clearTimeout(timer);
       }
     });
