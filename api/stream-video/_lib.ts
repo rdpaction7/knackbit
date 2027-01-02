@@ -131,8 +131,15 @@ export async function handleStreamVideoRequest(req: Request): Promise<Response> 
               default_device: 'speaker',
               access_request_enabled: false,
               mic_default_on: true,
+              opus_dtx_enabled: true,
+              redundant_coding_enabled: false,
+              hifi_audio_enabled: false,
             },
-            video: { access_request_enabled: false, camera_default_on: true },
+            video: {
+              access_request_enabled: false,
+              camera_default_on: true,
+              target_resolution: { width: 640, height: 360, bitrate: 400000 },
+            },
           },
         },
       });
