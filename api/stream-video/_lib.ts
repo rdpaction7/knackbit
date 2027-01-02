@@ -118,18 +118,96 @@ export async function handleStreamVideoRequest(req: Request): Promise<Response> 
       console.warn('Stream upsertUsers warning:', syncErr);
     }
 
+    const quotaSettings = {
+      screensharing: {
+        enabled: true,
+        access_request_enabled: false,
+        target_resolution: { width: 1280, height: 720, bitrate: 600000 },
+      },
+      audio: {
+        default_device: 'speaker' as const,
+        access_request_enabled: false,
+        mic_default_on: true,
+        opus_dtx_enabled: true,
+        redundant_coding_enabled: false,
+        hifi_audio_enabled: false,
+      },
+      video: {
+        enabled: true,
+        access_request_enabled: false,
+        camera_default_on: true,
+        target_resolution: { width: 640, height: 360, bitrate: 400000 },
+      },
+    };
+
+    const safeSettings = {
+      screensharing: {
+        enabled: true,
+        access_request_enabled: false,
+      },
+      audio: {
+        default_device: 'speaker' as const,
+        access_request_enabled: false,
+        mic_default_on: true,
+        opus_dtx_enabled: true,
+        redundant_coding_enabled: false,
+        hifi_audio_enabled: false,
+      },
+      video: {
+        enabled: true,
+        access_request_enabled: false,
+        camera_default_on: true,
+      },
+    };
+
+    const call = streamClient.video.call(callType, callId);
+    let created = false;
     try {
-      const call = streamClient.video.call(callType, callId);
-      await call.getOrCreate({
+      const res = await call.getOrCreate({
         data: {
           created_by_id: caller.uid,
-          members: [
-            { user_id: caller.uid, role: 'admin' },
-          ],
+          members: [{ user_id: caller.uid, role: 'admin' }],
+          settings_override: quotaSettings,
         },
       });
+      created = Boolean(res.created);
     } catch (callErr) {
-      console.warn('Stream call getOrCreate warning:', callErr);
+      console.warn('Stream call getOrCreate with quota settings failed, retrying safe settings:', callErr);
+      try {
+        const res = await call.getOrCreate({
+          data: {
+            created_by_id: caller.uid,
+            members: [{ user_id: caller.uid, role: 'admin' }],
+            settings_override: safeSettings,
+          },
+        });
+        created = Boolean(res.created);
+      } catch (retryErr) {
+        console.warn('Stream call getOrCreate fallback warning:', retryErr);
+      }
+    }
+
+    // Repair existing calls that may have had video/screensharing disabled by older overrides
+    if (!created) {
+      try {
+        await call.update({ settings_override: quotaSettings });
+      } catch (updateErr) {
+        console.warn('Stream call.update with quota settings failed, retrying safe settings:', updateErr);
+        try {
+          await call.update({ settings_override: safeSettings });
+        } catch (retryUpdateErr) {
+          console.warn('Stream call.update fallback warning:', retryUpdateErr);
+        }
+      }
+    }
+
+    // Ensure both the host and any joining participant hold admin capability on the call
+    try {
+      await call.updateCallMembers({
+        update_members: [{ user_id: caller.uid, role: 'admin' }],
+      });
+    } catch (memberErr) {
+      console.warn('Stream updateCallMembers warning:', memberErr);
     }
 
     const token = streamClient.generateUserToken({

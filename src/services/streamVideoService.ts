@@ -29,9 +29,10 @@ export class StreamConfigError extends Error {
 }
 
 export function buildStreamCallId(mode: StreamVideoMode, conversationId: string): string {
-  const safeConv = conversationId.replace(/[^a-zA-Z0-9_-]/g, '-');
+  const safeConv = conversationId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40);
   const prefix = mode === 'livestream' ? 'ss-live' : 'ss-dm';
-  return `${prefix}-${safeConv}`.slice(0, 64);
+  const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return `${prefix}-${safeConv}-${suffix}`.slice(0, 64);
 }
 
 export function buildStreamInviteMessage(mode: StreamVideoMode, callId: string): string {
