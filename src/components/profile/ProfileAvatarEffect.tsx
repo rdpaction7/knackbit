@@ -187,8 +187,13 @@ export function ProfileAvatarEffect({
     if ((window as unknown as { __ssSovereignIntroActive?: boolean }).__ssSovereignIntroActive) {
       setHideCrownForIntro(true);
     }
+    let landedTimer: number | null = null;
     const handler = (evt: Event) => {
       const detail = (evt as CustomEvent<{ active?: boolean; landed?: boolean }>).detail;
+      if (landedTimer) {
+        window.clearTimeout(landedTimer);
+        landedTimer = null;
+      }
       if (detail?.active) {
         setHideCrownForIntro(true);
         setJustLanded(false);
@@ -196,12 +201,15 @@ export function ProfileAvatarEffect({
         setHideCrownForIntro(false);
         if (detail?.landed) {
           setJustLanded(true);
-          window.setTimeout(() => setJustLanded(false), 680);
+          landedTimer = window.setTimeout(() => setJustLanded(false), 680);
         }
       }
     };
     window.addEventListener('ss-sovereign-intro', handler);
-    return () => window.removeEventListener('ss-sovereign-intro', handler);
+    return () => {
+      if (landedTimer) window.clearTimeout(landedTimer);
+      window.removeEventListener('ss-sovereign-intro', handler);
+    };
   }, []);
 
   if (def.id === 'none' || (lowAnimations && playKey === 0)) {

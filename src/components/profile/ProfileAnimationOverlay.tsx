@@ -918,7 +918,7 @@ export function ProfileAnimationOverlay({
   };
 
   const overlayNode = (
-    <div ref={rootRef} aria-hidden="true" className={wrapperClass}>
+    <div key={`${def.id}-${playKey}`} ref={rootRef} aria-hidden="true" className={wrapperClass}>
       <div className={isCard || isSovereign ? 'absolute inset-0' : 'ss-fx-parallax absolute inset-0'}>
         {renderEffect(def.id)}
       </div>
