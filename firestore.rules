@@ -88,7 +88,7 @@ service cloud.firestore {
         'none': 0, 'sakura_drift': 14, 'emerald_aurora': 30, 'ember_sparks': 45,
         'cyber_matrix': 60, 'lightning_pulse': 75, 'frost_crystals': 90, 'golden_confetti': 120,
         'neon_plasma': 150, 'bioluminescence': 180, 'water_vortex': 210, 'meteor_shower': 240,
-        'solar_eclipse': 365
+        'solar_eclipse': 365, 'sovereign_rift': 500
       };
       return animId is string && animId in reqDays && (
         animId == 'none' || isOwnerRank() || isAdmin() || (

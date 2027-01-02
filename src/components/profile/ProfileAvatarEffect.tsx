@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { getProfileAnimationDef, type ProfileAnimationId } from '@/src/lib/profileAnimations';
 import { useUiSettings } from '@/src/contexts/UiSettingsContext';
 
@@ -143,6 +143,16 @@ function getOrbitSpec(id: ProfileAnimationId): OrbitSpec {
         spinSec: 3.6,
         orbitCount: 8,
       };
+    case 'sovereign_rift':
+      return {
+        ringGradient: 'conic-gradient(from 0deg, #FFFFFF, #FDE047, #09090B 26%, #F59E0B, #FEF08A, #09090B 72%, #FBBF24, #FFFFFF)',
+        outerRingColor: 'rgba(251,191,36,0.98)',
+        glowColor: 'rgba(245,158,11,0.95)',
+        particleColor: '#FFFFFF',
+        secondaryColor: '#FBBF24',
+        spinSec: 3.2,
+        orbitCount: 8,
+      };
     default:
       return {
         ringGradient: 'none',
@@ -165,6 +175,34 @@ export function ProfileAvatarEffect({
 }: ProfileAvatarEffectProps) {
   const { lowAnimations } = useUiSettings();
   const def = getProfileAnimationDef(animationId);
+  const [hideCrownForIntro, setHideCrownForIntro] = useState(() =>
+    typeof window !== 'undefined'
+      ? Boolean((window as unknown as { __ssSovereignIntroActive?: boolean }).__ssSovereignIntroActive)
+      : false
+  );
+  const [justLanded, setJustLanded] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if ((window as unknown as { __ssSovereignIntroActive?: boolean }).__ssSovereignIntroActive) {
+      setHideCrownForIntro(true);
+    }
+    const handler = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ active?: boolean; landed?: boolean }>).detail;
+      if (detail?.active) {
+        setHideCrownForIntro(true);
+        setJustLanded(false);
+      } else {
+        setHideCrownForIntro(false);
+        if (detail?.landed) {
+          setJustLanded(true);
+          window.setTimeout(() => setJustLanded(false), 680);
+        }
+      }
+    };
+    window.addEventListener('ss-sovereign-intro', handler);
+    return () => window.removeEventListener('ss-sovereign-intro', handler);
+  }, []);
 
   if (def.id === 'none' || (lowAnimations && playKey === 0)) {
     return (
@@ -187,6 +225,7 @@ export function ProfileAvatarEffect({
   const isSakura = def.id === 'sakura_drift';
   const isFrost = def.id === 'frost_crystals';
   const isCyber = def.id === 'cyber_matrix';
+  const isSovereign = def.id === 'sovereign_rift';
 
   return (
     <div
@@ -339,6 +378,61 @@ export function ProfileAvatarEffect({
               animation: 'ss-fx-avatar-scan 2.4s ease-in-out infinite',
             }}
           />
+        </div>
+      )}
+
+      {/* Slightly tilted royal crown perched on top of the avatar for Sovereign Rift (hidden while the flying crown travels from the crack) */}
+      {isSovereign && !hideCrownForIntro && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute z-20"
+          style={{
+            top: -Math.round(size * 0.34),
+            right: -Math.round(size * 0.08),
+            filter:
+              'drop-shadow(0 0 10px rgba(251,191,36,0.95)) drop-shadow(0 2px 6px rgba(0,0,0,0.6))',
+            animation: justLanded
+              ? 'ss-fx-crown-land 0.62s cubic-bezier(0.22, 1, 0.36, 1) 1 forwards'
+              : 'ss-fx-crown-perch 2.8s ease-in-out infinite',
+          }}
+        >
+          <svg
+            viewBox="0 0 120 92"
+            width={Math.round(size * 0.56)}
+            height={Math.round(size * 0.43)}
+          >
+            <defs>
+              <linearGradient id="ss-av-crown-gold" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#FFF7D6" />
+                <stop offset="38%" stopColor="#FBBF24" />
+                <stop offset="75%" stopColor="#D97706" />
+                <stop offset="100%" stopColor="#FEF08A" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M12 72 L4 24 L36 48 L60 8 L84 48 L116 24 L108 72 Z"
+              fill="url(#ss-av-crown-gold)"
+              stroke="#FFFBEB"
+              strokeWidth="4"
+              strokeLinejoin="round"
+            />
+            <rect
+              x="12"
+              y="72"
+              width="96"
+              height="13"
+              rx="4"
+              fill="url(#ss-av-crown-gold)"
+              stroke="#FFFBEB"
+              strokeWidth="3"
+            />
+            <circle cx="60" cy="8" r="6.5" fill="#FFFFFF" />
+            <circle cx="4" cy="24" r="5" fill="#FEF08A" />
+            <circle cx="116" cy="24" r="5" fill="#FEF08A" />
+            <circle cx="60" cy="56" r="8" fill="#EF4444" stroke="#FFFBEB" strokeWidth="2" />
+            <circle cx="34" cy="60" r="5" fill="#38BDF8" stroke="#FFFBEB" strokeWidth="1.5" />
+            <circle cx="86" cy="60" r="5" fill="#38BDF8" stroke="#FFFBEB" strokeWidth="1.5" />
+          </svg>
         </div>
       )}
 

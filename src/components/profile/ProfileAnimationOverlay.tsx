@@ -33,9 +33,15 @@ export function ProfileAnimationOverlay({
   const def = getProfileAnimationDef(animationId);
   const [visible, setVisible] = useState(() => def.id !== 'none');
   const [origin, setOrigin] = useState<{ x: string; y: string }>({ x: '50%', y: '44%' });
+  const [crownTarget, setCrownTarget] = useState<{ dx: number; dy: number; scale: number }>({
+    dx: 0,
+    dy: 0,
+    scale: 0.34,
+  });
   const rootRef = React.useRef<HTMLDivElement | null>(null);
 
   const isCard = mode === 'card';
+  const durationMs = def.durationMs ?? 3950;
   const disabledByMotion = lowAnimations && !forcePlay && !loop;
 
   useEffect(() => {
@@ -48,22 +54,54 @@ export function ProfileAnimationOverlay({
       if (avatarEl) {
         const rect = avatarEl.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
+          const ax = rect.left + rect.width / 2;
+          const ay = rect.top + rect.height / 2;
           setOrigin({
-            x: `${Math.round(rect.left + rect.width / 2)}px`,
-            y: `${Math.round(rect.top + rect.height / 2)}px`,
+            x: `${Math.round(ax)}px`,
+            y: `${Math.round(ay)}px`,
+          });
+          // Compute delta from screen-center crack (50vw, 46vh) to slightly tilted crown perch on avatar
+          const cx = window.innerWidth * 0.5;
+          const cy = window.innerHeight * 0.46;
+          const perchX = rect.left + rect.width * 0.68;
+          const perchY = rect.top - rect.height * 0.08;
+          setCrownTarget({
+            dx: Math.round(perchX - cx),
+            dy: Math.round(perchY - cy),
+            scale: Number(Math.max(0.24, Math.min(0.45, (rect.width * 0.56) / 140)).toFixed(3)),
           });
         } else {
           setOrigin({ x: '50%', y: '44%' });
+          setCrownTarget({ dx: 0, dy: -40, scale: 0.34 });
         }
       } else {
         setOrigin({ x: '50%', y: '44%' });
+        setCrownTarget({ dx: 0, dy: -40, scale: 0.34 });
       }
     }
     setVisible(true);
     if (loop) return;
-    const timer = window.setTimeout(() => setVisible(false), 3950);
-    return () => window.clearTimeout(timer);
-  }, [def.id, playKey, loop, disabledByMotion, isCard]);
+    let handoffTimer: number | null = null;
+    const isSovereignViewport = !isCard && def.id === 'sovereign_rift';
+    if (isSovereignViewport && typeof window !== 'undefined') {
+      const win = window as unknown as { __ssSovereignIntroActive?: boolean };
+      win.__ssSovereignIntroActive = true;
+      window.dispatchEvent(new CustomEvent('ss-sovereign-intro', { detail: { active: true } }));
+      handoffTimer = window.setTimeout(() => {
+        win.__ssSovereignIntroActive = false;
+        window.dispatchEvent(new CustomEvent('ss-sovereign-intro', { detail: { active: false, landed: true } }));
+      }, Math.round(durationMs * 0.8));
+    }
+    const timer = window.setTimeout(() => setVisible(false), durationMs + 80);
+    return () => {
+      window.clearTimeout(timer);
+      if (handoffTimer) window.clearTimeout(handoffTimer);
+      if (isSovereignViewport && typeof window !== 'undefined') {
+        (window as unknown as { __ssSovereignIntroActive?: boolean }).__ssSovereignIntroActive = false;
+        window.dispatchEvent(new CustomEvent('ss-sovereign-intro', { detail: { active: false } }));
+      }
+    };
+  }, [def.id, playKey, loop, disabledByMotion, isCard, durationMs]);
 
   useEffect(() => {
     if (!visible || isCard || typeof window === 'undefined') return;
@@ -96,9 +134,11 @@ export function ProfileAnimationOverlay({
 
   if (!visible || def.id === 'none' || disabledByMotion) return null;
 
+  const isSovereign = def.id === 'sovereign_rift';
+  const envelopeClass = loop ? '' : isSovereign ? 'ss-fx-envelope-sovereign' : 'ss-fx-envelope';
   const wrapperClass = isCard
     ? `ss-fx-allow pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] ${className}`
-    : `ss-fx-allow pointer-events-none fixed inset-0 z-[9999] overflow-hidden ${loop ? '' : 'ss-fx-envelope'} ${forcePlay ? 'ss-fx-force-play' : ''} ${className}`;
+    : `ss-fx-allow pointer-events-none fixed inset-0 z-[9999] overflow-hidden ${envelopeClass} ${forcePlay ? 'ss-fx-force-play' : ''} ${className}`;
 
   const iter = loop ? 'infinite' : '1';
   const fillMode = loop ? 'both' : 'forwards';
@@ -630,6 +670,248 @@ export function ProfileAnimationOverlay({
           </>
         );
 
+      case 'sovereign_rift': {
+        const crownSvg = (sizePx: number) => (
+          <svg
+            viewBox="0 0 120 92"
+            width={sizePx}
+            height={Math.round(sizePx * 0.77)}
+            className="overflow-visible"
+          >
+            <defs>
+              <linearGradient id="ss-sr-gold" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#FFF7D6" />
+                <stop offset="35%" stopColor="#FBBF24" />
+                <stop offset="72%" stopColor="#D97706" />
+                <stop offset="100%" stopColor="#FEF08A" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M12 72 L4 24 L36 48 L60 8 L84 48 L116 24 L108 72 Z"
+              fill="url(#ss-sr-gold)"
+              stroke="#FFFBEB"
+              strokeWidth="3.5"
+              strokeLinejoin="round"
+            />
+            <rect
+              x="12"
+              y="72"
+              width="96"
+              height="13"
+              rx="4"
+              fill="url(#ss-sr-gold)"
+              stroke="#FFFBEB"
+              strokeWidth="2.5"
+            />
+            <circle cx="60" cy="8" r="6" fill="#FFFFFF" />
+            <circle cx="4" cy="24" r="5" fill="#FEF08A" />
+            <circle cx="116" cy="24" r="5" fill="#FEF08A" />
+            <circle cx="60" cy="56" r="7.5" fill="#EF4444" stroke="#FFFBEB" strokeWidth="2" />
+            <circle cx="34" cy="60" r="5" fill="#38BDF8" stroke="#FFFBEB" strokeWidth="1.5" />
+            <circle cx="86" cy="60" r="5" fill="#38BDF8" stroke="#FFFBEB" strokeWidth="1.5" />
+          </svg>
+        );
+
+        if (isCard) {
+          return (
+            <>
+              <svg
+                viewBox="0 0 120 120"
+                preserveAspectRatio="none"
+                className="absolute left-1/2 top-1/2 h-full w-24"
+                style={{
+                  animation: 'ss-fx-rift-void-card 3.2s ease-in-out infinite',
+                  filter: 'drop-shadow(0 0 8px rgba(251,191,36,0.9))',
+                }}
+              >
+                <path
+                  d="M61 0 L66 15 L62 24 L74 37 L70 46 L82 61 L75 74 L79 86 L68 102 L63 120 L57 120 L53 105 L44 92 L48 79 L37 64 L44 50 L40 38 L52 25 L50 13 L56 0 Z"
+                  fill="#000000"
+                  stroke="#FDE68A"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <div
+                className="absolute left-1/2 top-1/2"
+                style={{
+                  animation: 'ss-fx-crown-card 3.2s ease-in-out infinite',
+                  filter: 'drop-shadow(0 0 10px #FBBF24)',
+                }}
+              >
+                {crownSvg(34)}
+              </div>
+            </>
+          );
+        }
+
+        // Organic asymmetric jagged fracture path (pure pitch-black interior, natural rock/glass edges)
+        const mainCrackPath =
+          'M256 0 L269 44 L258 68 L286 112 L274 134 L318 192 L302 224 L352 288 L334 316 L388 392 L368 424 L406 488 L382 522 L396 566 L360 622 L374 658 L328 730 L338 764 L296 832 L304 868 L272 932 L264 968 L252 1000 L240 1000 L232 958 L216 916 L224 882 L188 814 L198 780 L154 712 L166 678 L120 604 L134 570 L96 508 L118 474 L106 432 L144 372 L130 338 L178 272 L164 238 L208 178 L196 146 L232 92 L222 62 L242 26 L246 0 Z';
+
+        return (
+          <div
+            className="absolute inset-0"
+            style={{
+              animation: 'ss-fx-screen-shake 1.4s ease-out 1',
+            }}
+          >
+            {/* Initial explosive flash — fades completely away so the void crack stays pitch black */}
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(circle at 50% 48%, #FFFFFF 0%, #FEF08A 22%, #F59E0B 48%, rgba(16,8,2,0.82) 100%)',
+                animation: 'ss-fx-rift-flash 5.6s ease-out 1 forwards',
+              }}
+            />
+
+            {/* Expanding shockwave rings from the center explosion */}
+            {[0, 1].map((r) => (
+              <div
+                key={`sr-ring-${r}`}
+                className="absolute left-1/2 top-[48%] rounded-full"
+                style={{
+                  width: '44vmin',
+                  height: '44vmin',
+                  border: '5px solid #FEF08A',
+                  boxShadow: '0 0 38px #F59E0B, inset 0 0 22px #FFFFFF',
+                  animation: `ss-fx-vortex-ripple ${1.55 + r * 0.36}s ease-out ${r * 0.14}s 1 forwards`,
+                }}
+              />
+            ))}
+
+            {/* Secondary branching hairline glass/ground fractures spreading out from the tear */}
+            <svg
+              viewBox="0 0 500 1000"
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute left-1/2 top-1/2 h-[104vh] w-[96vw] max-w-[780px]"
+              style={{
+                animation: 'ss-fx-rift-branches 5.6s ease-out 1 forwards',
+                filter: 'drop-shadow(0 0 6px rgba(251,191,36,0.85))',
+              }}
+            >
+              <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="208,178 164,154 138,166 96,142" stroke="#FDE68A" strokeWidth="2.4" strokeOpacity="0.88" />
+                <polyline points="178,272 132,248 104,264 62,238" stroke="#F59E0B" strokeWidth="2.2" strokeOpacity="0.78" />
+                <polyline points="120,604 72,588 46,612 14,598" stroke="#FDE68A" strokeWidth="2.6" strokeOpacity="0.85" />
+                <polyline points="154,712 110,736 86,724 44,758" stroke="#F59E0B" strokeWidth="2" strokeOpacity="0.75" />
+                <polyline points="188,814 148,842 122,836" stroke="#FEF08A" strokeWidth="1.8" strokeOpacity="0.7" />
+                <polyline points="318,192 362,168 388,184 434,158" stroke="#FDE68A" strokeWidth="2.4" strokeOpacity="0.88" />
+                <polyline points="352,288 398,266 426,282 472,254" stroke="#F59E0B" strokeWidth="2.2" strokeOpacity="0.8" />
+                <polyline points="406,488 446,472 474,496 498,484" stroke="#FEF08A" strokeWidth="2.6" strokeOpacity="0.9" />
+                <polyline points="360,622 406,648 432,636 474,668" stroke="#FDE68A" strokeWidth="2.4" strokeOpacity="0.82" />
+                <polyline points="328,730 374,756 398,744 438,772" stroke="#F59E0B" strokeWidth="2" strokeOpacity="0.74" />
+                <polyline points="296,832 338,856 364,848" stroke="#FEF08A" strokeWidth="1.8" strokeOpacity="0.68" />
+              </g>
+            </svg>
+
+            {/* Primary natural vertical void crack — pure opaque #000000 nothingness inside */}
+            <svg
+              viewBox="0 0 500 1000"
+              preserveAspectRatio="none"
+              className="absolute left-1/2 top-1/2 h-[106vh] w-[68vw] max-w-[600px]"
+              style={{
+                transformOrigin: '50% 50%',
+                animation: 'ss-fx-rift-void 5.6s cubic-bezier(0.22, 1, 0.36, 1) 1 forwards',
+                filter:
+                  'drop-shadow(0 0 12px rgba(251,191,36,0.92)) drop-shadow(0 0 32px rgba(245,158,11,0.58))',
+              }}
+            >
+              {/* Soft molten amber outer fracture edge */}
+              <path
+                d={mainCrackPath}
+                fill="#000000"
+                stroke="#F59E0B"
+                strokeWidth="7"
+                strokeLinejoin="miter"
+              />
+              {/* Crisp sharp fractured glass inner rim */}
+              <path
+                d={mainCrackPath}
+                fill="#000000"
+                stroke="#FFFBEB"
+                strokeWidth="2.5"
+                strokeLinejoin="miter"
+              />
+            </svg>
+
+            {/* Brief initial vertical strike bolt — vanishes by 13% so nothing sits inside the void */}
+            <svg
+              viewBox="0 0 120 1000"
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute inset-y-0 left-1/2 h-full w-24 -translate-x-1/2"
+              style={{
+                animation: 'ss-fx-rift-seam 5.6s cubic-bezier(0.22, 1, 0.36, 1) 1 forwards',
+                filter: 'drop-shadow(0 0 14px #FFFFFF) drop-shadow(0 0 28px #F59E0B)',
+              }}
+            >
+              <polyline
+                points="60,0 66,95 54,190 68,310 50,435 67,560 52,695 66,830 58,925 60,1000"
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth="4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+
+            {/* Explosive rock/gold shards blasting sideways from the vertical tear */}
+            {particles.slice(0, 28).map((p) => {
+              const side = p.id % 2 === 0 ? 1 : -1;
+              const sx = side * (160 + seededRand(p.id * 9 + 1) * 420);
+              const sy = (seededRand(p.id * 11 + 2) - 0.5) * 480;
+              return (
+                <span
+                  key={`shard-${p.id}`}
+                  className="absolute left-1/2"
+                  style={{
+                    top: `${10 + seededRand(p.id * 7 + 3) * 80}%`,
+                    width: `${8 + (p.id % 4) * 6}px`,
+                    height: `${4 + (p.id % 3) * 4}px`,
+                    background: p.huePick === 0 ? '#FFFFFF' : p.huePick === 1 ? '#FDE047' : '#0B0B0D',
+                    border: p.huePick >= 2 ? '1px solid #FBBF24' : undefined,
+                    boxShadow: '0 0 10px rgba(251,191,36,0.85)',
+                    clipPath: 'polygon(0 50%, 40% 0, 100% 35%, 72% 100%)',
+                    ['--ss-sx' as string]: `${Math.round(sx)}px`,
+                    ['--ss-sy' as string]: `${Math.round(sy)}px`,
+                    ['--ss-rot' as string]: `${side * (160 + (p.id % 5) * 60)}deg`,
+                    animation: `ss-fx-rift-shard ${1.2 + (p.id % 4) * 0.25}s cubic-bezier(0.22, 1, 0.36, 1) ${0.06 + (p.id % 5) * 0.04}s 1 forwards`,
+                  }}
+                />
+              );
+            })}
+
+            {/* Subtle golden aura halo strictly around the emerging crown (leaves the rest of the crack pure black) */}
+            <div
+              className="absolute left-1/2 top-[46%] rounded-full"
+              style={{
+                width: '44vmin',
+                height: '44vmin',
+                background:
+                  'conic-gradient(from 0deg, rgba(254,240,138,0.58) 0deg 14deg, transparent 14deg 45deg, rgba(251,191,36,0.48) 45deg 60deg, transparent 60deg 90deg, rgba(254,240,138,0.58) 90deg 105deg, transparent 105deg 135deg, rgba(251,191,36,0.48) 135deg 150deg, transparent 150deg 180deg, rgba(254,240,138,0.58) 180deg 195deg, transparent 195deg 225deg, rgba(251,191,36,0.48) 225deg 240deg, transparent 240deg 270deg, rgba(254,240,138,0.58) 270deg 285deg, transparent 285deg 315deg, rgba(251,191,36,0.48) 315deg 330deg, transparent 330deg 360deg)',
+                WebkitMask: 'radial-gradient(circle, #fff 0%, rgba(255,255,255,0.4) 40%, transparent 68%)',
+                mask: 'radial-gradient(circle, #fff 0%, rgba(255,255,255,0.4) 40%, transparent 68%)',
+                animation: 'ss-fx-rift-rays 5.6s ease-out 1 forwards',
+              }}
+            />
+
+            {/* Single royal crown emerges from the void crack and floats onto the avatar */}
+            <div
+              className="absolute left-1/2 top-[46%]"
+              style={{
+                ['--ss-crown-dx' as string]: `${crownTarget.dx}px`,
+                ['--ss-crown-dy' as string]: `${crownTarget.dy}px`,
+                ['--ss-crown-scale' as string]: `${crownTarget.scale}`,
+                animation: 'ss-fx-crown-emerge 5.6s cubic-bezier(0.22, 1, 0.36, 1) 1 forwards',
+              }}
+            >
+              {crownSvg(124)}
+            </div>
+          </div>
+        );
+      }
+
       default:
         return null;
     }
@@ -637,7 +919,7 @@ export function ProfileAnimationOverlay({
 
   const overlayNode = (
     <div ref={rootRef} aria-hidden="true" className={wrapperClass}>
-      <div className={isCard ? 'absolute inset-0' : 'ss-fx-parallax absolute inset-0'}>
+      <div className={isCard || isSovereign ? 'absolute inset-0' : 'ss-fx-parallax absolute inset-0'}>
         {renderEffect(def.id)}
       </div>
     </div>

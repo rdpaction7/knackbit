@@ -11,7 +11,8 @@ export type ProfileAnimationId =
   | 'bioluminescence'
   | 'water_vortex'
   | 'meteor_shower'
-  | 'solar_eclipse';
+  | 'solar_eclipse'
+  | 'sovereign_rift';
 
 export type ProfileAnimationRarity = 'default' | 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
 
@@ -23,7 +24,6 @@ export interface ProfileAnimationDef {
   rarity: ProfileAnimationRarity;
   accentColor: string;
   swatchGradient: string;
-  videoUrl?: string;
   durationMs?: number;
 }
 
@@ -144,6 +144,16 @@ export const PROFILE_ANIMATIONS: ProfileAnimationDef[] = [
     rarity: 'mythic',
     accentColor: '#FBBF24',
     swatchGradient: 'linear-gradient(135deg, #3D2404 0%, #07050A 60%, #FBBF2466 100%)',
+  },
+  {
+    id: 'sovereign_rift',
+    name: 'Sovereign Rift',
+    description: 'An explosive vertical void tears the screen open, reveals a royal crown that floats onto your avatar, and leaves a tilted crown orbiting forever.',
+    requiredStreakDays: 500,
+    rarity: 'mythic',
+    accentColor: '#F5C451',
+    swatchGradient: 'linear-gradient(90deg, #1E1404 0%, #000000 38%, #000000 62%, #2B1B05 100%)',
+    durationMs: 5600,
   },
 ];
 
