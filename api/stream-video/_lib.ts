@@ -104,13 +104,13 @@ export async function handleStreamVideoRequest(req: Request): Promise<Response> 
 
     const streamClient = new StreamClient(config.apiKey, config.apiSecret);
 
-    // Best-effort profile sync so Stream shows the participant's name & photo
+    // Best-effort profile sync so Stream shows the participant's name, photo, and admin capabilities
     try {
       await streamClient.upsertUsers([
         {
           id: caller.uid,
           name: displayName,
-          role: 'user',
+          role: 'admin',
           ...(image ? { image } : {}),
         },
       ]);
@@ -118,8 +118,31 @@ export async function handleStreamVideoRequest(req: Request): Promise<Response> 
       console.warn('Stream upsertUsers warning:', syncErr);
     }
 
+    // Ensure the call is created with unrestricted media publishing and call termination capability
+    try {
+      const call = streamClient.video.call(callType, callId);
+      await call.getOrCreate({
+        data: {
+          created_by_id: caller.uid,
+          members: [{ user_id: caller.uid, role: 'admin' }],
+          settings_override: {
+            screensharing: { enabled: true, access_request_enabled: false },
+            audio: {
+              default_device: 'speaker',
+              access_request_enabled: false,
+              mic_default_on: true,
+            },
+            video: { access_request_enabled: false, camera_default_on: true },
+          },
+        },
+      });
+    } catch (callErr) {
+      console.warn('Stream call getOrCreate warning:', callErr);
+    }
+
     const token = streamClient.generateUserToken({
       user_id: caller.uid,
+      role: 'admin',
       validity_in_seconds: TOKEN_TTL_SECONDS,
     });
 

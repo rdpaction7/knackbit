@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Call,
-  CallControls,
   CallingState,
   LivestreamLayout,
   SpeakerLayout,
@@ -20,6 +19,7 @@ import {
   MicOff,
   PhoneOff,
   Radio,
+  ScreenShare,
   Users,
   Video,
   VideoOff,
@@ -32,7 +32,7 @@ import {
   type StreamVideoMode,
 } from '@/src/services/streamVideoService';
 
-interface LiveVideoCallModalProps {
+export interface LiveVideoCallModalProps {
   open: boolean;
   mode: StreamVideoMode;
   role: 'host' | 'viewer';
@@ -42,18 +42,36 @@ interface LiveVideoCallModalProps {
   displayName: string;
   avatarUrl?: string;
   onClose: () => void;
+  onEndCall?: (info: {
+    durationSeconds?: number;
+    callId: string;
+    mode: StreamVideoMode;
+  }) => void;
 }
 
 function VideoCallStage({
-  onLeave,
+  call,
   title,
+  onEndCall,
 }: {
-  onLeave: () => void;
+  call: Call;
   title: string;
+  onEndCall: () => void;
 }) {
-  const { useCallCallingState, useParticipantCount } = useCallStateHooks();
+  const {
+    useCallCallingState,
+    useParticipantCount,
+    useCameraState,
+    useMicrophoneState,
+    useScreenShareState,
+  } = useCallStateHooks();
   const callingState = useCallCallingState();
   const participantCount = useParticipantCount();
+
+  const { camera, isMute: camMuted } = useCameraState();
+  const { microphone, isMute: micMuted } = useMicrophoneState();
+  const { screenShare, isMute: screenShareMuted } = useScreenShareState();
+  const isScreenSharing = !screenShareMuted;
 
   if (callingState === CallingState.JOINING || callingState === CallingState.IDLE) {
     return (
@@ -73,11 +91,65 @@ function VideoCallStage({
           <span>{participantCount === 1 ? 'participant' : 'participants'}</span>
         </span>
       </div>
+
       <div className="min-h-0 flex-1 overflow-hidden px-2 pb-2 sm:px-4">
         <SpeakerLayout participantsBarPosition="bottom" />
       </div>
-      <div className="flex shrink-0 items-center justify-center border-t border-white/10 bg-black/40 px-4 py-3">
-        <CallControls onLeave={onLeave} />
+
+      {/* Control bar: ensures mic, camera, screen share, and clean call cutting */}
+      <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-white/10 bg-black/60 px-4 py-3 backdrop-blur-sm">
+        <button
+          type="button"
+          onClick={() => void microphone.toggle()}
+          className={`inline-flex h-11 w-11 items-center justify-center rounded-full transition-all ${
+            micMuted
+              ? 'bg-[#FF4D4F] text-white hover:bg-[#e14143]'
+              : 'bg-white/15 text-white hover:bg-white/25'
+          }`}
+          aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
+          title={micMuted ? 'Unmute microphone' : 'Mute microphone'}
+        >
+          {micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void camera.toggle()}
+          className={`inline-flex h-11 w-11 items-center justify-center rounded-full transition-all ${
+            camMuted
+              ? 'bg-[#FF4D4F] text-white hover:bg-[#e14143]'
+              : 'bg-white/15 text-white hover:bg-white/25'
+          }`}
+          aria-label={camMuted ? 'Turn camera on' : 'Turn camera off'}
+          title={camMuted ? 'Turn camera on' : 'Turn camera off'}
+        >
+          {camMuted ? <VideoOff className="h-4 w-4" /> : <Video className="h-4 w-4" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void screenShare.toggle()}
+          className={`inline-flex h-11 w-11 items-center justify-center rounded-full transition-all ${
+            isScreenSharing
+              ? 'bg-[#00D68F] text-[#041B16] hover:bg-[#19E29E]'
+              : 'bg-white/15 text-white hover:bg-white/25'
+          }`}
+          aria-label={isScreenSharing ? 'Stop sharing screen' : 'Share screen'}
+          title={isScreenSharing ? 'Stop sharing screen' : 'Share screen'}
+        >
+          <ScreenShare className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onEndCall}
+          className="inline-flex h-11 items-center gap-2 rounded-full bg-[#FF4D4F] px-5 text-xs font-semibold text-white shadow-lg shadow-[#FF4D4F]/20 transition-all hover:bg-[#e14143]"
+          aria-label="End call"
+          title="End call"
+        >
+          <PhoneOff className="h-4 w-4" />
+          <span>End Call</span>
+        </button>
       </div>
     </div>
   );
@@ -87,12 +159,14 @@ function LivestreamStage({
   call,
   role,
   title,
-  onLeave,
+  onEndCall,
+  onLeaveViewer,
 }: {
   call: Call;
   role: 'host' | 'viewer';
   title: string;
-  onLeave: () => void;
+  onEndCall: () => void;
+  onLeaveViewer: () => void;
 }) {
   const {
     useCallCallingState,
@@ -200,18 +274,18 @@ function LivestreamStage({
               }`}
             >
               <Radio className="h-3.5 w-3.5" />
-              {togglingLive ? 'Updating...' : isLive ? 'End livestream' : 'Go live'}
+              {togglingLive ? 'Updating...' : isLive ? 'End live broadcast' : 'Go live'}
             </button>
           </>
         )}
 
         <button
           type="button"
-          onClick={onLeave}
+          onClick={role === 'host' ? onEndCall : onLeaveViewer}
           className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white/15 px-4 text-xs font-semibold text-white transition-colors hover:bg-white/25"
         >
           <PhoneOff className="h-3.5 w-3.5" />
-          {role === 'host' ? 'Leave studio' : 'Leave stream'}
+          {role === 'host' ? 'End studio session' : 'Leave stream'}
         </button>
       </div>
     </div>
@@ -228,6 +302,7 @@ export function LiveVideoCallModal({
   displayName,
   avatarUrl,
   onClose,
+  onEndCall,
 }: LiveVideoCallModalProps) {
   useBodyScrollLock(open, onClose);
 
@@ -236,9 +311,64 @@ export function LiveVideoCallModal({
   const [connecting, setConnecting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [missingCredsAppId, setMissingCredsAppId] = useState<string | null>(null);
+  const [remoteEnded, setRemoteEnded] = useState(false);
 
   const activeClientRef = useRef<StreamVideoClient | null>(null);
   const activeCallRef = useRef<Call | null>(null);
+  const callStartTimeRef = useRef<number | null>(null);
+  const hasJoinedRef = useRef(false);
+  const hasEndedRef = useRef(false);
+
+  const performCleanCut = async () => {
+    if (hasEndedRef.current) return;
+    hasEndedRef.current = true;
+
+    const currentCall = activeCallRef.current;
+    const currentClient = activeClientRef.current;
+
+    const durationSeconds = callStartTimeRef.current
+      ? Math.max(1, Math.round((Date.now() - callStartTimeRef.current) / 1000))
+      : undefined;
+
+    // Send the ended message in messages if we had joined the session
+    if (hasJoinedRef.current && (mode === 'call' || role === 'host')) {
+      try {
+        onEndCall?.({ durationSeconds, callId, mode });
+      } catch (err) {
+        console.warn('onEndCall callback error:', err);
+      }
+    }
+
+    if (currentCall) {
+      try {
+        // Immediately release media devices so browser camera / mic indicator turns off
+        await currentCall.camera.disable().catch(() => {});
+        await currentCall.microphone.disable().catch(() => {});
+        await currentCall.screenShare.disable().catch(() => {});
+
+        // Terminate call on Stream server so it cuts cleanly for both sides
+        if (mode === 'call' || role === 'host') {
+          await currentCall.endCall().catch(async () => {
+            await currentCall.leave().catch(() => {});
+          });
+        } else {
+          await currentCall.leave().catch(() => {});
+        }
+      } catch (err) {
+        console.warn('Call termination error:', err);
+      }
+    }
+
+    if (currentClient) {
+      try {
+        await currentClient.disconnectUser().catch(() => {});
+      } catch {
+        // ignore disconnect errors
+      }
+    }
+
+    onClose();
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -247,6 +377,10 @@ export function LiveVideoCallModal({
     setConnecting(true);
     setErrorMsg('');
     setMissingCredsAppId(null);
+    setRemoteEnded(false);
+    hasEndedRef.current = false;
+    hasJoinedRef.current = false;
+    callStartTimeRef.current = null;
 
     const teardown = async () => {
       const prevCall = activeCallRef.current;
@@ -255,16 +389,20 @@ export function LiveVideoCallModal({
       activeClientRef.current = null;
       setCall(null);
       setClient(null);
+
       if (prevCall) {
         try {
-          await prevCall.leave();
+          await prevCall.camera.disable().catch(() => {});
+          await prevCall.microphone.disable().catch(() => {});
+          await prevCall.screenShare.disable().catch(() => {});
+          await prevCall.leave().catch(() => {});
         } catch {
           // ignore cleanup errors
         }
       }
       if (prevClient) {
         try {
-          await prevClient.disconnectUser();
+          await prevClient.disconnectUser().catch(() => {});
         } catch {
           // ignore cleanup errors
         }
@@ -305,6 +443,17 @@ export function LiveVideoCallModal({
 
         const videoCall = videoClient.call(session.callType, session.callId);
 
+        // Listen for call ending event from the other party
+        videoCall.on('call.ended', () => {
+          setRemoteEnded(true);
+          void videoCall.camera.disable().catch(() => {});
+          void videoCall.microphone.disable().catch(() => {});
+          void videoCall.screenShare.disable().catch(() => {});
+          setTimeout(() => {
+            onClose();
+          }, 2400);
+        });
+
         if (mode === 'livestream' && role === 'viewer') {
           await videoCall.join({ create: false });
         } else {
@@ -321,6 +470,8 @@ export function LiveVideoCallModal({
           return;
         }
 
+        callStartTimeRef.current = Date.now();
+        hasJoinedRef.current = true;
         activeClientRef.current = videoClient;
         activeCallRef.current = videoCall;
         setClient(videoClient);
@@ -371,14 +522,14 @@ export function LiveVideoCallModal({
               <p className="truncate text-[11px] text-white/60">
                 {mode === 'livestream'
                   ? 'Low-latency live broadcast powered by Stream Video'
-                  : 'Encrypted live video call powered by Stream Video'}
+                  : 'Live video call powered by Stream Video'}
               </p>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => void performCleanCut()}
             aria-label="Close video session"
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 transition-colors hover:bg-white/20 hover:text-white"
           >
@@ -388,7 +539,24 @@ export function LiveVideoCallModal({
 
         {/* Body */}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {errorMsg ? (
+          {remoteEnded ? (
+            <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+              <div className="flex h-14 w-14 items-center justify-center rounded-full bg-red-500/15 text-red-500">
+                <PhoneOff className="h-7 w-7" />
+              </div>
+              <h3 className="mt-4 text-base font-semibold text-white">Call Ended</h3>
+              <p className="mt-1.5 text-xs text-white/70">
+                The call has ended. Returning to conversation...
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="mt-6 inline-flex h-9 items-center rounded-full bg-white/15 px-5 text-xs font-semibold text-white hover:bg-white/25"
+              >
+                Close
+              </button>
+            </div>
+          ) : errorMsg ? (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FF4D4F]/15 text-[#FF7A7C]">
                 <AlertCircle className="h-6 w-6" />
@@ -440,10 +608,15 @@ export function LiveVideoCallModal({
                       call={call}
                       role={role}
                       title={title}
-                      onLeave={onClose}
+                      onEndCall={() => void performCleanCut()}
+                      onLeaveViewer={onClose}
                     />
                   ) : (
-                    <VideoCallStage title={title} onLeave={onClose} />
+                    <VideoCallStage
+                      call={call}
+                      title={title}
+                      onEndCall={() => void performCleanCut()}
+                    />
                   )}
                 </StreamTheme>
               </StreamCall>

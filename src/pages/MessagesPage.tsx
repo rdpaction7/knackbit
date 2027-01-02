@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
   CalendarClock,
@@ -9,6 +9,7 @@ import {
   Hash,
   Link2,
   Lock,
+  PhoneOff,
   Plus,
   Radio,
   Search,
@@ -42,8 +43,10 @@ import {
   StudyGroupRoom,
 } from '@/src/components/community/StudyGroupRoom';
 import {
+  buildStreamCallEndedMessage,
   buildStreamCallId,
   buildStreamInviteMessage,
+  parseStreamCallEndedMessage,
   parseStreamInviteMessage,
   type StreamVideoMode,
 } from '@/src/services/streamVideoService';
@@ -86,6 +89,33 @@ const LiveVideoCallModal = React.lazy(() =>
   }))
 );
 
+function formatMessageTime(raw: unknown): string {
+  if (!raw) return '';
+  let ms: number | null = null;
+  if (typeof raw === 'number') ms = raw;
+  else if (raw instanceof Date) ms = raw.getTime();
+  else if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'toMillis' in raw &&
+    typeof (raw as { toMillis: () => number }).toMillis === 'function'
+  ) {
+    ms = (raw as { toMillis: () => number }).toMillis();
+  } else if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'seconds' in raw &&
+    typeof (raw as { seconds: number }).seconds === 'number'
+  ) {
+    ms = (raw as { seconds: number }).seconds * 1000;
+  }
+  if (!ms || Number.isNaN(ms)) return '';
+  return new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(ms));
+}
+
 type InboxFilter = 'all' | 'direct' | 'groups';
 type ActiveTarget =
   | { type: 'dm'; id: string }
@@ -124,6 +154,16 @@ export function MessagesPage({
   const [joiningInvite, setJoiningInvite] = useState(false);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const endedCallIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const msg of messages) {
+      const parsed = parseStreamCallEndedMessage(msg.text);
+      if (parsed?.callId) {
+        set.add(parsed.callId);
+      }
+    }
+    return set;
+  }, [messages]);
   const [scheduledLessons, setScheduledLessons] = useState<ScheduledVideoLesson[]>([]);
   const [badgesMap, setBadgesMap] = useState<Map<string, VerifiedMember>>(new Map());
   const [ratingSummaries, setRatingSummaries] = useState<Map<string, RatingSummary>>(new Map());
@@ -509,6 +549,26 @@ export function MessagesPage({
       });
     } catch {
       // Non-fatal: call modal still opens even if chat invite fails
+    }
+  };
+
+  const handleEndVideoSession = async (stats: {
+    durationSeconds?: number;
+    callId: string;
+    mode: StreamVideoMode;
+  }) => {
+    setActiveVideoSession(null);
+    if (!activeConv || !activeOther || !user) return;
+    try {
+      await sendMessage({
+        conversationId: activeConv.id,
+        senderId: user.uid,
+        senderName: profile?.displayName || user.displayName || 'Member',
+        recipientId: activeOther.uid,
+        text: buildStreamCallEndedMessage(stats.mode, stats.callId, stats.durationSeconds),
+      });
+    } catch (err) {
+      console.warn('Failed to send call ended message:', err);
     }
   };
 
@@ -1182,10 +1242,30 @@ export function MessagesPage({
                       );
                     }
 
+                    const streamEnded = parseStreamCallEndedMessage(m.text);
+                    if (streamEnded) {
+                      return (
+                        <div key={m.id} className="my-2.5 flex justify-center">
+                          <div className="inline-flex items-center gap-2 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3.5 py-1.5 text-xs text-[var(--text-espresso)] shadow-sm">
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-red-500/10 text-red-500">
+                              <PhoneOff className="h-3 w-3" />
+                            </span>
+                            <span className="font-medium text-[var(--text-espresso)]">
+                              {streamEnded.label}
+                            </span>
+                            <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
+                              {formatMessageTime(m.createdAt)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    }
+
                     const streamInvite = parseStreamInviteMessage(m.text);
                     if (streamInvite) {
                       const isLivestream = streamInvite.mode === 'livestream';
                       const joinRole: 'host' | 'viewer' = isLivestream && !mine ? 'viewer' : 'host';
+                      const isCallEnded = endedCallIds.has(streamInvite.callId);
                       return (
                         <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                           <div className="w-full max-w-[88%] rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-3.5 text-xs text-[var(--text-espresso)] sm:max-w-[74%]">
@@ -1203,35 +1283,42 @@ export function MessagesPage({
                                 {isLivestream ? 'Live Stream Lesson' : 'Live Video Call'}
                               </span>
                               <span className="font-mono-tabular text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                                Stream
+                                {isCallEnded ? 'Ended' : 'Stream'}
                               </span>
                             </div>
                             <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-umber)]">
                               {streamInvite.label}
                             </p>
-                            <button
-                              type="button"
-                              disabled={Boolean(activeConv.blockedBy)}
-                              onClick={() =>
-                                setActiveVideoSession({
-                                  mode: streamInvite.mode,
-                                  role: joinRole,
-                                  callId: streamInvite.callId,
-                                })
-                              }
-                              className="mt-3 inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45"
-                            >
-                              {isLivestream ? (
-                                <Radio className="h-3.5 w-3.5" />
-                              ) : (
-                                <Video className="h-3.5 w-3.5" />
-                              )}
-                              {isLivestream
-                                ? mine
-                                  ? 'Open studio'
-                                  : 'Watch livestream'
-                                : 'Join call'}
-                            </button>
+                            {isCallEnded ? (
+                              <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-black/5 px-3 py-1.5 text-[11px] font-medium text-[var(--text-muted)] dark:bg-white/10">
+                                <PhoneOff className="h-3.5 w-3.5 text-red-500/80" />
+                                <span>Call ended</span>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={Boolean(activeConv.blockedBy)}
+                                onClick={() =>
+                                  setActiveVideoSession({
+                                    mode: streamInvite.mode,
+                                    role: joinRole,
+                                    callId: streamInvite.callId,
+                                  })
+                                }
+                                className="mt-3 inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45"
+                              >
+                                {isLivestream ? (
+                                  <Radio className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Video className="h-3.5 w-3.5" />
+                                )}
+                                {isLivestream
+                                  ? mine
+                                    ? 'Open studio'
+                                    : 'Watch livestream'
+                                  : 'Join call'}
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -1404,6 +1491,7 @@ export function MessagesPage({
             displayName={profile?.displayName || user.displayName || 'Member'}
             avatarUrl={profile?.avatarUrl || ''}
             onClose={() => setActiveVideoSession(null)}
+            onEndCall={handleEndVideoSession}
           />
         </React.Suspense>
       )}

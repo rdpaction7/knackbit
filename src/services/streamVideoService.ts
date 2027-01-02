@@ -41,6 +41,35 @@ export function buildStreamInviteMessage(mode: StreamVideoMode, callId: string):
   return `[LIVE_CALL:${callId}] Started a live video call — tap Join Call to connect.`;
 }
 
+export function formatCallDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  if (m === 0) return `${s}s`;
+  return `${m}m ${s < 10 ? '0' : ''}${s}s`;
+}
+
+export function buildStreamCallEndedMessage(
+  mode: StreamVideoMode,
+  callId: string,
+  durationSeconds?: number
+): string {
+  const formattedDuration =
+    typeof durationSeconds === 'number' && durationSeconds > 0
+      ? formatCallDuration(durationSeconds)
+      : '';
+  const prefix = mode === 'livestream' ? '[LIVESTREAM_ENDED:' : '[CALL_ENDED:';
+  const label =
+    mode === 'livestream'
+      ? formattedDuration
+        ? `Livestream ended • ${formattedDuration}`
+        : 'Livestream ended'
+      : formattedDuration
+        ? `Video call ended • ${formattedDuration}`
+        : 'Video call ended';
+  return `${prefix}${callId}] ${label}`;
+}
+
 export function parseStreamInviteMessage(
   text: string
 ): { mode: StreamVideoMode; callId: string; label: string } | null {
@@ -63,6 +92,30 @@ export function parseStreamInviteMessage(
   }
   return null;
 }
+
+export function parseStreamCallEndedMessage(
+  text: string
+): { mode: StreamVideoMode; callId: string; label: string } | null {
+  if (!text) return null;
+  const liveMatch = text.match(/^\[LIVESTREAM_ENDED:([a-zA-Z0-9_-]{3,64})\]\s*(.*)$/);
+  if (liveMatch) {
+    return {
+      mode: 'livestream',
+      callId: liveMatch[1],
+      label: liveMatch[2] || 'Livestream ended.',
+    };
+  }
+  const callMatch = text.match(/^\[CALL_ENDED:([a-zA-Z0-9_-]{3,64})\]\s*(.*)$/);
+  if (callMatch) {
+    return {
+      mode: 'call',
+      callId: callMatch[1],
+      label: callMatch[2] || 'Video call ended.',
+    };
+  }
+  return null;
+}
+
 
 export async function requestStreamVideoSession(params: {
   mode: StreamVideoMode;
