@@ -14,12 +14,14 @@ import {
 import '@stream-io/video-react-sdk/dist/css/styles.css';
 import {
   AlertCircle,
+  FlipHorizontal2,
   Loader2,
   Mic,
   MicOff,
   PhoneOff,
   Radio,
   ScreenShare,
+  SwitchCamera,
   Users,
   Video,
   VideoOff,
@@ -143,6 +145,7 @@ function VideoCallStage({
   } = useMicrophoneState();
   const {
     camera,
+    direction,
     optionsAwareIsMute: camMuted,
     isTogglePending: camPending,
   } = useCameraState();
@@ -154,6 +157,8 @@ function VideoCallStage({
 
   const isScreenSharing = !screenShareMuted;
   const [mediaError, setMediaError] = useState(initialMediaError);
+  const [isMirrored, setIsMirrored] = useState(false);
+  const [flippingCamera, setFlippingCamera] = useState(false);
 
   useEffect(() => {
     if (initialMediaError) {
@@ -209,6 +214,19 @@ function VideoCallStage({
     }
   };
 
+  const handleFlipCamera = async () => {
+    setMediaError('');
+    setFlippingCamera(true);
+    try {
+      await camera.flip();
+    } catch (err) {
+      const msg = formatMediaError('camera', err);
+      if (msg) setMediaError(msg);
+    } finally {
+      setFlippingCamera(false);
+    }
+  };
+
   if (callingState === CallingState.JOINING || callingState === CallingState.IDLE) {
     return (
       <div className="flex h-full min-h-[360px] flex-col items-center justify-center gap-3 text-white/85">
@@ -230,11 +248,15 @@ function VideoCallStage({
 
       <MediaErrorBanner message={mediaError} onDismiss={() => setMediaError('')} />
 
-      <div className="min-h-0 flex-1 overflow-hidden px-2 pb-2 sm:px-4">
+      <div
+        className={`min-h-0 flex-1 overflow-hidden px-2 pb-2 sm:px-4 ${
+          !isMirrored ? '[&_.str-video__video--mirror:not(:picture-in-picture)]:transform-none!' : ''
+        }`}
+      >
         <SpeakerLayout participantsBarPosition="bottom" />
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-white/10 bg-black/60 px-4 py-3 backdrop-blur-sm">
+      <div className="flex shrink-0 flex-wrap items-center justify-center gap-2.5 border-t border-white/10 bg-black/60 px-4 py-3 backdrop-blur-sm">
         <button
           type="button"
           disabled={micPending}
@@ -263,6 +285,31 @@ function VideoCallStage({
           title={camMuted ? 'Turn camera on' : 'Turn camera off'}
         >
           {camMuted ? <VideoOff className="h-4 w-4" /> : <Video className="h-4 w-4" />}
+        </button>
+
+        <button
+          type="button"
+          disabled={camMuted || camPending || flippingCamera}
+          onClick={() => void handleFlipCamera()}
+          className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition-all hover:bg-white/25 disabled:opacity-45"
+          aria-label={`Flip camera (${direction === 'back' ? 'back' : 'front'})`}
+          title={`Switch camera (${direction === 'back' ? 'back' : 'front'})`}
+        >
+          <SwitchCamera className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setIsMirrored((prev) => !prev)}
+          className={`inline-flex h-11 w-11 items-center justify-center rounded-full transition-all ${
+            isMirrored
+              ? 'bg-[#00D68F] text-[#041B16] hover:bg-[#19E29E]'
+              : 'bg-white/15 text-white hover:bg-white/25'
+          }`}
+          aria-label={isMirrored ? 'Disable mirror preview' : 'Mirror local preview'}
+          title={isMirrored ? 'Preview mirrored (tap to unmirror)' : 'Preview unmirrored (tap to mirror)'}
+        >
+          <FlipHorizontal2 className="h-4 w-4" />
         </button>
 
         <button
@@ -325,6 +372,7 @@ function LivestreamStage({
   const participantCount = useParticipantCount();
   const {
     camera,
+    direction,
     optionsAwareIsMute: camMuted,
     isTogglePending: camPending,
   } = useCameraState();
@@ -341,6 +389,8 @@ function LivestreamStage({
   const isScreenSharing = !screenShareMuted;
   const [togglingLive, setTogglingLive] = useState(false);
   const [mediaError, setMediaError] = useState(initialMediaError);
+  const [isMirrored, setIsMirrored] = useState(false);
+  const [flippingCamera, setFlippingCamera] = useState(false);
 
   useEffect(() => {
     if (initialMediaError) {
@@ -393,6 +443,19 @@ function LivestreamStage({
     } catch (err) {
       const msg = formatMediaError('screenShare', err);
       if (msg) setMediaError(msg);
+    }
+  };
+
+  const handleFlipCamera = async () => {
+    setMediaError('');
+    setFlippingCamera(true);
+    try {
+      await camera.flip();
+    } catch (err) {
+      const msg = formatMediaError('camera', err);
+      if (msg) setMediaError(msg);
+    } finally {
+      setFlippingCamera(false);
     }
   };
 
@@ -455,7 +518,11 @@ function LivestreamStage({
 
       <MediaErrorBanner message={mediaError} onDismiss={() => setMediaError('')} />
 
-      <div className="min-h-0 flex-1 overflow-hidden px-2 pb-2 sm:px-4">
+      <div
+        className={`min-h-0 flex-1 overflow-hidden px-2 pb-2 sm:px-4 ${
+          !isMirrored ? '[&_.str-video__video--mirror:not(:picture-in-picture)]:transform-none!' : ''
+        }`}
+      >
         <LivestreamLayout showParticipantCount={false} showDuration={true} showLiveBadge={false} />
       </div>
 
@@ -485,6 +552,29 @@ function LivestreamStage({
               title={camMuted ? 'Turn camera on' : 'Turn camera off'}
             >
               {camMuted ? <VideoOff className="h-4 w-4" /> : <Video className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              disabled={camMuted || camPending || flippingCamera}
+              onClick={() => void handleFlipCamera()}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25 disabled:opacity-45"
+              aria-label={`Flip camera (${direction === 'back' ? 'back' : 'front'})`}
+              title={`Switch camera (${direction === 'back' ? 'back' : 'front'})`}
+            >
+              <SwitchCamera className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsMirrored((prev) => !prev)}
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
+                isMirrored
+                  ? 'bg-[#00D68F] text-[#041B16] hover:bg-[#19E29E]'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+              aria-label={isMirrored ? 'Disable mirror preview' : 'Mirror local preview'}
+              title={isMirrored ? 'Preview mirrored (tap to unmirror)' : 'Preview unmirrored (tap to mirror)'}
+            >
+              <FlipHorizontal2 className="h-4 w-4" />
             </button>
             <button
               type="button"
