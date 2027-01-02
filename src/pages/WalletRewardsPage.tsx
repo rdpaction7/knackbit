@@ -1,8 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Coins, Flame, PlayCircle } from 'lucide-react';
+import { Calendar, Coins, Crown, Flame, Lock, PlayCircle, Sparkles } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
 import { SKILLCOIN_RULES } from '@/src/lib/constants';
+import {
+  UNLOCKABLE_PROFILE_ANIMATIONS,
+  getRarityBadgeClass,
+  getRarityLabel,
+  isProfileAnimationUnlocked,
+} from '@/src/lib/profileAnimations';
+import { ProfileAnimationOverlay } from '@/src/components/profile/ProfileAnimationOverlay';
 import { verifyRewardedAdCompletion } from '@/src/services/apiService';
 import {
   claimDailyStreak,
@@ -37,7 +44,7 @@ function formatTransactionType(type: CoinTransaction['type']): string {
 }
 
 export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
-  const { user, wallet, streak, profile, isDemo, refreshUserData } = useAuth();
+  const { user, wallet, streak, profile, isDemo, isOwner, isAdmin, refreshUserData } = useAuth();
   const { showToast } = useToast();
 
   const [transactions, setTransactions] = useState<CoinTransaction[]>([]);
@@ -45,6 +52,8 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
   const [claiming, setClaiming] = useState(false);
   const [adStatusMsg, setAdStatusMsg] = useState<string | null>(null);
   const [checkingAd, setCheckingAd] = useState(false);
+  const [previewAnim, setPreviewAnim] = useState<{ id: string; key: number } | null>(null);
+  const [hoveredAnimId, setHoveredAnimId] = useState<string | null>(null);
 
   const loadTransactions = async () => {
     if (!user) {
@@ -105,10 +114,21 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
       if (res.alreadyClaimed) {
         showToast('Today’s daily streak reward was already claimed.', 'info');
       } else {
-        showToast(
-          `Checked in! +${SKILLCOIN_RULES.DAILY_STREAK_REWARD} SkillCoins added (Day ${res.currentStreak} streak).`,
-          'success'
+        const unlockedNow = UNLOCKABLE_PROFILE_ANIMATIONS.find(
+          (a) => a.requiredStreakDays === res.currentStreak
         );
+        if (unlockedNow) {
+          setPreviewAnim((prev) => ({ id: unlockedNow.id, key: (prev?.key ?? 0) + 1 }));
+          showToast(
+            `Day ${res.currentStreak}! You unlocked the "${unlockedNow.name}" profile animation + ${SKILLCOIN_RULES.DAILY_STREAK_REWARD} SC! Equip it in Profile → Appearance.`,
+            'success'
+          );
+        } else {
+          showToast(
+            `Checked in! +${SKILLCOIN_RULES.DAILY_STREAK_REWARD} SkillCoins added (Day ${res.currentStreak} streak).`,
+            'success'
+          );
+        }
       }
       await refreshUserData();
       await loadTransactions();
@@ -247,6 +267,127 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
         </div>
       </section>
 
+      {/* Profile Animation Streak Milestones */}
+      {(() => {
+        const longestStreak = Math.max(streak?.longestStreak ?? 0, streak?.currentStreak ?? 0);
+        const hasAllAccess = isOwner || isAdmin;
+        const nextMilestone = UNLOCKABLE_PROFILE_ANIMATIONS.find(
+          (a) => a.requiredStreakDays > longestStreak
+        );
+        const unlockedCount = UNLOCKABLE_PROFILE_ANIMATIONS.filter((a) =>
+          isProfileAnimationUnlocked(a.id, longestStreak, hasAllAccess)
+        ).length;
+        const pctToNext = nextMilestone
+          ? Math.min(100, Math.round((longestStreak / nextMilestone.requiredStreakDays) * 100))
+          : 100;
+
+        return (
+          <section className="border-b border-[#E2D8C8] py-10">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-[var(--brand-mint-ink)]" />
+                  <h2 className="text-xl font-semibold tracking-[-0.02em] text-[#231B15]">
+                    Profile Animation Rewards
+                  </h2>
+                  {hasAllAccess && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#FBBF24]/18 px-2.5 py-0.5 text-[11px] font-semibold text-[#D97706] dark:text-[#FBBF24]">
+                      <Crown className="h-3 w-3" />
+                      {isOwner ? 'Owner · All 11 Unlocked' : 'Admin · All Unlocked'}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-[#5E5044]">
+                  {nextMilestone && !hasAllAccess
+                    ? `${nextMilestone.requiredStreakDays - longestStreak} more streak day(s) to unlock ${nextMilestone.name}. Tap any card to preview, equip unlocked ones in Profile → Appearance.`
+                    : 'All streak animations unlocked! Equip your favorite anytime in Profile → Appearance.'}
+                </p>
+              </div>
+              <span className="font-mono-tabular text-xs font-semibold text-[#5E5044]">
+                {unlockedCount}/{UNLOCKABLE_PROFILE_ANIMATIONS.length} unlocked
+              </span>
+            </div>
+
+            {!hasAllAccess && nextMilestone && (
+              <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-[#F3EDE2]">
+                <div
+                  className="h-full rounded-full transition-all duration-500"
+                  style={{
+                    width: `${pctToNext}%`,
+                    background: 'linear-gradient(90deg, #00D68F 0%, #34E5AB 100%)',
+                  }}
+                />
+              </div>
+            )}
+
+            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              {UNLOCKABLE_PROFILE_ANIMATIONS.map((anim) => {
+                const unlocked = isProfileAnimationUnlocked(anim.id, longestStreak, hasAllAccess);
+                const isHovered = hoveredAnimId === anim.id;
+                const equipped = profile?.profileAnimation === anim.id;
+                return (
+                  <button
+                    key={anim.id}
+                    type="button"
+                    onMouseEnter={() => setHoveredAnimId(anim.id)}
+                    onMouseLeave={() => setHoveredAnimId((prev) => (prev === anim.id ? null : prev))}
+                    onClick={() => {
+                      setPreviewAnim((prev) => ({ id: anim.id, key: (prev?.key ?? 0) + 1 }));
+                      showToast(
+                        unlocked
+                          ? `Previewing ${anim.name}. Equip it in Profile → Appearance.`
+                          : `Previewing ${anim.name}. Unlocks at ${anim.requiredStreakDays}-day streak.`,
+                        'info'
+                      );
+                    }}
+                    className={`group overflow-hidden rounded-xl border text-left transition-all ${
+                      equipped
+                        ? 'border-[var(--brand-mint)] ring-1 ring-[var(--brand-mint)]'
+                        : unlocked
+                          ? 'border-[var(--lg-border)] hover:border-[var(--brand-mint)]/60'
+                          : 'border-[var(--lg-border)] opacity-85 hover:opacity-100'
+                    }`}
+                  >
+                    <div
+                      className="relative h-20 w-full overflow-hidden"
+                      style={{ background: anim.swatchGradient }}
+                    >
+                      {(isHovered || equipped) && (
+                        <ProfileAnimationOverlay
+                          animationId={anim.id}
+                          mode="card"
+                          loop={true}
+                          forcePlay={true}
+                        />
+                      )}
+                      <span className="font-mono-tabular absolute bottom-1.5 left-1.5 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-semibold text-white">
+                        Day {anim.requiredStreakDays}
+                      </span>
+                      {!unlocked && (
+                        <span className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/55 text-white">
+                          <Lock className="h-2.5 w-2.5" />
+                        </span>
+                      )}
+                    </div>
+                    <div className="bg-[var(--lg-surface)] p-2.5">
+                      <p className="truncate text-xs font-semibold text-[#231B15]">{anim.name}</p>
+                      <div className="mt-1 flex items-center justify-between gap-1">
+                        <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${getRarityBadgeClass(anim.rarity)}`}>
+                          {getRarityLabel(anim.rarity)}
+                        </span>
+                        <span className="text-[10px] font-medium text-[#847566]">
+                          {equipped ? 'Equipped' : unlocked ? 'Unlocked' : `${Math.max(0, anim.requiredStreakDays - longestStreak)}d left`}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
+
       {/* Quiet Optional Rewarded Ad Verification Row */}
       <section className="flex flex-col justify-between gap-5 border-b border-[#E2D8C8] py-8 sm:flex-row sm:items-center">
         <div className="max-w-xl">
@@ -343,6 +484,15 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
           </>
         )}
       </section>
+
+      {previewAnim && (
+        <ProfileAnimationOverlay
+          animationId={previewAnim.id}
+          playKey={previewAnim.key}
+          mode="viewport"
+          forcePlay={true}
+        />
+      )}
     </div>
   );
 }

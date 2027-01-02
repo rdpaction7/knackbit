@@ -10,6 +10,7 @@ import {
   Search,
   Shield,
   ShieldAlert,
+  Sparkles,
   Star,
   Trash2,
   Video,
@@ -26,6 +27,8 @@ import {
   resolveMemberBadgeState,
 } from '@/src/components/ui/MemberBadges';
 import { RateTargetPanel, StarRatingBadge } from '@/src/components/ratings/StarRating';
+import { ProfileAnimationOverlay } from '@/src/components/profile/ProfileAnimationOverlay';
+import { getProfileAnimationDef } from '@/src/lib/profileAnimations';
 import { buildRatingSummaryMap, makeRatingTargetKey } from '@/src/lib/ratingsAndQuota';
 import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 import {
@@ -81,6 +84,8 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
   const [myVerification, setMyVerification] = useState<SkillDemoVerification | null>(null);
   const [showMyAvailability, setShowMyAvailability] = useState(false);
   const [bookingTarget, setBookingTarget] = useState<MentorAvailability | null>(null);
+  const [viewedMember, setViewedMember] = useState<PublicProfile | null>(null);
+  const [memberAnimKey, setMemberAnimKey] = useState(1);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -656,12 +661,20 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                 key={member.uid}
                 className="grid grid-cols-1 items-center gap-5 py-7 md:grid-cols-12"
               >
-                <div className="flex items-start gap-4 md:col-span-5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewedMember(member);
+                    setMemberAnimKey((k) => k + 1);
+                  }}
+                  className="flex items-start gap-4 text-left transition-opacity hover:opacity-90 md:col-span-5"
+                >
                   <MemberAvatar
                     name={member.displayName}
                     seed={member.uid}
                     src={member.avatarUrl}
                     size={52}
+                    interactive={false}
                     className="shrink-0 border border-[#E2D8C8]"
                   />
                   <div className="min-w-0 space-y-1">
@@ -694,7 +707,7 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
                       </p>
                     )}
                   </div>
-                </div>
+                </button>
 
                 <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 md:col-span-4">
                   <div>
@@ -1060,6 +1073,167 @@ export function DiscoverPage({ onOpenAuth, onOpenConversation }: DiscoverPagePro
         onBooked={onOpenConversation}
         onOpenAuth={onOpenAuth}
       />
+
+      {/* Discord-style Member Profile Modal with Entrance Animation */}
+      {viewedMember && (() => {
+        const badge = resolveMemberBadgeState(badgesMap.get(viewedMember.uid));
+        const memberRating = ratingSummaries.get(makeRatingTargetKey('user', viewedMember.uid)) || null;
+        const animDef = getProfileAnimationDef(viewedMember.profileAnimation);
+        const isOwnCard = user?.uid === viewedMember.uid;
+        const modal = (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${viewedMember.displayName} profile`}
+            onClick={() => setViewedMember(null)}
+            className="ss-modal-overlay"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="ss-modal-card relative max-w-md overflow-hidden rounded-[24px] p-0 shadow-2xl"
+            >
+              {/* Banner + Animation Stage */}
+              <div
+                className="relative h-28 w-full overflow-hidden"
+                style={{
+                  background:
+                    animDef.id !== 'none'
+                      ? animDef.swatchGradient
+                      : 'linear-gradient(135deg, var(--brand-pine) 0%, #0A1F1B 100%)',
+                }}
+              >
+                {animDef.id !== 'none' && (
+                  <ProfileAnimationOverlay
+                    animationId={animDef.id}
+                    playKey={memberAnimKey}
+                    mode="card"
+                    loop={true}
+                    forcePlay={true}
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setViewedMember(null)}
+                  aria-label="Close profile"
+                  className="absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white transition-colors hover:bg-black/65"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="relative px-6 pb-6 pt-0">
+                <div className="-mt-10 flex items-end justify-between gap-3">
+                  <MemberAvatar
+                    name={viewedMember.displayName}
+                    seed={viewedMember.uid}
+                    src={viewedMember.avatarUrl}
+                    size={76}
+                    interactive={false}
+                    className="shrink-0 ring-4 ring-[var(--lg-surface-elevated)]"
+                  />
+                  {animDef.id !== 'none' && (
+                    <button
+                      type="button"
+                      onClick={() => setMemberAnimKey((k) => k + 1)}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-[11px] font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]"
+                    >
+                      <Sparkles className="h-3 w-3 text-[var(--brand-mint-ink)]" />
+                      Replay {animDef.name}
+                    </button>
+                  )}
+                </div>
+
+                <div className="mt-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h3 className="text-xl font-semibold tracking-tight text-[var(--text-espresso)]">
+                      {viewedMember.displayName}
+                    </h3>
+                    <MemberNameBadges roleBadge={badge.roleBadge} isVerified={badge.isVerified} />
+                    <StarRatingBadge summary={memberRating} />
+                  </div>
+                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                    @{viewedMember.username}
+                    {viewedMember.location ? ` · ${viewedMember.location}` : ''}
+                    {` · ${viewedMember.league}`}
+                  </p>
+                  <MemberRoleBioTags
+                    roleBadge={badge.roleBadge}
+                    isVerified={badge.isVerified}
+                    className="mt-2"
+                  />
+                  {viewedMember.bio && (
+                    <p className="mt-3 text-sm leading-relaxed text-[var(--text-umber)]">
+                      {viewedMember.bio}
+                    </p>
+                  )}
+                </div>
+
+                <div className="mt-5 grid grid-cols-2 gap-3 border-y border-[var(--lg-border)] py-4 text-xs">
+                  <div>
+                    <span className="font-semibold text-[var(--brand-mint-ink)]">Teaches</span>
+                    <p className="mt-1 font-medium text-[var(--text-espresso)]">
+                      {viewedMember.skillsOffered.length > 0
+                        ? viewedMember.skillsOffered.join(', ')
+                        : 'Exploring offerings'}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-[var(--brand-coral-ink)]">Wants</span>
+                    <p className="mt-1 font-medium text-[var(--text-umber)]">
+                      {viewedMember.skillsWanted.length > 0
+                        ? viewedMember.skillsWanted.join(', ')
+                        : 'Open to ideas'}
+                    </p>
+                  </div>
+                </div>
+
+                {!isOwnCard && !viewedMember.uid.startsWith('showcase-') && (
+                  <div className="mt-5 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = viewedMember;
+                        setViewedMember(null);
+                        void handleMessageUser(target.uid, target.displayName);
+                      }}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-[var(--lg-border)] py-2 text-xs font-medium text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      Message
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = viewedMember;
+                        setViewedMember(null);
+                        setSwapTarget({
+                          uid: target.uid,
+                          name: target.displayName,
+                          skill: target.skillsOffered[0] || '',
+                        });
+                      }}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] py-2 text-xs font-semibold text-[var(--lg-cta-text)] hover:bg-[var(--lg-cta-hover)]"
+                    >
+                      <Repeat className="h-3.5 w-3.5" />
+                      Request Swap
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {animDef.id !== 'none' && (
+                <ProfileAnimationOverlay
+                  animationId={animDef.id}
+                  playKey={memberAnimKey}
+                  mode="viewport"
+                />
+              )}
+            </div>
+          </div>
+        );
+        return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
+      })()}
     </div>
   );
 }

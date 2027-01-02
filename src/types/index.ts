@@ -32,6 +32,7 @@ export interface PublicProfile {
   swapsCompleted: number;
   xp: number;
   league: LeagueTier;
+  profileAnimation?: string;
   createdAt: unknown;
   updatedAt: unknown;
 }
@@ -575,6 +576,7 @@ export interface PublicPortfolio {
   swapsCompleted: number;
   coursesCompleted: number;
   certificates: PublicPortfolioCertificate[];
+  profileAnimation?: string;
   enabled: boolean;
   updatedAt: unknown;
 }

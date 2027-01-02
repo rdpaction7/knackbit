@@ -83,6 +83,20 @@ service cloud.firestore {
         (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 80));
     }
 
+    function canUseProfileAnimation(userId, animId) {
+      let reqDays = {
+        'none': 0, 'sakura_drift': 14, 'emerald_aurora': 30, 'ember_sparks': 45,
+        'cyber_matrix': 60, 'lightning_pulse': 75, 'frost_crystals': 90, 'golden_confetti': 120,
+        'neon_plasma': 150, 'bioluminescence': 180, 'meteor_shower': 240, 'solar_eclipse': 365
+      };
+      return animId is string && animId in reqDays && (
+        animId == 'none' || isOwnerRank() || isAdmin() || (
+          exists(/databases/$(database)/documents/streaks/$(userId)) &&
+          get(/databases/$(database)/documents/streaks/$(userId)).data.longestStreak >= reqDays[animId]
+        )
+      );
+    }
+
     function isValidPublicProfile(data) {
       return data.keys().hasAll([
           'uid', 'username', 'displayName', 'bio', 'location', 'avatarUrl',
@@ -92,7 +106,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'username', 'displayName', 'bio', 'location', 'avatarUrl',
           'learningGoals', 'interests', 'skillsOffered', 'skillsWanted',
-          'coursesCount', 'swapsCompleted', 'xp', 'league', 'createdAt', 'updatedAt'
+          'coursesCount', 'swapsCompleted', 'xp', 'league', 'profileAnimation',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
@@ -108,6 +123,7 @@ service cloud.firestore {
         data.swapsCompleted is int && data.swapsCompleted >= 0 &&
         data.xp is int && data.xp >= 0 &&
         data.league in ['Bronze', 'Silver', 'Gold', 'Atelier'] &&
+        (!('profileAnimation' in data.keys()) || (data.profileAnimation is string && data.profileAnimation.size() <= 32)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -140,16 +156,12 @@ service cloud.firestore {
     }
 
     function isValidSkillDemoVerification(data) {
-      return data.keys().hasAll([
-          'uid', 'displayName', 'username', 'claimedSkills', 'demoNotes',
-          'videoUrl', 'videoFilename', 'videoAssetId', 'releaseTag',
-          'status', 'reviewNote', 'reviewedBy', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'uid', 'displayName', 'username', 'claimedSkills', 'demoNotes',
-          'videoUrl', 'videoFilename', 'videoAssetId', 'releaseTag',
-          'status', 'reviewNote', 'reviewedBy', 'createdAt', 'updatedAt'
-        ]) &&
+      let k = [
+        'uid', 'displayName', 'username', 'claimedSkills', 'demoNotes',
+        'videoUrl', 'videoFilename', 'videoAssetId', 'releaseTag',
+        'status', 'reviewNote', 'reviewedBy', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidId(data.uid) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         data.username is string && data.username.size() <= 40 &&
@@ -445,18 +457,13 @@ service cloud.firestore {
     }
 
     function isValidCourse(data) {
-      return data.keys().hasAll([
-          'id', 'creatorId', 'creatorName', 'title', 'description', 'category',
-          'level', 'price', 'thumbnailUrl', 'previewVideoUrl', 'assetUrl',
-          'assetFilename', 'syllabusSummary', 'status', 'uniqueViewsCount',
-          'enrollmentsCount', 'rewardedMilestones', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'creatorId', 'creatorName', 'title', 'description', 'category',
-          'level', 'price', 'thumbnailUrl', 'previewVideoUrl', 'assetUrl',
-          'assetFilename', 'syllabusSummary', 'status', 'uniqueViewsCount',
-          'enrollmentsCount', 'rewardedMilestones', 'createdAt', 'updatedAt'
-        ]) &&
+      let k = [
+        'id', 'creatorId', 'creatorName', 'title', 'description', 'category',
+        'level', 'price', 'thumbnailUrl', 'previewVideoUrl', 'assetUrl',
+        'assetFilename', 'syllabusSummary', 'status', 'uniqueViewsCount',
+        'enrollmentsCount', 'rewardedMilestones', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidId(data.id) &&
         isValidId(data.creatorId) &&
         data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
@@ -530,18 +537,13 @@ service cloud.firestore {
     }
 
     function isValidCourseChangeRequest(data) {
-      return data.keys().hasAll([
-          'id', 'courseId', 'creatorId', 'creatorName', 'title', 'description',
-          'category', 'level', 'price', 'thumbnailUrl', 'previewVideoUrl',
-          'assetUrl', 'assetFilename', 'syllabusSummary', 'lessonsCount',
-          'status', 'reviewNote', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'courseId', 'creatorId', 'creatorName', 'title', 'description',
-          'category', 'level', 'price', 'thumbnailUrl', 'previewVideoUrl',
-          'assetUrl', 'assetFilename', 'syllabusSummary', 'lessonsCount',
-          'status', 'reviewNote', 'createdAt', 'updatedAt'
-        ]) &&
+      let k = [
+        'id', 'courseId', 'creatorId', 'creatorName', 'title', 'description',
+        'category', 'level', 'price', 'thumbnailUrl', 'previewVideoUrl',
+        'assetUrl', 'assetFilename', 'syllabusSummary', 'lessonsCount',
+        'status', 'reviewNote', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidId(data.id) &&
         isValidId(data.courseId) &&
         data.id == data.courseId &&
@@ -655,8 +657,8 @@ service cloud.firestore {
     }
 
     function isValidNotification(data) {
-      return data.keys().hasAll(['id', 'userId', 'type', 'title', 'body', 'read', 'relatedId', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'userId', 'type', 'title', 'body', 'read', 'relatedId', 'createdAt']) &&
+      let k = ['id', 'userId', 'type', 'title', 'body', 'read', 'relatedId', 'createdAt'];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidId(data.id) &&
         isValidId(data.userId) &&
         data.type in ['swap', 'message', 'course', 'reward', 'system'] &&
@@ -668,14 +670,11 @@ service cloud.firestore {
     }
 
     function isValidAdminAuditLog(data) {
-      return data.keys().hasAll([
-          'id', 'adminId', 'adminEmail', 'command', 'targetUserId',
-          'targetLabel', 'amount', 'beforeBalance', 'afterBalance', 'reason', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'adminId', 'adminEmail', 'command', 'targetUserId',
-          'targetLabel', 'amount', 'beforeBalance', 'afterBalance', 'reason', 'createdAt'
-        ]) &&
+      let k = [
+        'id', 'adminId', 'adminEmail', 'command', 'targetUserId',
+        'targetLabel', 'amount', 'beforeBalance', 'afterBalance', 'reason', 'createdAt'
+      ];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidId(data.id) &&
         isValidId(data.adminId) &&
         data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 256 &&
@@ -712,16 +711,12 @@ service cloud.firestore {
     }
 
     function isValidAnnouncementDraft(data) {
-      return data.keys().hasAll([
-          'id', 'title', 'message', 'format', 'smlSource', 'slot',
-          'audience', 'pinned', 'expiresAt', 'status', 'authorId',
-          'authorEmail', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'title', 'message', 'format', 'smlSource', 'slot',
-          'audience', 'pinned', 'expiresAt', 'status', 'authorId',
-          'authorEmail', 'createdAt', 'updatedAt'
-        ]) &&
+      let k = [
+        'id', 'title', 'message', 'format', 'smlSource', 'slot',
+        'audience', 'pinned', 'expiresAt', 'status', 'authorId',
+        'authorEmail', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidId(data.id) &&
         data.title is string && data.title.size() <= 120 &&
         data.message is string && data.message.size() <= 30000 &&
@@ -739,18 +734,13 @@ service cloud.firestore {
     }
 
     function isValidCertificateTemplate(data) {
-      return data.keys().hasAll([
-          'id', 'name', 'layoutStyle', 'title', 'subtitle', 'bodyText',
-          'issuerName', 'issuerTitle', 'accentColor', 'secondaryColor',
-          'showSeal', 'showBorder', 'isDefault', 'active', 'updatedBy',
-          'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'name', 'layoutStyle', 'title', 'subtitle', 'bodyText',
-          'issuerName', 'issuerTitle', 'accentColor', 'secondaryColor',
-          'showSeal', 'showBorder', 'isDefault', 'active', 'updatedBy',
-          'createdAt', 'updatedAt'
-        ]) &&
+      let k = [
+        'id', 'name', 'layoutStyle', 'title', 'subtitle', 'bodyText',
+        'issuerName', 'issuerTitle', 'accentColor', 'secondaryColor',
+        'showSeal', 'showBorder', 'isDefault', 'active', 'updatedBy',
+        'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
         data.layoutStyle in ['classic-editorial', 'modern-glass', 'royal-crest'] &&
@@ -831,16 +821,12 @@ service cloud.firestore {
     }
 
     function isValidCourseBundle(data) {
-      return data.keys().hasAll([
-          'id', 'creatorId', 'creatorName', 'title', 'description',
-          'courseIds', 'courseTitles', 'discountPercent', 'originalPrice',
-          'bundlePrice', 'active', 'enrollmentsCount', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'creatorId', 'creatorName', 'title', 'description',
-          'courseIds', 'courseTitles', 'discountPercent', 'originalPrice',
-          'bundlePrice', 'active', 'enrollmentsCount', 'createdAt', 'updatedAt'
-        ]) &&
+      let k = [
+        'id', 'creatorId', 'creatorName', 'title', 'description',
+        'courseIds', 'courseTitles', 'discountPercent', 'originalPrice',
+        'bundlePrice', 'active', 'enrollmentsCount', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidId(data.id) &&
         isValidId(data.creatorId) &&
         data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
@@ -860,16 +846,12 @@ service cloud.firestore {
     }
 
     function isValidCoursePromoCode(data) {
-      return data.keys().hasAll([
-          'id', 'code', 'courseId', 'courseTitle', 'creatorId',
-          'discountPercent', 'maxUses', 'usedCount', 'expiresAt',
-          'active', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'code', 'courseId', 'courseTitle', 'creatorId',
-          'discountPercent', 'maxUses', 'usedCount', 'expiresAt',
-          'active', 'createdAt', 'updatedAt'
-        ]) &&
+      let k = [
+        'id', 'code', 'courseId', 'courseTitle', 'creatorId',
+        'discountPercent', 'maxUses', 'usedCount', 'expiresAt',
+        'active', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidCompositeId(data.id) &&
         data.code is string && data.code.size() >= 3 && data.code.size() <= 24 &&
         data.code.matches('^[A-Z0-9\\-_]+$') &&
@@ -886,12 +868,10 @@ service cloud.firestore {
     }
 
     function isValidCreatorFollow(data) {
-      return data.keys().hasAll([
-          'id', 'creatorId', 'creatorName', 'followerId', 'followerName', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'creatorId', 'creatorName', 'followerId', 'followerName', 'createdAt'
-        ]) &&
+      let k = [
+        'id', 'creatorId', 'creatorName', 'followerId', 'followerName', 'createdAt'
+      ];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidCompositeId(data.id) &&
         isValidId(data.creatorId) &&
         data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
@@ -901,12 +881,10 @@ service cloud.firestore {
     }
 
     function isValidCourseWaitlistEntry(data) {
-      return data.keys().hasAll([
-          'id', 'courseId', 'courseTitle', 'creatorId', 'userId', 'userName', 'notified', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'courseId', 'courseTitle', 'creatorId', 'userId', 'userName', 'notified', 'createdAt'
-        ]) &&
+      let k = [
+        'id', 'courseId', 'courseTitle', 'creatorId', 'userId', 'userName', 'notified', 'createdAt'
+      ];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidCompositeId(data.id) &&
         isValidId(data.courseId) &&
         data.courseTitle is string && data.courseTitle.size() >= 1 && data.courseTitle.size() <= 120 &&
@@ -918,16 +896,12 @@ service cloud.firestore {
     }
 
     function isValidLessonQuestion(data) {
-      return data.keys().hasAll([
-          'id', 'courseId', 'lessonId', 'creatorId', 'authorId', 'authorName',
-          'authorAvatarUrl', 'parentId', 'body', 'isInstructorReply',
-          'isPinned', 'status', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'courseId', 'lessonId', 'creatorId', 'authorId', 'authorName',
-          'authorAvatarUrl', 'parentId', 'body', 'isInstructorReply',
-          'isPinned', 'status', 'createdAt', 'updatedAt'
-        ]) &&
+      let k = [
+        'id', 'courseId', 'lessonId', 'creatorId', 'authorId', 'authorName',
+        'authorAvatarUrl', 'parentId', 'body', 'isInstructorReply',
+        'isPinned', 'status', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(k) && data.keys().hasOnly(k) &&
         isValidId(data.id) &&
         isValidId(data.courseId) &&
         data.lessonId is string && data.lessonId.size() >= 1 && data.lessonId.size() <= 160 &&
@@ -954,7 +928,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'userId', 'displayName', 'username', 'avatarUrl', 'headline', 'bio',
           'location', 'skillsOffered', 'skillsWanted', 'swapsCompleted',
-          'coursesCompleted', 'certificates', 'enabled', 'updatedAt'
+          'coursesCompleted', 'certificates', 'profileAnimation', 'enabled', 'updatedAt'
         ]) &&
         isValidId(data.userId) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
@@ -969,6 +943,7 @@ service cloud.firestore {
         data.coursesCompleted is int && data.coursesCompleted >= 0 &&
         data.certificates is list && data.certificates.size() <= 50 &&
         (data.certificates.size() == 0 || data.certificates[0] is map) &&
+        (!('profileAnimation' in data.keys()) || (data.profileAnimation is string && data.profileAnimation.size() <= 32)) &&
         data.enabled is bool &&
         data.updatedAt is timestamp;
     }
@@ -1926,7 +1901,7 @@ service cloud.firestore {
 
     match /publicProfiles/{userId} {
       allow get: if isValidId(userId);
-      allow list: if isAdmin() || isSignedIn() || request.query.limit <= 100;
+      allow list: if isSignedIn() || isAdmin() || request.query.limit <= 100;
       allow create: if isValidId(userId) &&
         isOwner(userId) &&
         isNotSuspended() &&
@@ -1936,6 +1911,7 @@ service cloud.firestore {
         incoming().swapsCompleted == 0 &&
         incoming().xp == 0 &&
         incoming().league == 'Bronze' &&
+        (!('profileAnimation' in incoming().keys()) || incoming().profileAnimation == 'none') &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(userId) &&
@@ -1951,9 +1927,15 @@ service cloud.firestore {
             incoming().swapsCompleted == existing().swapsCompleted &&
             incoming().xp == existing().xp &&
             incoming().league == existing().league &&
+            (
+              !('profileAnimation' in incoming().keys()) ||
+              ('profileAnimation' in existing().keys() && incoming().profileAnimation == existing().profileAnimation) ||
+              canUseProfileAnimation(userId, incoming().profileAnimation)
+            ) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'username', 'displayName', 'bio', 'location', 'avatarUrl',
-              'learningGoals', 'interests', 'skillsOffered', 'skillsWanted', 'updatedAt'
+              'learningGoals', 'interests', 'skillsOffered', 'skillsWanted',
+              'profileAnimation', 'updatedAt'
             ])
           )
         );
@@ -3342,13 +3324,26 @@ service cloud.firestore {
         isNotSuspended() &&
         isValidPublicPortfolio(incoming()) &&
         incoming().userId == request.auth.uid &&
+        (
+          !('profileAnimation' in incoming().keys()) ||
+          incoming().profileAnimation == 'none' ||
+          incoming().profileAnimation == get(/databases/$(database)/documents/publicProfiles/$(userId)).data.profileAnimation
+        ) &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(userId) &&
         isValidPublicPortfolio(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (isOwner(userId) && isNotSuspended())
+          (
+            isOwner(userId) &&
+            isNotSuspended() &&
+            (
+              !('profileAnimation' in incoming().keys()) ||
+              incoming().profileAnimation == 'none' ||
+              incoming().profileAnimation == get(/databases/$(database)/documents/publicProfiles/$(userId)).data.profileAnimation
+            )
+          )
         );
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }

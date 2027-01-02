@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, ExternalLink, MapPin, ShieldCheck } from 'lucide-react';
+import { Check, Copy, ExternalLink, MapPin, ShieldCheck, Sparkles } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
+import { ProfileAnimationOverlay } from '@/src/components/profile/ProfileAnimationOverlay';
+import { getProfileAnimationDef } from '@/src/lib/profileAnimations';
 import { getPortfolioUidFromPath } from '@/src/lib/appRoutes';
 import { formatCertificateDate } from '@/src/lib/certificates';
 import { getPublicPortfolio } from '@/src/services/growthService';
@@ -25,6 +27,8 @@ export function PortfolioPage({ onNavigate, onOpenAuth }: PortfolioPageProps) {
   const [portfolio, setPortfolio] = useState<PublicPortfolio | null>(null);
   const [loading, setLoading] = useState(true);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [animPlayKey, setAnimPlayKey] = useState(1);
+  const [animForce, setAnimForce] = useState(false);
 
   useEffect(() => {
     const sync = () => {
@@ -190,6 +194,19 @@ export function PortfolioPage({ onNavigate, onOpenAuth }: PortfolioPageProps) {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+          {portfolio.profileAnimation && portfolio.profileAnimation !== 'none' && (
+            <button
+              type="button"
+              onClick={() => {
+                setAnimForce(true);
+                setAnimPlayKey((k) => k + 1);
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] px-4 py-2 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
+              Replay {getProfileAnimationDef(portfolio.profileAnimation).name}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleCopyShareLink()}
@@ -209,6 +226,15 @@ export function PortfolioPage({ onNavigate, onOpenAuth }: PortfolioPageProps) {
           )}
         </div>
       </header>
+
+      {portfolio.profileAnimation && portfolio.profileAnimation !== 'none' && (
+        <ProfileAnimationOverlay
+          animationId={portfolio.profileAnimation}
+          playKey={animPlayKey}
+          mode="viewport"
+          forcePlay={animForce}
+        />
+      )}
 
       {/* Open Hairline 3-Column Metrics Strip (matches WalletRewardsPage) */}
       <section className="grid grid-cols-1 divide-y divide-[var(--lg-border)] border-b border-[var(--lg-border)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">

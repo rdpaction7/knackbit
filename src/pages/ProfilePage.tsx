@@ -19,6 +19,8 @@ import { useToast } from '@/src/components/ui/Toast';
 import { DisplaySettingsPanel } from '@/src/components/ui/DisplaySettingsPanel';
 import { SkillDemoVerificationModal } from '@/src/components/skills/SkillDemoVerificationModal';
 import { ProtectedVideoPlayer } from '@/src/components/ui/ProtectedVideoPlayer';
+import { ProfileAnimationOverlay } from '@/src/components/profile/ProfileAnimationOverlay';
+import { getProfileAnimationDef } from '@/src/lib/profileAnimations';
 import {
   MemberAvatar,
   WINKFOLD_PALETTES,
@@ -83,6 +85,21 @@ export function ProfilePage({ onNavigate, onOpenAuth, onOpenCredits }: ProfilePa
   const [portfolioHeadline, setPortfolioHeadline] = useState('');
   const [savingPortfolio, setSavingPortfolio] = useState(false);
   const [copiedPortfolioUrl, setCopiedPortfolioUrl] = useState(false);
+  const [animOverlay, setAnimOverlay] = useState<{ id: string; key: number; force: boolean } | null>(null);
+
+  useEffect(() => {
+    if (profile?.profileAnimation && profile.profileAnimation !== 'none') {
+      setAnimOverlay({ id: profile.profileAnimation, key: Date.now(), force: false });
+    }
+  }, [profile?.uid]);
+
+  const handlePreviewAnimation = (animationId: string) => {
+    setAnimOverlay((prev) => ({
+      id: animationId,
+      key: (prev?.key ?? 0) + 1,
+      force: true,
+    }));
+  };
 
   useEffect(() => {
     if (profile) {
@@ -300,6 +317,17 @@ export function ProfilePage({ onNavigate, onOpenAuth, onOpenCredits }: ProfilePa
               })()}
 
               <StarRatingBadge summary={myRatingSummary} className="mt-2.5" />
+
+              {profile?.profileAnimation && profile.profileAnimation !== 'none' && (
+                <button
+                  type="button"
+                  onClick={() => handlePreviewAnimation(profile.profileAnimation!)}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-[11px] font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
+                >
+                  <Sparkles className="h-3 w-3 text-[var(--brand-mint-ink)]" />
+                  Replay {getProfileAnimationDef(profile.profileAnimation).name}
+                </button>
+              )}
             </div>
 
             <div className="mt-8 grid grid-cols-2 gap-6 border-y border-[#E2D8C8] py-5">
@@ -672,7 +700,10 @@ export function ProfilePage({ onNavigate, onOpenAuth, onOpenCredits }: ProfilePa
 
           {/* 3. Appearance & Display */}
           <section id="appearance" className="scroll-mt-24 py-10">
-            <DisplaySettingsPanel onNavigate={onNavigate} />
+            <DisplaySettingsPanel
+              onNavigate={onNavigate}
+              onPreviewAnimation={handlePreviewAnimation}
+            />
           </section>
 
           {/* 4. Public Learner Showcase / Portfolio */}
@@ -786,6 +817,15 @@ export function ProfilePage({ onNavigate, onOpenAuth, onOpenCredits }: ProfilePa
         existingVerification={myVerification}
         onClose={() => setShowDemoModal(false)}
       />
+
+      {animOverlay && animOverlay.id !== 'none' && (
+        <ProfileAnimationOverlay
+          animationId={animOverlay.id}
+          playKey={animOverlay.key}
+          mode="viewport"
+          forcePlay={animOverlay.force}
+        />
+      )}
     </div>
   );
 }

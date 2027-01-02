@@ -6,14 +6,16 @@ import { downloadSkillSwapApk, isInsideAndroidAppWrapper } from '@/src/lib/apkDo
 import { useToast } from '@/src/components/ui/Toast';
 import { LiquidGlassSwitch } from '@/src/components/ui/LiquidGlassPrimitives';
 import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
+import { ProfileAnimationPicker } from '@/src/components/profile/ProfileAnimationPicker';
 import type { AppPage } from '@/src/components/layout/TopNav';
 
 interface DisplaySettingsPanelProps {
   onNavigate?: (page: AppPage) => void;
   onClose?: () => void;
+  onPreviewAnimation?: (animationId: string) => void;
 }
 
-export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPanelProps) {
+export function DisplaySettingsPanel({ onNavigate, onClose, onPreviewAnimation }: DisplaySettingsPanelProps) {
   const { theme, setTheme, lowAnimations, toggleLowAnimations } = useUiSettings();
   const { showToast } = useToast();
   const [downloadingApk, setDownloadingApk] = useState(false);
@@ -119,6 +121,9 @@ export function DisplaySettingsPanel({ onNavigate, onClose }: DisplaySettingsPan
             accent="emerald"
           />
         </div>
+
+        {/* Profile Entrance Animations (Discord-style) */}
+        <ProfileAnimationPicker onPreview={onPreviewAnimation} />
 
         {/* Privacy & Terms */}
         {onNavigate && (

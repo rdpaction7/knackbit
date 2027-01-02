@@ -259,28 +259,51 @@ async function restGetDoc(docPath: string, token: string): Promise<Record<string
 }
 
 async function restListCollection(collectionName: string, token: string, maxDocs = 500): Promise<Record<string, unknown>[]> {
+  const parts = collectionName.split('/').filter(Boolean);
+  const collectionId = parts.pop() || collectionName;
+  const parentPath = parts.join('/');
+  const runQueryUrl = parentPath
+    ? `${FIRESTORE_REST_BASE}/${parentPath}:runQuery`
+    : `${FIRESTORE_REST_BASE}:runQuery`;
+
   const docs: Record<string, unknown>[] = [];
-  let pageToken = '';
+  let lastDocName = '';
 
   while (docs.length < maxDocs) {
     const pageSize = Math.min(100, maxDocs - docs.length);
-    const params = new URLSearchParams({ pageSize: String(pageSize) });
-    if (pageToken) params.set('pageToken', pageToken);
+    const structuredQuery: Record<string, unknown> = {
+      from: [{ collectionId }],
+      orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+      limit: pageSize,
+    };
+    if (lastDocName) {
+      structuredQuery.startAt = {
+        values: [{ referenceValue: lastDocName }],
+        before: false,
+      };
+    }
 
-    const res = await fetch(`${FIRESTORE_REST_BASE}/${collectionName}?${params.toString()}`, {
-      headers: { Authorization: `Bearer ${token}` },
+    const res = await fetch(runQueryUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ structuredQuery }),
     });
     if (!res.ok) {
       const body = await res.text();
       throw new Error(`Firestore REST LIST ${collectionName} failed (${res.status}): ${body}`);
     }
-    const json = (await res.json()) as {
-      documents?: Array<{ name: string; fields?: Record<string, FirestoreValue> }>;
-      nextPageToken?: string;
-    };
-    docs.push(...(json.documents || []).map(decodeRestDoc));
-    if (!json.nextPageToken) break;
-    pageToken = json.nextPageToken;
+    const rows = (await res.json()) as Array<{
+      document?: { name: string; fields?: Record<string, FirestoreValue> };
+    }>;
+    const pageDocs = rows.map((r) => r.document).filter((d): d is { name: string; fields?: Record<string, FirestoreValue> } => Boolean(d));
+    if (pageDocs.length === 0) break;
+
+    docs.push(...pageDocs.map(decodeRestDoc));
+    if (pageDocs.length < pageSize) break;
+    lastDocName = pageDocs[pageDocs.length - 1].name;
   }
 
   return docs;

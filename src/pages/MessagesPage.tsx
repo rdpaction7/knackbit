@@ -962,7 +962,7 @@ export function MessagesPage({
             />
           ) : activeConv && activeOther ? (
             <>
-              <div className="flex shrink-0 flex-col gap-2.5 border-b border-[var(--lg-border)] px-3.5 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex shrink-0 flex-col gap-2 border-b border-[var(--lg-border)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
                   <button
                     type="button"
@@ -1008,7 +1008,7 @@ export function MessagesPage({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   {(() => {
                     const activeLessons = scheduledLessons.filter(
                       (l) => l.status === 'scheduled' || l.status === 'pending_acceptance'
@@ -1020,12 +1020,13 @@ export function MessagesPage({
                           setShowLessonsPanel(true);
                           setShowRatingPanel(false);
                         }}
-                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
+                        title="Scheduled lessons"
+                        aria-label="Scheduled lessons"
+                        className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)]"
                       >
                         <CalendarClock className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
-                        <span>Lessons</span>
                         {activeLessons > 0 && (
-                          <span className="font-mono-tabular rounded-full bg-[#00D68F] px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#041B16]">
+                          <span className="font-mono-tabular absolute -right-1 -top-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#00D68F] px-1 text-[9px] font-bold leading-none text-[#041B16]">
                             {activeLessons}
                           </span>
                         )}
@@ -1037,32 +1038,33 @@ export function MessagesPage({
                     disabled={Boolean(activeConv.blockedBy)}
                     onClick={() => void handleStartVideoSession('call')}
                     title="Start live video call"
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-45"
+                    aria-label="Start live video call"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-45"
                   >
                     <Video className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
-                    <span>Call</span>
                   </button>
                   <button
                     type="button"
                     disabled={Boolean(activeConv.blockedBy)}
                     onClick={() => void handleStartVideoSession('livestream')}
                     title="Start a livestream lesson"
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-45"
+                    aria-label="Start a livestream lesson"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-45"
                   >
                     <Radio className="h-3.5 w-3.5 text-[#D9463E]" />
-                    <span>Go live</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowRatingPanel((v) => !v)}
-                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    title="Rate partner"
+                    aria-label="Rate partner"
+                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors ${
                       showRatingPanel
                         ? 'border-amber-500/45 bg-amber-500/14 text-[var(--text-espresso)]'
-                        : 'border-[var(--lg-border)] text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]'
+                        : 'border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]'
                     }`}
                   >
                     <Star className="ss-star-color h-3.5 w-3.5" />
-                    Rate
                   </button>
                   <button
                     type="button"
@@ -1071,14 +1073,15 @@ export function MessagesPage({
                       await toggleBlockConversation(activeConv.id, nextBlocked);
                       showToast(nextBlocked ? 'Conversation blocked.' : 'Conversation unblocked.', 'info');
                     }}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[var(--lg-border)] px-3 py-1 text-xs font-medium text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)]"
+                    title={activeConv.blockedBy === user.uid ? 'Unblock conversation' : 'Block conversation'}
+                    aria-label={activeConv.blockedBy === user.uid ? 'Unblock conversation' : 'Block conversation'}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-umber)] transition-colors hover:bg-[var(--lg-surface-hover)]"
                   >
                     {activeConv.blockedBy ? (
                       <ShieldCheck className="h-3.5 w-3.5" />
                     ) : (
                       <Ban className="h-3.5 w-3.5" />
                     )}
-                    {activeConv.blockedBy === user.uid ? 'Unblock' : 'Block'}
                   </button>
                   <button
                     type="button"
@@ -1092,10 +1095,11 @@ export function MessagesPage({
                       });
                       showToast('Conversation reported to moderators.', 'success');
                     }}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[var(--lg-border)] px-3 py-1 text-xs font-medium text-[var(--lg-danger-text)] hover:bg-[var(--lg-danger-bg)]"
+                    title="Report conversation"
+                    aria-label="Report conversation"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--lg-danger-text)] transition-colors hover:bg-[var(--lg-danger-bg)]"
                   >
                     <Flag className="h-3.5 w-3.5" />
-                    Report
                   </button>
                 </div>
               </div>

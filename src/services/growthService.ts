@@ -1007,6 +1007,7 @@ export async function savePublicPortfolio(params: {
     swapsCompleted: Math.max(0, Math.round(params.profile?.swapsCompleted || 0)),
     coursesCompleted: Math.max(0, Math.round(params.coursesCompleted)),
     certificates: certSummaries,
+    profileAnimation: clamp(params.profile?.profileAnimation || 'none', 32),
     enabled: params.enabled,
     updatedAt: serverTimestamp(),
   };

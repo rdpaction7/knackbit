@@ -46,6 +46,7 @@
         "swapsCompleted": { "type": "number" },
         "xp": { "type": "number" },
         "league": { "type": "string", "enum": ["Bronze", "Silver", "Gold", "Atelier"] },
+        "profileAnimation": { "type": "string", "maxLength": 32, "enum": ["none", "sakura_drift", "emerald_aurora", "ember_sparks", "cyber_matrix", "lightning_pulse", "frost_crystals", "golden_confetti", "neon_plasma", "bioluminescence", "meteor_shower", "solar_eclipse"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -752,6 +753,7 @@
         "swapsCompleted": { "type": "number" },
         "coursesCompleted": { "type": "number" },
         "certificates": { "type": "array" },
+        "profileAnimation": { "type": "string", "maxLength": 32, "enum": ["none", "sakura_drift", "emerald_aurora", "ember_sparks", "cyber_matrix", "lightning_pulse", "frost_crystals", "golden_confetti", "neon_plasma", "bioluminescence", "meteor_shower", "solar_eclipse"] },
         "enabled": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

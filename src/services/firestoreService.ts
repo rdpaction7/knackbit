@@ -377,6 +377,32 @@ export async function updateOwnProfile(
   }
 }
 
+export async function updateProfileAnimation(uid: string, animationId: string): Promise<void> {
+  const firestore = requireDb();
+  const safeId = clampStr(animationId, 32) || 'none';
+  try {
+    await updateDoc(doc(firestore, 'publicProfiles', uid), {
+      profileAnimation: safeId,
+      updatedAt: serverTimestamp(),
+    });
+    // Best-effort sync to publicPortfolios if the user already has one
+    try {
+      const portfolioRef = doc(firestore, 'publicPortfolios', uid);
+      const snap = await getDoc(portfolioRef);
+      if (snap.exists()) {
+        await updateDoc(portfolioRef, {
+          profileAnimation: safeId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Ignore if portfolio does not exist or sync isn't needed
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+  }
+}
+
 // Short-lived in-memory cache + in-flight request dedupe to eliminate duplicate
 // Firestore reads when switching between Landing, Discover, and Courses views.
 const CATALOG_CACHE_TTL_MS = 60_000;
