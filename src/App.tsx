@@ -45,6 +45,8 @@ const loadCoursesPage = () => import('@/src/pages/CoursesPage');
 const loadCommunityPage = () => import('@/src/pages/CommunityPage');
 const loadMessagesPage = () => import('@/src/pages/MessagesPage');
 const loadWalletRewardsPage = () => import('@/src/pages/WalletRewardsPage');
+const loadCertificatesPage = () => import('@/src/pages/CertificatesPage');
+const loadNotificationsPage = () => import('@/src/pages/NotificationsPage');
 const loadProfilePage = () => import('@/src/pages/ProfilePage');
 const loadCourseApprovalsPage = () => import('@/src/pages/CourseApprovalsPage');
 const loadAdminConsolePage = () => import('@/src/pages/AdminConsolePage');
@@ -58,6 +60,8 @@ const routeLoaders: Partial<Record<AppPage, () => Promise<unknown>>> = {
   community: loadCommunityPage,
   messages: loadMessagesPage,
   wallet: loadWalletRewardsPage,
+  certificates: loadCertificatesPage,
+  notifications: loadNotificationsPage,
   profile: loadProfilePage,
   approvals: loadCourseApprovalsPage,
   admin: loadAdminConsolePage,
@@ -89,6 +93,12 @@ const CommunityPage = lazy(() => loadCommunityPage().then((m) => ({ default: m.C
 const MessagesPage = lazy(() => loadMessagesPage().then((m) => ({ default: m.MessagesPage })));
 const WalletRewardsPage = lazy(() =>
   loadWalletRewardsPage().then((m) => ({ default: m.WalletRewardsPage }))
+);
+const CertificatesPage = lazy(() =>
+  loadCertificatesPage().then((m) => ({ default: m.CertificatesPage }))
+);
+const NotificationsPage = lazy(() =>
+  loadNotificationsPage().then((m) => ({ default: m.NotificationsPage }))
 );
 const ProfilePage = lazy(() => loadProfilePage().then((m) => ({ default: m.ProfilePage })));
 const CourseApprovalsPage = lazy(() =>
@@ -149,6 +159,7 @@ function SkillSwapShell() {
     account,
     profile,
     wallet,
+    notifications,
     isDemo,
     isAdmin,
     isOwner,
@@ -175,7 +186,7 @@ function SkillSwapShell() {
   const [activePage, setActivePage] = useState<AppPage>(initialPage);
   const [initialInviteCode, setInitialInviteCode] = useState<string | null>(initialInviteFromUrl);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [creditOpen, setCreditOpen] = useState(!isDirectLegalRoute);
+  const [creditOpen, setCreditOpen] = useState(false);
   const insideAndroidApp = useMemo(() => isInsideAndroidAppWrapper(), []);
   const [apkPopupDismissed, setApkPopupDismissed] = useState<boolean>(
     insideAndroidApp || isDirectLegalRoute
@@ -239,6 +250,8 @@ function SkillSwapShell() {
       prefetchPage('community');
       prefetchPage('discover');
       prefetchPage('messages');
+      prefetchPage('certificates');
+      prefetchPage('notifications');
       prefetchPage('profile');
       prefetchPage('wallet');
     };
@@ -415,6 +428,7 @@ function SkillSwapShell() {
         isAdmin={isAdmin}
         isOwner={isOwner}
         pendingAdminCount={pendingNewCoursesCount + pendingChangesCount + pendingSkillDemosCount}
+        unreadNotificationsCount={notifications.filter((n) => !n.read).length}
         balance={wallet?.balance ?? 0}
         displayName={profile?.displayName || user?.displayName || 'Member'}
         avatarUrl={profile?.avatarUrl || ''}
@@ -533,10 +547,25 @@ function SkillSwapShell() {
                   <WalletRewardsPage onOpenAuth={() => setAuthModalOpen(true)} />
                 )}
 
+                {activePage === 'certificates' && (
+                  <CertificatesPage
+                    onNavigate={navigateTo}
+                    onOpenAuth={() => setAuthModalOpen(true)}
+                  />
+                )}
+
+                {activePage === 'notifications' && (
+                  <NotificationsPage
+                    onNavigate={navigateTo}
+                    onOpenAuth={() => setAuthModalOpen(true)}
+                  />
+                )}
+
                 {activePage === 'profile' && (
                   <ProfilePage
                     onNavigate={navigateTo}
                     onOpenAuth={() => setAuthModalOpen(true)}
+                    onOpenCredits={() => setCreditOpen(true)}
                   />
                 )}
 

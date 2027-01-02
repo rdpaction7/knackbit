@@ -10,10 +10,12 @@ import {
   Link2,
   Lock,
   Plus,
+  Radio,
   Search,
   Send,
   ShieldCheck,
   Star,
+  Video,
 } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
@@ -39,6 +41,12 @@ import {
   JoinViaInviteModal,
   StudyGroupRoom,
 } from '@/src/components/community/StudyGroupRoom';
+import {
+  buildStreamCallId,
+  buildStreamInviteMessage,
+  parseStreamInviteMessage,
+  type StreamVideoMode,
+} from '@/src/services/streamVideoService';
 import {
   buildRatingSummaryMap,
   makeRatingTargetKey,
@@ -71,6 +79,12 @@ import type {
   StudyGroupInvite,
   VerifiedMember,
 } from '@/src/types';
+
+const LiveVideoCallModal = React.lazy(() =>
+  import('@/src/components/messages/LiveVideoCallModal').then((m) => ({
+    default: m.LiveVideoCallModal,
+  }))
+);
 
 type InboxFilter = 'all' | 'direct' | 'groups';
 type ActiveTarget =
@@ -131,6 +145,11 @@ export function MessagesPage({
   const [showJoinModal, setShowJoinModal] = useState(false);
   const [replyingTo, setReplyingTo] = useState<ReplyTarget | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [activeVideoSession, setActiveVideoSession] = useState<{
+    mode: StreamVideoMode;
+    role: 'host' | 'viewer';
+    callId: string;
+  } | null>(null);
 
   const dmScrollRef = useRef<HTMLDivElement | null>(null);
   const dmComposerRef = useRef<HTMLInputElement | null>(null);
@@ -469,6 +488,27 @@ export function MessagesPage({
       showToast(err instanceof Error ? err.message : 'Failed to send message.', 'error');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleStartVideoSession = async (mode: StreamVideoMode) => {
+    if (!activeConv || !activeOther) return;
+    if (activeConv.blockedBy) {
+      showToast('This conversation is currently blocked.', 'error');
+      return;
+    }
+    const callId = buildStreamCallId(mode, activeConv.id);
+    setActiveVideoSession({ mode, role: 'host', callId });
+    try {
+      await sendMessage({
+        conversationId: activeConv.id,
+        senderId: user.uid,
+        senderName: profile?.displayName || user.displayName || 'Member',
+        recipientId: activeOther.uid,
+        text: buildStreamInviteMessage(mode, callId),
+      });
+    } catch {
+      // Non-fatal: call modal still opens even if chat invite fails
     }
   };
 
@@ -911,6 +951,26 @@ export function MessagesPage({
                   })()}
                   <button
                     type="button"
+                    disabled={Boolean(activeConv.blockedBy)}
+                    onClick={() => void handleStartVideoSession('call')}
+                    title="Start live video call"
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-45"
+                  >
+                    <Video className="h-3.5 w-3.5 text-[var(--brand-pine)]" />
+                    <span>Call</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(activeConv.blockedBy)}
+                    onClick={() => void handleStartVideoSession('livestream')}
+                    title="Start a livestream lesson"
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-espresso)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-45"
+                  >
+                    <Radio className="h-3.5 w-3.5 text-[#D9463E]" />
+                    <span>Go live</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setShowRatingPanel((v) => !v)}
                     className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                       showRatingPanel
@@ -1122,6 +1182,61 @@ export function MessagesPage({
                       );
                     }
 
+                    const streamInvite = parseStreamInviteMessage(m.text);
+                    if (streamInvite) {
+                      const isLivestream = streamInvite.mode === 'livestream';
+                      const joinRole: 'host' | 'viewer' = isLivestream && !mine ? 'viewer' : 'host';
+                      return (
+                        <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                          <div className="w-full max-w-[88%] rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] p-3.5 text-xs text-[var(--text-espresso)] sm:max-w-[74%]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`inline-flex items-center gap-1.5 font-semibold ${
+                                  isLivestream ? 'text-[#D9463E]' : 'text-[var(--brand-mint-ink)]'
+                                }`}
+                              >
+                                {isLivestream ? (
+                                  <Radio className="h-3.5 w-3.5 shrink-0" />
+                                ) : (
+                                  <Video className="h-3.5 w-3.5 shrink-0" />
+                                )}
+                                {isLivestream ? 'Live Stream Lesson' : 'Live Video Call'}
+                              </span>
+                              <span className="font-mono-tabular text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                                Stream
+                              </span>
+                            </div>
+                            <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-umber)]">
+                              {streamInvite.label}
+                            </p>
+                            <button
+                              type="button"
+                              disabled={Boolean(activeConv.blockedBy)}
+                              onClick={() =>
+                                setActiveVideoSession({
+                                  mode: streamInvite.mode,
+                                  role: joinRole,
+                                  callId: streamInvite.callId,
+                                })
+                              }
+                              className="mt-3 inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--lg-cta-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45"
+                            >
+                              {isLivestream ? (
+                                <Radio className="h-3.5 w-3.5" />
+                              ) : (
+                                <Video className="h-3.5 w-3.5" />
+                              )}
+                              {isLivestream
+                                ? mine
+                                  ? 'Open studio'
+                                  : 'Watch livestream'
+                                : 'Join call'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+
                     const senderLabel = mine
                       ? profile?.displayName || user.displayName || 'You'
                       : activeOther.name;
@@ -1276,6 +1391,22 @@ export function MessagesPage({
         existingVerification={myVerification}
         onClose={() => setShowDemoModal(false)}
       />
+
+      {activeVideoSession && activeConv && activeOther && (
+        <React.Suspense fallback={null}>
+          <LiveVideoCallModal
+            open={true}
+            mode={activeVideoSession.mode}
+            role={activeVideoSession.role}
+            callId={activeVideoSession.callId}
+            conversationId={activeConv.id}
+            title={activeOther.name}
+            displayName={profile?.displayName || user.displayName || 'Member'}
+            avatarUrl={profile?.avatarUrl || ''}
+            onClose={() => setActiveVideoSession(null)}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 }

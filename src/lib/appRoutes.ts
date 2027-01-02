@@ -10,6 +10,8 @@ const PATH_TO_PAGE: Record<string, AppPage> = {
   '/swaps': 'messages',
   '/messages': 'messages',
   '/wallet': 'wallet',
+  '/certificates': 'certificates',
+  '/notifications': 'notifications',
   '/profile': 'profile',
   '/approvals': 'approvals',
   '/admin': 'admin',

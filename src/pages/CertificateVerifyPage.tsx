@@ -284,7 +284,7 @@ export function CertificateVerifyPage({ onNavigate }: CertificateVerifyPageProps
             Ready to verify any credential
           </h2>
           <p className="mx-auto mt-1.5 max-w-md text-sm text-[var(--text-umber)]">
-            Completed a course on SkillSwap? Open your Profile to view your earned certificates or browse courses to earn one.
+            Completed a course on SkillSwap? Open your Certificates page to view your earned certificates or browse courses to earn one.
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-2.5">
             <button

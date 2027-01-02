@@ -295,7 +295,7 @@ export async function acceptBountyClaim(params: {
   }
 }
 
-export async function completeAndPayBounty(bountyId: string): Promise<void> {
+export async function completeAndPayBounty(bountyId: string, callerUid?: string): Promise<void> {
   const firestore = requireDb();
   const bountyRef = doc(firestore, 'bounties', bountyId);
 
@@ -304,8 +304,14 @@ export async function completeAndPayBounty(bountyId: string): Promise<void> {
       const bSnap = await tx.get(bountyRef);
       if (!bSnap.exists()) throw new Error('Bounty not found.');
       const bounty = bSnap.data() as SkillBounty;
+      if (callerUid && bounty.authorId !== callerUid) {
+        throw new Error('Only the bounty owner can mark this bounty complete and credit the mentor.');
+      }
       if (bounty.status !== 'in_progress' || !bounty.claimedById) {
         throw new Error('Only an in-progress bounty with an assigned mentor can be completed.');
+      }
+      if (bounty.claimedById === bounty.authorId) {
+        throw new Error('You cannot credit yourself for your own bounty.');
       }
 
       if (bounty.rewardCoins <= 0) {
@@ -381,7 +387,15 @@ export async function completeAndPayBounty(bountyId: string): Promise<void> {
       });
     });
   } catch (error) {
-    if (error instanceof Error && (error.message.includes('SkillCoin') || error.message.includes('Insufficient') || error.message.includes('wallet'))) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('SkillCoin') ||
+        error.message.includes('Insufficient') ||
+        error.message.includes('wallet') ||
+        error.message.includes('bounty owner') ||
+        error.message.includes('in-progress bounty') ||
+        error.message.includes('credit yourself'))
+    ) {
       throw error;
     }
     handleFirestoreError(error, OperationType.UPDATE, `bounties/${bountyId}`);

@@ -1737,8 +1737,8 @@ service cloud.firestore {
           (incoming().userId == request.auth.uid && incoming().type == 'course_purchase' && incoming().amount < 0 && incoming().amount >= -50 && existsAfter(/databases/$(database)/documents/enrollments/$(incoming().relatedId + '_' + request.auth.uid))) ||
           (incoming().userId == request.auth.uid && incoming().type == 'daily_streak' && incoming().amount == 2 && existsAfter(/databases/$(database)/documents/rewardClaims/$(request.auth.uid + '_streak_' + incoming().relatedId))) ||
           (incoming().userId == request.auth.uid && incoming().type == 'creator_view_reward' && incoming().amount == 1 && exists(cPath) && get(cPath).data.creatorId == request.auth.uid) ||
-          (incoming().userId == request.auth.uid && incoming().type == 'bounty_payout' && incoming().amount < 0 && incoming().amount >= -100 && exists(bPath) && bData.authorId == request.auth.uid && getAfter(bPath).data.status == 'completed') ||
-          (incoming().type == 'bounty_reward' && incoming().amount > 0 && incoming().amount <= 100 && exists(bPath) && bData.authorId == request.auth.uid && bData.claimedById == incoming().userId && getAfter(bPath).data.status == 'completed')
+          (incoming().userId == request.auth.uid && incoming().type == 'bounty_payout' && incoming().amount < 0 && incoming().amount >= -100 && exists(bPath) && bData.authorId == request.auth.uid && bData.status == 'in_progress' && getAfter(bPath).data.status == 'completed') ||
+          (incoming().type == 'bounty_reward' && incoming().amount > 0 && incoming().amount <= 100 && exists(bPath) && bData.authorId == request.auth.uid && bData.claimedById == incoming().userId && bData.status == 'in_progress' && getAfter(bPath).data.status == 'completed')
         );
     }
 
@@ -3394,6 +3394,7 @@ service cloud.firestore {
             (
               (
                 existing().status == 'open' &&
+                incoming().status in ['open', 'in_progress', 'cancelled'] &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'title', 'description', 'category', 'durationMinutes', 'status',
                   'claimedById', 'claimedByName', 'updatedAt'
@@ -3402,6 +3403,7 @@ service cloud.firestore {
               (
                 existing().status == 'in_progress' &&
                 incoming().status in ['completed', 'cancelled', 'open'] &&
+                (incoming().status != 'completed' || existing().claimedById != '') &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'status', 'claimedById', 'claimedByName', 'updatedAt'
                 ])

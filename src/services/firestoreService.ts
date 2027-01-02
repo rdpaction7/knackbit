@@ -1590,6 +1590,32 @@ export async function markNotificationRead(notificationId: string): Promise<void
   }
 }
 
+export async function markAllNotificationsRead(notificationIds: string[]): Promise<void> {
+  if (!notificationIds.length) return;
+  const firestore = requireDb();
+  try {
+    for (let i = 0; i < notificationIds.length; i += 400) {
+      const batch = writeBatch(firestore);
+      const chunk = notificationIds.slice(i, i + 400);
+      for (const id of chunk) {
+        batch.update(doc(firestore, 'notifications', id), { read: true });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'notifications/batch-read');
+  }
+}
+
+export async function deleteNotification(notificationId: string): Promise<void> {
+  const firestore = requireDb();
+  try {
+    await deleteDoc(doc(firestore, 'notifications', notificationId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `notifications/${notificationId}`);
+  }
+}
+
 // -----------------------------------------------------------------------------
 // Admin Moderation Queries & Mutations (Rules enforce isAdmin())
 // -----------------------------------------------------------------------------

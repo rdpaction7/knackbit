@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
+import { ConfirmDialog } from '@/src/components/ui/ConfirmDialog';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
 import { useBodyScrollLock } from '@/src/hooks/useBodyScrollLock';
 import { DEFAULT_CATEGORIES } from '@/src/lib/constants';
@@ -72,6 +73,7 @@ export function BountiesPanel({ onOpenAuth, onOpenConversation }: BountiesPanelP
   const [claims, setClaims] = useState<BountyClaim[]>([]);
   const [loadingClaims, setLoadingClaims] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmCompleteTarget, setConfirmCompleteTarget] = useState<SkillBounty | null>(null);
 
   // My submitted claim map (bountyId -> true)
   const [myClaimMap, setMyClaimMap] = useState<Record<string, boolean>>({});
@@ -240,7 +242,12 @@ export function BountiesPanel({ onOpenAuth, onOpenConversation }: BountiesPanelP
         claim,
         authorName: profile?.displayName || user.displayName || 'Member',
       });
-      showToast(`${claim.claimantName} assigned. Opening Messages.`, 'success');
+      showToast(
+        bounty.rewardCoins > 0
+          ? `${claim.claimantName} assigned. Coins are credited only when you tap Complete.`
+          : `${claim.claimantName} assigned. Opening Messages.`,
+        'success'
+      );
       setReviewTarget(null);
       await loadBounties();
       onOpenConversation(convId);
@@ -252,15 +259,20 @@ export function BountiesPanel({ onOpenAuth, onOpenConversation }: BountiesPanelP
   };
 
   const handleComplete = async (bounty: SkillBounty) => {
+    if (!user || user.uid !== bounty.authorId) {
+      showToast('Only the bounty owner can complete this bounty.', 'error');
+      return;
+    }
     setBusyId(bounty.id);
     try {
-      await completeAndPayBounty(bounty.id);
+      await completeAndPayBounty(bounty.id, user.uid);
       showToast(
         bounty.rewardCoins > 0
-          ? `Bounty completed and ${bounty.rewardCoins} SC transferred.`
+          ? `Bounty completed and ${bounty.rewardCoins} SC credited to ${bounty.claimedByName || 'the mentor'}.`
           : 'Bounty marked complete.',
         'success'
       );
+      setConfirmCompleteTarget(null);
       await refreshUserData();
       await loadBounties();
     } catch (err) {
@@ -474,7 +486,7 @@ export function BountiesPanel({ onOpenAuth, onOpenConversation }: BountiesPanelP
                       {bounty.rewardCoins > 0 ? `${bounty.rewardCoins} SC` : 'Skill Swap'}
                     </p>
                     <p className="text-xs text-[#847566]">
-                      {bounty.rewardCoins > 0 ? 'Paid on completion' : 'Trade time directly'}
+                      {bounty.rewardCoins > 0 ? 'Credited when owner completes' : 'Trade time directly'}
                     </p>
                   </div>
 
@@ -504,15 +516,15 @@ export function BountiesPanel({ onOpenAuth, onOpenConversation }: BountiesPanelP
                       <button
                         type="button"
                         disabled={busyId === bounty.id}
-                        onClick={() => void handleComplete(bounty)}
+                        onClick={() => setConfirmCompleteTarget(bounty)}
                         className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full bg-[#231B15] px-4 py-1.5 text-xs font-medium text-[#FAF7F2] hover:opacity-90 disabled:opacity-50"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         {busyId === bounty.id
                           ? 'Completing...'
                           : bounty.rewardCoins > 0
-                            ? `Complete & pay ${bounty.rewardCoins} SC`
-                            : 'Mark complete'}
+                            ? `Complete & credit ${bounty.rewardCoins} SC`
+                            : 'Complete bounty'}
                       </button>
                     )}
 
@@ -529,7 +541,9 @@ export function BountiesPanel({ onOpenAuth, onOpenConversation }: BountiesPanelP
                     {isClaimant && bounty.status === 'in_progress' && (
                       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--brand-mint-ink)]">
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        You are assigned
+                        {bounty.rewardCoins > 0
+                          ? `Awaiting owner completion · ${bounty.rewardCoins} SC`
+                          : 'Awaiting owner completion'}
                       </span>
                     )}
 
@@ -825,6 +839,34 @@ export function BountiesPanel({ onOpenAuth, onOpenConversation }: BountiesPanelP
           </div>,
           document.body
         )}
+
+      <ConfirmDialog
+        open={Boolean(confirmCompleteTarget)}
+        title={
+          confirmCompleteTarget && confirmCompleteTarget.rewardCoins > 0
+            ? `Complete & credit ${confirmCompleteTarget.rewardCoins} SC?`
+            : 'Mark bounty complete?'
+        }
+        description={
+          confirmCompleteTarget
+            ? confirmCompleteTarget.rewardCoins > 0
+              ? `Credits are only released when you confirm completion. This will immediately transfer ${confirmCompleteTarget.rewardCoins} SC to ${confirmCompleteTarget.claimedByName || 'the assigned mentor'}.`
+              : `This will mark "${confirmCompleteTarget.title}" as completed.`
+            : ''
+        }
+        confirmLabel={
+          confirmCompleteTarget && confirmCompleteTarget.rewardCoins > 0
+            ? `Confirm & credit ${confirmCompleteTarget.rewardCoins} SC`
+            : 'Confirm complete'
+        }
+        busy={Boolean(confirmCompleteTarget && busyId === confirmCompleteTarget.id)}
+        onConfirm={() => {
+          if (confirmCompleteTarget) void handleComplete(confirmCompleteTarget);
+        }}
+        onCancel={() => {
+          if (!busyId) setConfirmCompleteTarget(null);
+        }}
+      />
     </section>
   );
 }

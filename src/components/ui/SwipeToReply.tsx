@@ -139,11 +139,11 @@ export function SwipeToReplyWrapper({
           onClick={onReply}
           title="Reply to message"
           aria-label="Reply to message"
-          className={`absolute top-1.5 ${
-            alignRight ? 'left-1.5' : 'right-1.5'
-          } inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] text-[var(--text-muted)] opacity-0 shadow-sm transition-opacity hover:text-[var(--brand-mint-ink)] focus:opacity-100 group-hover/msg:opacity-100`}
+          className={`absolute top-1/2 -translate-y-1/2 ${
+            alignRight ? 'left-1' : 'right-1'
+          } inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface)] text-[var(--text-muted)] opacity-0 shadow-sm transition-opacity hover:text-[var(--brand-mint-ink)] focus:opacity-100 group-hover/msg:opacity-100`}
         >
-          <Reply className="h-3 w-3" />
+          <Reply className="h-3.5 w-3.5" />
         </button>
       )}
     </div>
@@ -168,12 +168,12 @@ export function ReplyQuotePreview({
   return (
     <Container
       {...(onClick ? { type: 'button' as const, onClick } : {})}
-      className={`mb-1.5 block w-full rounded-lg border-l-[3px] px-2.5 py-1.5 text-left transition-opacity ${
+      className={`mb-2 block w-full rounded-xl border px-3 py-2 text-left transition-opacity ${
         onClick ? 'cursor-pointer hover:opacity-85' : ''
       } ${
         onDarkBubble
-          ? 'border-[#00D68F] bg-black/15 text-white'
-          : 'border-[var(--brand-mint)] bg-[var(--lg-surface)]/80 text-[var(--text-espresso)]'
+          ? 'border-white/15 bg-black/20 text-white'
+          : 'border-[var(--lg-border)] bg-[var(--lg-surface)]/85 text-[var(--text-espresso)]'
       }`}
     >
       {senderName && (
@@ -186,7 +186,7 @@ export function ReplyQuotePreview({
         </span>
       )}
       <span
-        className={`block truncate text-[11px] leading-snug ${
+        className={`mt-0.5 block truncate text-[12px] leading-snug ${
           onDarkBubble ? 'text-white/80' : 'text-[var(--text-umber)]'
         }`}
       >
@@ -204,18 +204,18 @@ interface ReplyComposerBarProps {
 export function ReplyComposerBar({ replyingTo, onCancel }: ReplyComposerBarProps) {
   if (!replyingTo) return null;
   return (
-    <div className="flex items-center justify-between gap-2.5 border-b border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3.5 py-2 sm:px-5">
-      <div className="min-w-0 flex-1 border-l-[3px] border-[var(--brand-mint)] pl-2.5">
+    <div className="flex items-center justify-between gap-3 border-b border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-2.5 sm:px-6">
+      <div className="min-w-0 flex-1">
         <p className="truncate text-[11px] font-semibold text-[var(--brand-mint-ink)]">
           Replying to {replyingTo.senderName}
         </p>
-        <p className="truncate text-xs text-[var(--text-umber)]">{replyingTo.text}</p>
+        <p className="mt-0.5 truncate text-xs text-[var(--text-umber)]">{replyingTo.text}</p>
       </div>
       <button
         type="button"
         onClick={onCancel}
         aria-label="Cancel reply"
-        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--text-muted)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]"
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--text-muted)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]"
       >
         <X className="h-3.5 w-3.5" />
       </button>

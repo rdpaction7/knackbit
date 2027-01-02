@@ -68,14 +68,19 @@ import type {
 
 function toEpochMs(ts: unknown): number {
   if (!ts) return 0;
-  if (typeof ts === 'object' && ts !== null && 'toMillis' in ts) {
-    return (ts as { toMillis: () => number }).toMillis();
-  }
-  if (typeof ts === 'object' && ts !== null && 'seconds' in ts) {
-    return ((ts as { seconds: number }).seconds || 0) * 1000;
-  }
-  if (typeof ts === 'number' && Number.isFinite(ts)) {
-    return ts;
+  if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+  if (typeof ts === 'object' && ts !== null) {
+    const obj = ts as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') {
+      try {
+        return obj.toMillis();
+      } catch {
+        // fallback to seconds
+      }
+    }
+    if (typeof obj.seconds === 'number') {
+      return obj.seconds * 1000;
+    }
   }
   return 0;
 }
@@ -86,6 +91,25 @@ function formatMessageTime(ts: unknown): string {
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function getDayBucketKey(ts: unknown): string {
+  const ms = toEpochMs(ts);
+  if (!ms) return '';
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function formatDayDividerLabel(ts: unknown): string {
+  const ms = toEpochMs(ts);
+  if (!ms) return '';
+  const d = new Date(ms);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
 function formatRemainingDuration(untilMs: number, nowMs: number): string {
   const diffMin = Math.max(1, Math.ceil((untilMs - nowMs) / 60_000));
   if (diffMin < 60) return `${diffMin}m`;
@@ -94,12 +118,15 @@ function formatRemainingDuration(untilMs: number, nowMs: number): string {
   return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
 }
 
-function renderMessageWithMentions(text: string): React.ReactNode {
+function renderMessageWithMentions(text: string, onDarkBubble = false): React.ReactNode {
   const parts = text.split(/(@eduhelp\b)/gi);
   if (parts.length === 1) return text;
   return parts.map((part, idx) =>
     /^@eduhelp$/i.test(part) ? (
-      <span key={idx} className="font-semibold text-[var(--brand-mint-ink)]">
+      <span
+        key={idx}
+        className={onDarkBubble ? 'font-semibold text-[#7CF4C6]' : 'font-semibold text-[var(--brand-mint-ink)]'}
+      >
         {part}
       </span>
     ) : (
@@ -719,15 +746,15 @@ export function StudyGroupRoom({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {/* Room Header */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--lg-border)] px-3.5 py-3 sm:px-5">
-        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+      {/* Clean Single-Row Room Header */}
+      <div className="flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-[var(--lg-border)] px-3.5 py-2.5 sm:px-5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
           {onBack && (
             <button
               type="button"
               aria-label="Back to list"
               onClick={onBack}
-              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] ${backButtonClassName}`}
+              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)] ${backButtonClassName}`}
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
@@ -735,64 +762,69 @@ export function StudyGroupRoom({
           <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--brand-mint-ink)]">
             <Hash className="h-4 w-4" />
           </span>
-          <div className="min-w-0">
-            <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-[var(--text-espresso)] sm:text-base">
+          <div className="min-w-0 flex-1">
+            <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[var(--text-espresso)] sm:text-[15px]">
               <span className="truncate">{liveGroup.name}</span>
               <Lock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" aria-label={policyBadgeLabel} />
             </h3>
             <p className="truncate text-[11px] text-[var(--text-muted)]">
-              {liveGroup.topic} · {policyBadgeLabel} · <span className="font-mono-tabular">{liveGroup.membersCount}</span> members
+              {liveGroup.topic} · <span className="font-mono-tabular">{liveGroup.membersCount}</span> members
             </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {canShareInvite && (
             <button
               type="button"
+              title="Invite link"
+              aria-label="Invite link"
               onClick={() => {
                 setShowInvite((v) => !v);
                 setShowMembers(false);
                 setShowSettings(false);
               }}
-              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors sm:px-3 ${
                 showInvite
                   ? 'border-[var(--brand-mint)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
-                  : 'border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]'
+                  : 'border-[var(--lg-border)] text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]'
               }`}
             >
               <Link2 className="h-3.5 w-3.5 text-[var(--brand-mint-ink)]" />
-              <span>Invite</span>
+              <span className="hidden lg:inline">Invite</span>
             </button>
           )}
           {canAccessRoom && (
             <button
               type="button"
+              title="Members"
+              aria-label="Members"
               onClick={() => {
                 setShowMembers((v) => !v);
                 setShowInvite(false);
                 setShowSettings(false);
                 void refreshMembersList();
               }}
-              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors sm:px-3 ${
                 showMembers
                   ? 'border-[var(--brand-mint)] bg-[var(--lg-surface-subtle)] text-[var(--text-espresso)]'
                   : 'border-[var(--lg-border)] text-[var(--text-espresso)] hover:bg-[var(--lg-surface-hover)]'
               }`}
             >
               <Users className="h-3.5 w-3.5" />
-              <span>Members</span>
+              <span className="hidden lg:inline">Members</span>
             </button>
           )}
           {user && !isDemo && membership && membership.role !== 'owner' && !isSelfSuspended && (
             <button
               type="button"
+              title="Leave circle"
+              aria-label="Leave circle"
               disabled={leaving}
               onClick={() => void handleLeave()}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[var(--lg-border)] px-3 py-1 text-xs font-medium text-[var(--text-umber)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-50"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--text-umber)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--lg-danger-text)] disabled:opacity-50"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span>Leave</span>
             </button>
           )}
           {(isGroupOwner || isAdmin) && (
@@ -807,7 +839,7 @@ export function StudyGroupRoom({
                 setShowMembers(false);
                 void refreshMembersList();
               }}
-              className={`relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+              className={`relative inline-flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
                 showSettings
                   ? 'border-[var(--brand-mint)] bg-[var(--lg-surface-subtle)] text-[var(--brand-mint-ink)]'
                   : 'border-[var(--lg-border)] text-[var(--text-umber)] hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]'
@@ -820,16 +852,6 @@ export function StudyGroupRoom({
                   className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[var(--brand-coral)] ring-2 ring-[var(--lg-surface)]"
                 />
               )}
-            </button>
-          )}
-          {(isAdmin || isGroupOwner) && (
-            <button
-              type="button"
-              aria-label={`Delete ${liveGroup.name}`}
-              onClick={() => void handleDeleteGroup()}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--lg-border)] text-[var(--lg-danger-text)] transition-colors hover:bg-[var(--lg-danger-bg)]"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
@@ -1303,6 +1325,23 @@ export function StudyGroupRoom({
               </div>
             </div>
           )}
+          {/* Danger Zone: Delete Circle (moved out of header for a clean single-row bar) */}
+          {(isGroupOwner || isAdmin) && (
+            <div className="flex items-center justify-between gap-3 border-t border-[var(--lg-border)] pt-3.5">
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Permanently remove #{liveGroup.name} and its chat history.
+              </p>
+              <button
+                type="button"
+                aria-label={`Delete ${liveGroup.name}`}
+                onClick={() => void handleDeleteGroup()}
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--lg-border)] px-3 py-1 text-xs font-medium text-[var(--lg-danger-text)] transition-colors hover:bg-[var(--lg-danger-bg)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete circle</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1425,130 +1464,211 @@ export function StudyGroupRoom({
           {/* Messages Stream */}
           <div
             ref={scrollContainerRef}
-            className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5 sm:py-5"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-5 sm:px-6 sm:py-6"
           >
-            <div className="border-b border-[var(--lg-border)] pb-3 text-xs text-[var(--text-muted)]">
-              <span className="font-semibold text-[var(--text-espresso)]">Circle brief:</span>{' '}
-              {liveGroup.description}
-              {canSendMessages && (
-                <span className="ml-2 text-[11px] opacity-80">· Slide any message right to reply</span>
-              )}
+            {/* Clean centered circle intro */}
+            <div className="mx-auto mb-6 max-w-md border-b border-[var(--lg-border)] pb-5 text-center">
+              <span className="mx-auto inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] text-[var(--brand-mint-ink)]">
+                <Hash className="h-4 w-4" />
+              </span>
+              <h4 className="mt-2.5 text-sm font-semibold text-[var(--text-espresso)]">
+                Welcome to #{liveGroup.name}
+              </h4>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+                {liveGroup.description}
+              </p>
             </div>
+
             {messages.length === 0 ? (
               <p className="py-10 text-center text-sm text-[var(--text-muted)]">
-                Say hello and kick off the conversation in #{liveGroup.name}.
-                {canShareInvite ? ' Share the invite link above to bring others in.' : ''}
+                No messages yet — say hello to start the discussion.
+                {canShareInvite ? ' Share the invite link above to add members.' : ''}
               </p>
             ) : (
-              messages.map((msg) => {
-                const isMine = msg.senderId === user?.uid;
-                const isAiMsg = Boolean(msg.isAi);
-                const msgDisplayName = isAiMsg ? 'EduHelp AI' : msg.senderName;
-                return (
-                  <SwipeToReplyWrapper
-                    key={msg.id}
-                    domId={`smsg-${msg.id}`}
-                    highlighted={highlightedMsgId === msg.id}
-                    disabled={!canSendMessages}
-                    onReply={() => {
-                      setReplyingTo({
-                        id: msg.id,
-                        senderName: msgDisplayName,
-                        text: msg.text.slice(0, 220),
-                      });
-                      composerRef.current?.focus();
-                    }}
-                  >
-                    <div
-                      className={`flex items-start gap-3 py-1 ${
-                        isAiMsg ? 'rounded-2xl border px-3.5 py-3' : 'px-1'
-                      }`}
-                      style={
-                        isAiMsg
-                          ? {
-                              backgroundColor: 'var(--lg-success-bg)',
-                              borderColor: 'var(--lg-success-border)',
-                            }
-                          : undefined
-                      }
-                    >
-                      {isAiMsg ? (
-                        <span
-                          aria-hidden="true"
-                          className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
-                          style={{
-                            backgroundColor: 'var(--lg-surface)',
-                            borderColor: 'var(--lg-success-border)',
-                            color: 'var(--lg-success-text)',
+              <div>
+                {messages.map((msg, idx) => {
+                  const prev = idx > 0 ? messages[idx - 1] : null;
+                  const dayKey = getDayBucketKey(msg.createdAt);
+                  const prevDayKey = prev ? getDayBucketKey(prev.createdAt) : '';
+                  const showDayDivider = Boolean(dayKey && dayKey !== prevDayKey);
+
+                  const isMine = msg.senderId === user?.uid;
+                  const isAiMsg = Boolean(msg.isAi);
+                  const msgDisplayName = isAiMsg ? 'EduHelp AI' : msg.senderName;
+                  const sameSenderAsPrev =
+                    !showDayDivider &&
+                    Boolean(prev) &&
+                    !prev?.isAi &&
+                    !isAiMsg &&
+                    prev?.senderId === msg.senderId &&
+                    Math.abs(toEpochMs(msg.createdAt) - toEpochMs(prev?.createdAt)) < 5 * 60_000;
+                  const next = idx < messages.length - 1 ? messages[idx + 1] : null;
+                  const sameSenderAsNext =
+                    Boolean(next) &&
+                    !next?.isAi &&
+                    !isAiMsg &&
+                    getDayBucketKey(next?.createdAt) === dayKey &&
+                    next?.senderId === msg.senderId &&
+                    Math.abs(toEpochMs(next?.createdAt) - toEpochMs(msg.createdAt)) < 5 * 60_000;
+
+                  const spacingClass = idx === 0 ? '' : sameSenderAsPrev ? 'mt-1' : 'mt-4';
+
+                  return (
+                    <React.Fragment key={msg.id}>
+                      {showDayDivider && (
+                        <div className={`${idx === 0 ? 'mb-4' : 'my-5'} flex items-center gap-3`}>
+                          <span className="h-px flex-1 bg-[var(--lg-border)]" />
+                          <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                            {formatDayDividerLabel(msg.createdAt)}
+                          </span>
+                          <span className="h-px flex-1 bg-[var(--lg-border)]" />
+                        </div>
+                      )}
+
+                      <div className={spacingClass}>
+                        <SwipeToReplyWrapper
+                          domId={`smsg-${msg.id}`}
+                          highlighted={highlightedMsgId === msg.id}
+                          alignRight={isMine && !isAiMsg}
+                          disabled={!canSendMessages}
+                          onReply={() => {
+                            setReplyingTo({
+                              id: msg.id,
+                              senderName: msgDisplayName,
+                              text: msg.text.slice(0, 220),
+                            });
+                            composerRef.current?.focus();
                           }}
                         >
-                          <Sparkles className="h-4 w-4" />
-                        </span>
-                      ) : (
-                        <MemberAvatar
-                          name={msg.senderName}
-                          seed={msg.senderId}
-                          src={msg.senderAvatarUrl}
-                          size={32}
-                          interactive={false}
-                          className="mt-0.5 shrink-0"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1 pr-6">
-                        <div className="flex flex-wrap items-baseline gap-2">
-                          <span
-                            className={`text-xs font-semibold ${
-                              isAiMsg
-                                ? ''
-                                : isMine
-                                  ? 'text-[var(--brand-mint-ink)]'
-                                  : 'text-[var(--text-espresso)]'
-                            }`}
-                            style={isAiMsg ? { color: 'var(--lg-success-text)' } : undefined}
-                          >
-                            {msgDisplayName}
-                          </span>
-                          {isAiMsg && (
-                            <span className="text-[11px] text-[var(--text-umber)]">
-                              Gemma 4{msg.replyToSender ? ` · for ${msg.replyToSender}` : ''}
-                            </span>
+                          {isAiMsg ? (
+                            <div className="flex items-start gap-2.5 pr-2">
+                              <span
+                                aria-hidden="true"
+                                className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
+                                style={{
+                                  backgroundColor: 'var(--lg-surface)',
+                                  borderColor: 'var(--lg-success-border)',
+                                  color: 'var(--lg-success-text)',
+                                }}
+                              >
+                                <Sparkles className="h-4 w-4" />
+                              </span>
+                              <div
+                                className="min-w-0 max-w-[86%] rounded-2xl border px-4 py-3 sm:max-w-[78%]"
+                                style={{
+                                  backgroundColor: 'var(--lg-success-bg)',
+                                  borderColor: 'var(--lg-success-border)',
+                                }}
+                              >
+                                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                  <span
+                                    className="text-xs font-semibold"
+                                    style={{ color: 'var(--lg-success-text)' }}
+                                  >
+                                    EduHelp AI
+                                  </span>
+                                  <span className="text-[11px] text-[var(--text-umber)]">
+                                    Gemma 4{msg.replyToSender ? ` · for ${msg.replyToSender}` : ''}
+                                  </span>
+                                  <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                                    {formatMessageTime(msg.createdAt)}
+                                  </span>
+                                </div>
+                                {msg.replyToText && (
+                                  <div className="mt-2">
+                                    <ReplyQuotePreview
+                                      senderName={msg.replyToSender}
+                                      text={msg.replyToText}
+                                      onClick={msg.replyToId ? () => jumpToMessage(msg.replyToId) : undefined}
+                                    />
+                                  </div>
+                                )}
+                                <p className="mt-1.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[14px] leading-relaxed text-[var(--text-espresso)]">
+                                  {msg.text}
+                                </p>
+                              </div>
+                            </div>
+                          ) : isMine ? (
+                            <div className="flex flex-col items-end">
+                              <div
+                                className={`min-w-0 max-w-[82%] break-words [overflow-wrap:anywhere] rounded-2xl px-4 py-2.5 text-[14px] leading-relaxed sm:max-w-[70%] bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)] ${
+                                  sameSenderAsPrev ? 'rounded-tr-md' : ''
+                                } ${sameSenderAsNext ? 'rounded-br-md' : ''}`}
+                              >
+                                {msg.replyToText && (
+                                  <ReplyQuotePreview
+                                    senderName={msg.replyToSender}
+                                    text={msg.replyToText}
+                                    onDarkBubble
+                                    onClick={msg.replyToId ? () => jumpToMessage(msg.replyToId) : undefined}
+                                  />
+                                )}
+                                <span className="whitespace-pre-wrap">
+                                  {renderMessageWithMentions(msg.text, true)}
+                                </span>
+                              </div>
+                              {!sameSenderAsNext && (
+                                <span className="mt-1 pr-1 font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                                  {formatMessageTime(msg.createdAt)}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="flex items-start gap-2.5">
+                              <div className="w-8 shrink-0">
+                                {!sameSenderAsPrev && (
+                                  <MemberAvatar
+                                    name={msg.senderName}
+                                    seed={msg.senderId}
+                                    src={msg.senderAvatarUrl}
+                                    size={32}
+                                    interactive={false}
+                                    className="mt-0.5"
+                                  />
+                                )}
+                              </div>
+                              <div className="flex min-w-0 flex-1 flex-col items-start">
+                                {!sameSenderAsPrev && (
+                                  <span className="mb-1 pl-1 text-xs font-semibold text-[var(--text-espresso)]">
+                                    {msg.senderName}
+                                  </span>
+                                )}
+                                <div
+                                  className={`min-w-0 max-w-[84%] break-words [overflow-wrap:anywhere] rounded-2xl border border-[var(--lg-border)]/70 bg-[var(--lg-surface-subtle)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-espresso)] sm:max-w-[72%] ${
+                                    sameSenderAsPrev ? 'rounded-tl-md' : ''
+                                  } ${sameSenderAsNext ? 'rounded-bl-md' : ''}`}
+                                >
+                                  {msg.replyToText && (
+                                    <ReplyQuotePreview
+                                      senderName={msg.replyToSender}
+                                      text={msg.replyToText}
+                                      onClick={msg.replyToId ? () => jumpToMessage(msg.replyToId) : undefined}
+                                    />
+                                  )}
+                                  <span className="whitespace-pre-wrap">
+                                    {renderMessageWithMentions(msg.text)}
+                                  </span>
+                                </div>
+                                {!sameSenderAsNext && (
+                                  <span className="mt-1 pl-1 font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                                    {formatMessageTime(msg.createdAt)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           )}
-                          <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                            {formatMessageTime(msg.createdAt)}
-                          </span>
-                        </div>
-                        {msg.replyToText && (
-                          <div className="mt-1">
-                            <ReplyQuotePreview
-                              senderName={msg.replyToSender}
-                              text={msg.replyToText}
-                              onClick={msg.replyToId ? () => jumpToMessage(msg.replyToId) : undefined}
-                            />
-                          </div>
-                        )}
-                        <p
-                          className={`mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed ${
-                            isAiMsg ? 'text-[var(--text-espresso)]' : 'text-[var(--text-umber)]'
-                          }`}
-                        >
-                          {isAiMsg ? msg.text : renderMessageWithMentions(msg.text)}
-                        </p>
+                        </SwipeToReplyWrapper>
                       </div>
-                    </div>
-                  </SwipeToReplyWrapper>
-                );
-              })
+                    </React.Fragment>
+                  );
+                })}
+              </div>
             )}
+
             {streamingAiReply &&
             streamingAiReply.groupId === group.id &&
             streamingAiReply.text ? (
-              <div
-                className="flex items-start gap-3 rounded-2xl border px-3.5 py-3"
-                style={{
-                  backgroundColor: 'var(--lg-success-bg)',
-                  borderColor: 'var(--lg-success-border)',
-                }}
-              >
+              <div className="mt-4 flex items-start gap-2.5 pr-2">
                 <span
                   aria-hidden="true"
                   className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
@@ -1560,8 +1680,14 @@ export function StudyGroupRoom({
                 >
                   <Sparkles className="h-4 w-4 animate-pulse" />
                 </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-2">
+                <div
+                  className="min-w-0 max-w-[86%] rounded-2xl border px-4 py-3 sm:max-w-[78%]"
+                  style={{
+                    backgroundColor: 'var(--lg-success-bg)',
+                    borderColor: 'var(--lg-success-border)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <span
                       className="text-xs font-semibold"
                       style={{ color: 'var(--lg-success-text)' }}
@@ -1569,10 +1695,10 @@ export function StudyGroupRoom({
                       EduHelp AI
                     </span>
                     <span className="text-[11px] text-[var(--text-umber)]">
-                      Gemma 4 · for {streamingAiReply.replyToSender} · Streaming…
+                      Gemma 4 · for {streamingAiReply.replyToSender}
                     </span>
                   </div>
-                  <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[var(--text-espresso)]">
+                  <p className="mt-1.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[14px] leading-relaxed text-[var(--text-espresso)]">
                     {streamingAiReply.text}
                     <span
                       aria-hidden="true"
@@ -1583,81 +1709,77 @@ export function StudyGroupRoom({
               </div>
             ) : (
               aiThinkingGroupId === group.id && (
-                <div
-                  className="flex items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-xs text-[var(--text-umber)]"
-                  style={{
-                    backgroundColor: 'var(--lg-surface-subtle)',
-                    borderColor: 'var(--lg-border)',
-                  }}
-                >
+                <div className="mt-4 flex items-center gap-2.5">
                   <span
-                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
                     style={{
                       backgroundColor: 'var(--lg-success-bg)',
+                      borderColor: 'var(--lg-success-border)',
                       color: 'var(--lg-success-text)',
                     }}
                   >
                     <Sparkles className="h-3.5 w-3.5 animate-pulse" />
                   </span>
-                  <span>EduHelp AI is thinking with Gemma 4…</span>
+                  <div className="rounded-2xl border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-2.5 text-xs text-[var(--text-umber)]">
+                    EduHelp AI is thinking…
+                  </div>
                 </div>
               )
             )}
           </div>
 
-          {/* Live Message Composer */}
+          {/* Clean Live Message Composer */}
           <div className="shrink-0 border-t border-[var(--lg-border)] bg-[var(--lg-surface)]">
             <TypingIndicator users={typingUsers} />
             <ReplyComposerBar replyingTo={replyingTo} onCancel={() => setReplyingTo(null)} />
             {chatLockBanner && (
-              <div className="flex items-center gap-2 border-b border-[var(--lg-border)] bg-[var(--lg-danger-bg)] px-4 py-2 text-xs font-medium text-[var(--lg-danger-text)]">
+              <div className="flex items-center gap-2 border-b border-[var(--lg-border)] bg-[var(--lg-danger-bg)] px-4 py-2.5 text-xs font-medium text-[var(--lg-danger-text)] sm:px-5">
                 <VolumeX className="h-3.5 w-3.5 shrink-0" />
                 <span>{chatLockBanner}</span>
               </div>
             )}
-            <div className="px-3.5 py-3 sm:px-5">
-              <form onSubmit={handleSend} className="flex min-w-0 items-center gap-2">
-                <button
-                  type="button"
-                  disabled={!canSendMessages}
-                  onClick={handleInsertEduhelp}
-                  title="Tag @Eduhelp AI tutor"
-                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--brand-mint-ink)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-45"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">@Eduhelp</span>
-                </button>
-                <input
-                  ref={composerRef}
-                  type="text"
-                  maxLength={1200}
-                  disabled={!canSendMessages}
-                  value={draft}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setDraft(nextVal);
-                    notifyTyping(Boolean(nextVal.trim()));
-                  }}
-                  placeholder={
-                    !canSendMessages
-                      ? 'Messaging is currently paused'
-                      : `Message #${liveGroup.name} or @Eduhelp your question`
-                  }
-                  className="min-h-[42px] min-w-0 flex-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-2 text-sm text-[var(--text-espresso)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)] disabled:opacity-50"
-                />
-                <button
-                  type="submit"
-                  disabled={sending || !draft.trim() || !canSendMessages}
-                  aria-label="Send message"
-                  className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              </form>
-              <p className="mt-1.5 pl-1 text-[11px] text-[var(--text-muted)]">
-                Tag <span className="font-medium text-[var(--text-umber)]">@Eduhelp</span> for an AI reply, or slide any message right to reply.
-              </p>
-            </div>
+            <form
+              onSubmit={handleSend}
+              className="flex min-w-0 items-center gap-2 px-3.5 py-3 sm:gap-2.5 sm:px-5 sm:py-3.5"
+            >
+              <button
+                type="button"
+                disabled={!canSendMessages}
+                onClick={handleInsertEduhelp}
+                title="Tag @Eduhelp AI tutor"
+                aria-label="Tag @Eduhelp AI tutor"
+                className="inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-3.5 text-xs font-medium text-[var(--brand-mint-ink)] transition-colors hover:bg-[var(--lg-surface-hover)] disabled:opacity-45"
+              >
+                <Sparkles className="h-4 w-4" />
+                <span className="hidden sm:inline">@Eduhelp</span>
+              </button>
+              <input
+                ref={composerRef}
+                type="text"
+                maxLength={1200}
+                disabled={!canSendMessages}
+                value={draft}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setDraft(nextVal);
+                  notifyTyping(Boolean(nextVal.trim()));
+                }}
+                placeholder={
+                  !canSendMessages
+                    ? 'Messaging is currently paused'
+                    : `Message #${liveGroup.name} or tag @Eduhelp`
+                }
+                className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--lg-border)] bg-[var(--lg-surface-subtle)] px-4 py-2 text-sm text-[var(--text-espresso)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-mint)] disabled:opacity-50"
+              />
+              <button
+                type="submit"
+                disabled={sending || !draft.trim() || !canSendMessages}
+                aria-label="Send message"
+                className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--lg-cta-bg)] text-[var(--lg-cta-text)] transition-colors hover:bg-[var(--lg-cta-hover)] disabled:opacity-45"
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            </form>
           </div>
         </>
       )}

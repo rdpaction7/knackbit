@@ -1,5 +1,5 @@
 import React from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { Award, Bell, Moon, Sun } from 'lucide-react';
 import { MemberAvatar } from '@/src/components/ui/MemberAvatar';
 import { SkillSwapRibbon, SkillSwapWordmark } from '@/src/components/ui/BrandMark';
 import { useUiSettings } from '@/src/contexts/UiSettingsContext';
@@ -11,6 +11,8 @@ export type AppPage =
   | 'community'
   | 'messages'
   | 'wallet'
+  | 'certificates'
+  | 'notifications'
   | 'profile'
   | 'approvals'
   | 'admin'
@@ -29,6 +31,7 @@ interface TopNavProps {
   isAdmin: boolean;
   isOwner?: boolean;
   pendingAdminCount?: number;
+  unreadNotificationsCount?: number;
   balance: number;
   displayName: string;
   avatarUrl?: string;
@@ -45,6 +48,7 @@ export function TopNav({
   isAdmin,
   isOwner = false,
   pendingAdminCount = 0,
+  unreadNotificationsCount = 0,
   balance,
   displayName,
   avatarUrl = '',
@@ -61,6 +65,7 @@ export function TopNav({
 
   const renderUserButton = () => {
     if (isSignedIn) {
+      const profileActive = activePage === 'profile';
       return (
         <button
           type="button"
@@ -68,18 +73,22 @@ export function TopNav({
           onMouseEnter={() => onPrefetch?.('profile')}
           onFocus={() => onPrefetch?.('profile')}
           onTouchStart={() => onPrefetch?.('profile')}
-          className="inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2D8C8] bg-[#FFFDF9] py-1 pl-1 pr-2.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2] focus-visible:outline-2 focus-visible:outline-[#008A5B] sm:gap-2 sm:pr-3"
+          aria-label={`Profile — ${displayName}`}
+          aria-current={profileActive ? 'page' : undefined}
+          title={`${displayName} · ${balance} SC`}
+          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full transition-shadow focus-visible:outline-2 focus-visible:outline-[#008A5B] ${
+            profileActive
+              ? 'ring-2 ring-[var(--brand-pine)] ring-offset-2 ring-offset-[var(--lg-surface)]'
+              : 'ring-1 ring-[#E2D8C8] hover:ring-[#8C6239]'
+          }`}
         >
           <MemberAvatar
             name={displayName}
             seed={userUid || displayName}
             src={avatarUrl}
-            size={24}
+            size={32}
             interactive={false}
           />
-          <span className="inline-block max-w-[74px] truncate sm:max-w-[110px]">{displayName}</span>
-          <span aria-hidden="true" className="hidden text-[#847566] min-[390px]:inline">·</span>
-          <span className="font-mono-tabular hidden shrink-0 font-semibold text-[#8C6239] min-[390px]:inline">{balance} SC</span>
         </button>
       );
     }
@@ -209,7 +218,7 @@ export function TopNav({
           )}
         </nav>
 
-        <div className="flex min-w-0 shrink items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={toggleTheme}
@@ -219,6 +228,53 @@ export function TopNav({
           >
             {isDark ? <Sun className="h-3.5 w-3.5 text-[#00D68F]" /> : <Moon className="h-3.5 w-3.5" />}
           </button>
+          {isSignedIn && (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate('certificates')}
+                onMouseEnter={() => onPrefetch?.('certificates')}
+                onFocus={() => onPrefetch?.('certificates')}
+                onTouchStart={() => onPrefetch?.('certificates')}
+                aria-label="My Certificates"
+                aria-current={activePage === 'certificates' ? 'page' : undefined}
+                title="Certificates"
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-[#008A5B] ${
+                  activePage === 'certificates'
+                    ? 'border-[var(--brand-pine)] bg-[#F3EDE2] text-[#231B15]'
+                    : 'border-[#E2D8C8] bg-[#FFFDF9] text-[#5E5044] hover:bg-[#F3EDE2] hover:text-[#231B15]'
+                }`}
+              >
+                <Award className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('notifications')}
+                onMouseEnter={() => onPrefetch?.('notifications')}
+                onFocus={() => onPrefetch?.('notifications')}
+                onTouchStart={() => onPrefetch?.('notifications')}
+                aria-label={
+                  unreadNotificationsCount > 0
+                    ? `Notifications (${unreadNotificationsCount} unread)`
+                    : 'Notifications'
+                }
+                aria-current={activePage === 'notifications' ? 'page' : undefined}
+                title="Notifications"
+                className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-[#008A5B] ${
+                  activePage === 'notifications'
+                    ? 'border-[var(--brand-pine)] bg-[#F3EDE2] text-[#231B15]'
+                    : 'border-[#E2D8C8] bg-[#FFFDF9] text-[#5E5044] hover:bg-[#F3EDE2] hover:text-[#231B15]'
+                }`}
+              >
+                <Bell className="h-3.5 w-3.5" />
+                {unreadNotificationsCount > 0 && (
+                  <span className="font-mono-tabular absolute -right-1 -top-1 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-[#FF5A36] px-1 text-[9px] font-semibold leading-none text-white ring-2 ring-[var(--lg-surface)]">
+                    {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                  </span>
+                )}
+              </button>
+            </>
+          )}
           {renderUserButton()}
         </div>
       </div>

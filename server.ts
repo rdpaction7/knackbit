@@ -41,6 +41,7 @@ import {
   normalizeHttpsBaseUrlServer,
 } from './api/tigris/_lib.ts';
 import { handleEduhelpRequest } from './api/eduhelp/_lib.ts';
+import { handleStreamVideoRequest } from './api/stream-video/_lib.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -561,6 +562,7 @@ async function startServer() {
   app.all('/api/tigris/test', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisServerTest, req, res));
   app.all('/api/tigris/delete', (req, res) => void forwardToWebCourseFilesHandler(handleTigrisDelete, req, res));
   app.all('/api/eduhelp', (req, res) => void forwardToWebCourseFilesHandler(handleEduhelpRequest, req, res));
+  app.all('/api/stream-video', (req, res) => void forwardToWebCourseFilesHandler(handleStreamVideoRequest, req, res));
 
   app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');

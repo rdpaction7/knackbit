@@ -1,26 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Award,
-  Bell,
   Check,
   CheckCircle2,
   Clock,
   Copy,
-  Download,
   ExternalLink,
   Eye,
   Globe,
   LogOut,
   Shield,
   ShieldAlert,
-  ShieldCheck,
+  Sparkles,
   Upload,
   Video,
 } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
 import { DisplaySettingsPanel } from '@/src/components/ui/DisplaySettingsPanel';
-import { CertificatePreviewModal } from '@/src/components/certificates/CertificatePreviewCard';
 import { SkillDemoVerificationModal } from '@/src/components/skills/SkillDemoVerificationModal';
 import { ProtectedVideoPlayer } from '@/src/components/ui/ProtectedVideoPlayer';
 import {
@@ -37,8 +33,6 @@ import {
 } from '@/src/components/ui/MemberBadges';
 import { StarRatingBadge } from '@/src/components/ratings/StarRating';
 import { summarizeRatings } from '@/src/lib/ratingsAndQuota';
-import { formatCertificateDate } from '@/src/lib/certificates';
-import { downloadCertificatePdf } from '@/src/lib/certificatePdf';
 import { formatFirestoreErrorMessage } from '@/src/lib/firebase';
 import { uploadPublicImageToSkillswpa } from '@/src/services/courseFilesService';
 import {
@@ -46,7 +40,6 @@ import {
   listUserCertificates,
   listUserCourseProgress,
   listVerifiedMemberBadges,
-  markNotificationRead,
   subscribeToMySkillVerification,
   updateOwnProfile,
 } from '@/src/services/firestoreService';
@@ -57,10 +50,11 @@ import type { Certificate, CourseProgress, RatingSummary, SkillDemoVerification,
 interface ProfilePageProps {
   onNavigate: (page: AppPage) => void;
   onOpenAuth: () => void;
+  onOpenCredits?: () => void;
 }
 
-export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
-  const { user, profile, wallet, streak, notifications, isDemo, isAdmin, isOwner, logout, refreshUserData } = useAuth();
+export function ProfilePage({ onNavigate, onOpenAuth, onOpenCredits }: ProfilePageProps) {
+  const { user, profile, wallet, streak, isDemo, isAdmin, isOwner, logout, refreshUserData } = useAuth();
   const { showToast } = useToast();
 
   const [displayName, setDisplayName] = useState('');
@@ -84,9 +78,6 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
 
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [courseProgressList, setCourseProgressList] = useState<CourseProgress[]>([]);
-  const [loadingCerts, setLoadingCerts] = useState(false);
-  const [previewCert, setPreviewCert] = useState<Certificate | null>(null);
-  const [downloadingCertId, setDownloadingCertId] = useState<string | null>(null);
 
   const [portfolioEnabled, setPortfolioEnabled] = useState(false);
   const [portfolioHeadline, setPortfolioHeadline] = useState('');
@@ -115,7 +106,6 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
       return;
     }
     let cancelled = false;
-    setLoadingCerts(true);
     Promise.all([
       listUserCertificates(user.uid).catch(() => []),
       listUserCourseProgress(user.uid).catch(() => []),
@@ -133,9 +123,6 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
           setPortfolioEnabled(Boolean(existingPortfolio.enabled));
           setPortfolioHeadline(existingPortfolio.headline || '');
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingCerts(false);
       });
 
     const unsubVerification = subscribeToMySkillVerification(user.uid, setMyVerification);
@@ -144,17 +131,6 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
       unsubVerification();
     };
   }, [user?.uid, isDemo]);
-
-  const openVerifyRoute = (certCode?: string) => {
-    const targetPath = certCode ? `/verify/${encodeURIComponent(certCode)}` : '/verify';
-    try {
-      window.history.pushState(null, '', targetPath);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch {
-      onNavigate('verify');
-    }
-  };
 
   const openPortfolioRoute = () => {
     const targetPath = `/portfolio/${encodeURIComponent(user?.uid || '')}`;
@@ -208,18 +184,6 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
     }
   };
 
-  const handleDownloadCertificate = async (cert: Certificate) => {
-    setDownloadingCertId(cert.id);
-    try {
-      await downloadCertificatePdf(cert);
-      showToast('Certificate PDF downloaded.', 'success');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to generate certificate PDF.', 'error');
-    } finally {
-      setDownloadingCertId(null);
-    }
-  };
-
   if (!user || isDemo) {
     return (
       <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-14 pb-24 sm:px-6 sm:py-20 md:pb-16">
@@ -228,7 +192,7 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
             Your Profile
           </h1>
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[#5E5044]">
-            Sign in to customize your Winkfold avatar, verify a SkillSwapper demo video, and manage notifications.
+            Sign in to customize your Winkfold avatar, verify a SkillSwapper demo video, and manage your public profile.
           </p>
           <button
             type="button"
@@ -241,6 +205,17 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
 
         <div className="pt-10">
           <DisplaySettingsPanel onNavigate={onNavigate} />
+        </div>
+
+        <div className="mt-10 border-t border-[var(--lg-border)] pt-6 text-center">
+          <button
+            type="button"
+            onClick={() => onOpenCredits?.()}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--lg-border)] px-4 py-1.5 text-xs font-medium text-[var(--text-umber)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#8C6239]" />
+            Credits
+          </button>
         </div>
       </div>
     );
@@ -275,8 +250,6 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
       setSaving(false);
     }
   };
-
-  const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
     <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-10 pb-28 sm:px-6 sm:py-14 md:pb-16 lg:px-8">
@@ -353,16 +326,6 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
               </a>
               <a href="#appearance" className="rounded-lg px-2.5 py-2 text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]">
                 Appearance
-              </a>
-              <a href="#notifications" className="flex items-center justify-between rounded-lg px-2.5 py-2 text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]">
-                <span>Notifications</span>
-                {unreadCount > 0 && (
-                  <span className="font-mono-tabular text-xs font-semibold text-[#8C6239]">{unreadCount}</span>
-                )}
-              </a>
-              <a href="#certificates" className="flex items-center justify-between rounded-lg px-2.5 py-2 text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]">
-                <span>Certificates</span>
-                <span className="font-mono-tabular text-xs text-[#847566]">{certificates.length}</span>
               </a>
               <a href="#portfolio" className="rounded-lg px-2.5 py-2 text-[#5E5044] transition-colors hover:bg-[#F3EDE2] hover:text-[#231B15]">
                 Public Portfolio
@@ -712,158 +675,7 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
             <DisplaySettingsPanel onNavigate={onNavigate} />
           </section>
 
-          {/* 4. Notifications */}
-          <section id="notifications" className="scroll-mt-24 py-10">
-            <div className="flex items-center justify-between pb-4">
-              <div className="flex items-center gap-2">
-                <Bell className="h-4 w-4 text-[#8C6239]" />
-                <h2 className="text-xl font-semibold tracking-[-0.02em] text-[#231B15]">Notifications</h2>
-              </div>
-              <span className="font-mono-tabular text-xs text-[#847566]">
-                {unreadCount} unread
-              </span>
-            </div>
-
-            <div className="divide-y divide-[#E2D8C8]/70">
-              {notifications.length === 0 ? (
-                <p className="py-8 text-sm text-[#847566]">No notifications yet.</p>
-              ) : (
-                notifications.map((n) => (
-                  <div key={n.id} className="py-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <p className={`text-sm ${n.read ? 'font-medium text-[#5E5044]' : 'font-semibold text-[#231B15]'}`}>
-                        {n.title}
-                      </p>
-                      {!n.read && (
-                        <button
-                          type="button"
-                          onClick={() => void markNotificationRead(n.id)}
-                          className="shrink-0 text-xs font-medium text-[#8C6239] hover:underline"
-                        >
-                          Mark read
-                        </button>
-                      )}
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-[#5E5044]">{n.body}</p>
-                  </div>
-                ))
-              )}
-            </div>
-          </section>
-
-          {/* 5. Certificates */}
-          <section id="certificates" className="scroll-mt-24 pt-10">
-            <div className="flex flex-col justify-between gap-4 pb-6 sm:flex-row sm:items-end">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Award className="h-4 w-4 text-[#8C6239]" />
-                  <h2 className="text-xl font-semibold tracking-[-0.02em] text-[#231B15]">
-                    My Certificates
-                  </h2>
-                  <span className="font-mono-tabular text-xs text-[#847566]">({certificates.length})</span>
-                </div>
-                <p className="mt-1 text-sm text-[#5E5044]">
-                  Issued automatically upon 100% completion of certificate-enabled courses.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => openVerifyRoute()}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#E2D8C8] px-4 py-1.5 text-xs font-medium text-[#231B15] transition-colors hover:bg-[#F3EDE2]"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#4E5D42]" />
-                  Verify ID
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('courses')}
-                  className="inline-flex min-h-[38px] items-center rounded-full bg-[#231B15] px-4 py-1.5 text-xs font-medium text-[#FAF7F2] transition-opacity hover:opacity-90"
-                >
-                  Browse Courses
-                </button>
-              </div>
-            </div>
-
-            {loadingCerts ? (
-              <p className="py-10 text-sm text-[#847566]">Loading your certificates...</p>
-            ) : certificates.length === 0 ? (
-              <div className="rounded-2xl bg-[#F3EDE2]/60 px-6 py-12 text-center">
-                <Award className="mx-auto h-7 w-7 text-[#8C6239]/80" />
-                <p className="mt-3 text-base font-semibold text-[#231B15]">
-                  No certificates earned yet
-                </p>
-                <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[#5E5044]">
-                  Complete all lessons in any certificate-enabled course to earn a verified credential.
-                </p>
-                {courseProgressList.filter((p) => p.completed && !p.certificateId).length > 0 && (
-                  <p className="mt-3 text-xs font-medium text-[#8C6239]">
-                    You have completed {courseProgressList.filter((p) => p.completed && !p.certificateId).length} course(s) where certificates are currently disabled.
-                  </p>
-                )}
-              </div>
-            ) : (
-              <div className="divide-y divide-[#E2D8C8]/75">
-                {certificates.map((cert) => (
-                  <article
-                    key={cert.id}
-                    className="flex flex-col justify-between gap-4 py-6 sm:flex-row sm:items-center"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-medium text-[#8C6239]">
-                          {cert.courseCategory || 'Course Certificate'}
-                        </span>
-                        <span className="text-[#847566]" aria-hidden="true">·</span>
-                        {cert.revoked ? (
-                          <span className="font-medium text-[#A1452C]">Revoked</span>
-                        ) : (
-                          <span className="font-medium text-[#4E5D42]">Verified</span>
-                        )}
-                      </div>
-                      <h3 className="mt-1 text-lg font-semibold tracking-[-0.02em] text-[#231B15]">
-                        {cert.courseTitle}
-                      </h3>
-                      <p className="mt-1 font-mono-tabular text-xs text-[#847566]">
-                        {formatCertificateDate(cert.completionDate)} · Instructor: {cert.creatorName} · {cert.certificateCode}
-                      </p>
-                    </div>
-
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewCert(cert)}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#E2D8C8] px-3.5 py-1.5 text-xs font-medium text-[#231B15] hover:bg-[#F3EDE2]"
-                      >
-                        <Eye className="h-3.5 w-3.5 text-[#8C6239]" />
-                        Preview
-                      </button>
-                      <button
-                        type="button"
-                        disabled={downloadingCertId === cert.id}
-                        onClick={() => void handleDownloadCertificate(cert)}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#231B15] px-3.5 py-1.5 text-xs font-medium text-[#FAF7F2] hover:opacity-90 disabled:opacity-50"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        {downloadingCertId === cert.id ? 'Generating...' : 'PDF'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openVerifyRoute(cert.certificateCode)}
-                        className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2D8C8] px-3.5 py-1.5 text-xs font-medium text-[#5E5044] hover:text-[#231B15]"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        Verify
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* 6. Public Learner Showcase / Portfolio */}
+          {/* 4. Public Learner Showcase / Portfolio */}
           <section id="portfolio" className="scroll-mt-24 pt-10">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
               <div>
@@ -954,6 +766,18 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
               </div>
             </div>
           </section>
+
+          {/* 7. Credits */}
+          <div className="border-t border-[var(--lg-border)] pt-8 pb-2 text-center sm:text-left">
+            <button
+              type="button"
+              onClick={() => onOpenCredits?.()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--lg-border)] px-4 py-1.5 text-xs font-medium text-[var(--text-umber)] transition-colors hover:bg-[var(--lg-surface-hover)] hover:text-[var(--text-espresso)]"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#8C6239]" />
+              Credits
+            </button>
+          </div>
         </div>
       </div>
 
@@ -961,15 +785,6 @@ export function ProfilePage({ onNavigate, onOpenAuth }: ProfilePageProps) {
         open={showDemoModal}
         existingVerification={myVerification}
         onClose={() => setShowDemoModal(false)}
-      />
-
-      <CertificatePreviewModal
-        certificate={previewCert}
-        onClose={() => setPreviewCert(null)}
-        onOpenVerifyPage={(code) => {
-          setPreviewCert(null);
-          openVerifyRoute(code);
-        }}
       />
     </div>
   );
