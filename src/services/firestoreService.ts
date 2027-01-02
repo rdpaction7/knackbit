@@ -4904,6 +4904,16 @@ export async function getVerifiedMemberStatus(uid: string): Promise<boolean> {
   }
 }
 
+export async function getVerifiedMemberBadge(uid: string): Promise<VerifiedMember | null> {
+  if (!uid || !db) return null;
+  try {
+    const snap = await getDoc(doc(db, 'verifiedMembers', uid));
+    return snap.exists() ? (snap.data() as VerifiedMember) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function listVerifiedMemberBadges(): Promise<Map<string, VerifiedMember>> {
   if (!db) return new Map();
   try {

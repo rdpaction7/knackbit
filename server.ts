@@ -387,7 +387,7 @@ const SERVER_ADMIN_COMMANDS: Array<{
   { command: '/setxp', usage: '/setxp <target> <xp>', category: 'Users & Profiles', description: 'Sets exact experience points (0–1,000,000) on a user profile.' },
   { command: '/addxp', usage: '/addxp <target> <amount>', category: 'Users & Profiles', description: 'Adds XP (1–100,000) to a user public profile.' },
   { command: '/setleague', usage: '/setleague <target> <tier>', category: 'Users & Profiles', description: 'Assigns league standing: Bronze, Silver, Gold, or Atelier.' },
-  { command: '/giveani', usage: '/giveani <target> <0-13|id>', category: 'Users & Profiles', description: 'Grants and equips a profile entrance animation (1–13, or 0/none to clear).' },
+  { command: '/giveani', usage: '/giveani <target> <0-14|id>', category: 'Users & Profiles', description: 'Grants and equips a profile entrance animation (1–14, or 0/none to clear).' },
   { command: '/setrole', usage: '/setrole <target> <member|admin>', category: 'Users & Profiles', description: 'Owner-only: Updates stored account role label (member or admin).', ownerOnly: true },
   { command: '/rankup', usage: '/rankup <target>', category: 'Users & Profiles', description: 'Owner-only: Promotes any user to Admin rank with full admin console access.', ownerOnly: true },
   { command: '/rankdown', usage: '/rankdown <target>', category: 'Users & Profiles', description: 'Owner-only: Removes Admin rank from a user and restores regular member access.', ownerOnly: true },
@@ -1113,7 +1113,7 @@ async function startServer() {
         });
       }
 
-      // 9b. /giveani <target> <0-13|id> (alias: /giveanimation)
+      // 9b. /giveani <target> <0-14|id> (alias: /giveanimation)
       if (cmd === 'giveani' || cmd === 'giveanimation') {
         const aniList: Array<{ id: string; name: string }> = [
           { id: 'none', name: 'None' },
@@ -1129,6 +1129,7 @@ async function startServer() {
           { id: 'water_vortex', name: 'Water Vortex' },
           { id: 'meteor_shower', name: 'Meteor Shower' },
           { id: 'solar_eclipse', name: 'Solar Eclipse' },
+          { id: 'sentinel_aegis', name: 'Sentinel Aegis' },
           { id: 'sovereign_rift', name: 'Sovereign Rift' },
         ];
         const formattedList = aniList
@@ -1141,11 +1142,11 @@ async function startServer() {
             ok: true,
             action: 'giveani_list',
             refreshScopes: [],
-            message: `Usage: /giveani <email|uid|@username|#me> <0-13>\n0: None\n${formattedList}`,
+            message: `Usage: /giveani <email|uid|@username|#me> <0-14>\n0: None\n${formattedList}`,
           });
         }
         if (args.length !== 2) {
-          throw new AdminCmdError(400, `Usage: /giveani <email|uid|@username|#me> <0-13>\n0: None\n${formattedList}`);
+          throw new AdminCmdError(400, `Usage: /giveani <email|uid|@username|#me> <0-14>\n0: None\n${formattedList}`);
         }
         const target = await resolveUserTarget(args[0]);
         const rawSpec = args[1].trim().toLowerCase();

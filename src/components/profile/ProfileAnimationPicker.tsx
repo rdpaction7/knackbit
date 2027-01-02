@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Check, Crown, Lock, Play, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Crown, Lock, Play, Shield, Sparkles } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useToast } from '@/src/components/ui/Toast';
 import {
@@ -10,7 +10,7 @@ import {
   isProfileAnimationUnlocked,
   type ProfileAnimationDef,
 } from '@/src/lib/profileAnimations';
-import { updateProfileAnimation } from '@/src/services/firestoreService';
+import { getVerifiedMemberBadge, updateProfileAnimation } from '@/src/services/firestoreService';
 import { ProfileAnimationOverlay } from '@/src/components/profile/ProfileAnimationOverlay';
 
 interface ProfileAnimationPickerProps {
@@ -25,6 +25,25 @@ export function ProfileAnimationPicker({ onPreview }: ProfileAnimationPickerProp
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [localPreview, setLocalPreview] = useState<{ id: string; key: number } | null>(null);
+  const [isModerator, setIsModerator] = useState(false);
+
+  useEffect(() => {
+    if (!user || isDemo) {
+      setIsModerator(false);
+      return;
+    }
+    let active = true;
+    getVerifiedMemberBadge(user.uid)
+      .then((badge) => {
+        if (active) setIsModerator(badge?.roleBadge === 'moderator');
+      })
+      .catch(() => {
+        if (active) setIsModerator(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, isDemo]);
 
   const longestStreak = Math.max(streak?.longestStreak ?? 0, streak?.currentStreak ?? 0);
   const hasAllAccess = isOwner || isAdmin;
@@ -46,12 +65,14 @@ export function ProfileAnimationPicker({ onPreview }: ProfileAnimationPickerProp
       return;
     }
 
-    const unlocked = isProfileAnimationUnlocked(anim.id, longestStreak, hasAllAccess);
+    const unlocked = isProfileAnimationUnlocked(anim.id, longestStreak, hasAllAccess, isModerator);
     if (!unlocked) {
       triggerPreview(anim.id);
       const remaining = Math.max(1, anim.requiredStreakDays - longestStreak);
       showToast(
-        `Previewing ${anim.name}. Reach a ${anim.requiredStreakDays}-day daily streak (${remaining} more ${remaining === 1 ? 'day' : 'days'}) to unlock.`,
+        anim.modEligible
+          ? `Previewing ${anim.name}. Unlocked for Moderators or at a ${anim.requiredStreakDays}-day streak (${remaining} more ${remaining === 1 ? 'day' : 'days'}).`
+          : `Previewing ${anim.name}. Reach a ${anim.requiredStreakDays}-day daily streak (${remaining} more ${remaining === 1 ? 'day' : 'days'}) to unlock.`,
         'info'
       );
       return;
@@ -84,7 +105,7 @@ export function ProfileAnimationPicker({ onPreview }: ProfileAnimationPickerProp
   };
 
   const unlockedCount = PROFILE_ANIMATIONS.filter((a) =>
-    isProfileAnimationUnlocked(a.id, longestStreak, hasAllAccess)
+    isProfileAnimationUnlocked(a.id, longestStreak, hasAllAccess, isModerator)
   ).length;
 
   return (
@@ -97,12 +118,17 @@ export function ProfileAnimationPicker({ onPreview }: ProfileAnimationPickerProp
               <p className="text-sm font-medium text-[var(--text-espresso)]">
                 Profile Entrance Animations
               </p>
-              {hasAllAccess && (
+              {hasAllAccess ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#FBBF24]/18 px-2 py-0.5 text-[10px] font-semibold text-[#D97706] dark:text-[#FBBF24]">
                   <Crown className="h-2.5 w-2.5" />
                   {isOwner ? 'Owner · All Unlocked' : 'Admin · All Unlocked'}
                 </span>
-              )}
+              ) : isModerator ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#0EA5E9]/18 px-2 py-0.5 text-[10px] font-semibold text-[#0284C7] dark:text-[#38BDF8]">
+                  <Shield className="h-2.5 w-2.5" />
+                  Moderator · Aegis Unlocked
+                </span>
+              ) : null}
             </div>
             <p className="mt-0.5 text-xs text-[var(--text-umber)]">
               Plays automatically whenever you or anyone opens your profile.{' '}
@@ -128,7 +154,7 @@ export function ProfileAnimationPicker({ onPreview }: ProfileAnimationPickerProp
 
       <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
         {PROFILE_ANIMATIONS.map((anim) => {
-          const unlocked = isProfileAnimationUnlocked(anim.id, longestStreak, hasAllAccess);
+          const unlocked = isProfileAnimationUnlocked(anim.id, longestStreak, hasAllAccess, isModerator);
           const equipped = user && !isDemo && equippedId === anim.id;
           const isHovered = hoveredId === anim.id;
           const isSaving = savingId === anim.id;
@@ -186,7 +212,13 @@ export function ProfileAnimationPicker({ onPreview }: ProfileAnimationPickerProp
                 {/* Bottom milestone pill */}
                 {anim.requiredStreakDays > 0 && (
                   <span className="font-mono-tabular absolute bottom-1.5 left-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[9px] font-semibold text-white/95">
-                    {unlocked ? `${anim.requiredStreakDays}d ✓` : `${anim.requiredStreakDays}d streak`}
+                    {anim.modEligible
+                      ? unlocked
+                        ? 'Mod · Aegis ✓'
+                        : `Mod / ${anim.requiredStreakDays}d`
+                      : unlocked
+                        ? `${anim.requiredStreakDays}d ✓`
+                        : `${anim.requiredStreakDays}d streak`}
                   </span>
                 )}
               </div>

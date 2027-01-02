@@ -293,7 +293,7 @@ export function WalletRewardsPage({ onOpenAuth }: WalletRewardsPageProps) {
                   {hasAllAccess && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#FBBF24]/18 px-2.5 py-0.5 text-[11px] font-semibold text-[#D97706] dark:text-[#FBBF24]">
                       <Crown className="h-3 w-3" />
-                      {isOwner ? 'Owner · All 11 Unlocked' : 'Admin · All Unlocked'}
+                      {isOwner ? `Owner · All ${UNLOCKABLE_PROFILE_ANIMATIONS.length} Unlocked` : 'Admin · All Unlocked'}
                     </span>
                   )}
                 </div>

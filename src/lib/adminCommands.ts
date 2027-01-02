@@ -74,10 +74,10 @@ export const ADMIN_COMMAND_REFERENCE: AdminCommandDoc[] = [
   },
   {
     command: '/giveani',
-    usage: '/giveani <target> <0-13|id>',
+    usage: '/giveani <target> <0-14|id>',
     example: '/giveani user@example.com 13',
     category: 'Users & Profiles',
-    description: 'Grants and equips a profile entrance animation (1–13, or 0/none to clear). Run "/giveani list" to view numbers.',
+    description: 'Grants and equips a profile entrance animation (1–14, with 13 = Sentinel Aegis [Mod], 14 = Sovereign Rift [Crown], or 0/none to clear). Run "/giveani list" to view numbers.',
   },
   {
     command: '/setrole',
