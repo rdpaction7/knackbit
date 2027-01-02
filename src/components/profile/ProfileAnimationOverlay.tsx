@@ -32,7 +32,6 @@ export function ProfileAnimationOverlay({
   const { lowAnimations } = useUiSettings();
   const def = getProfileAnimationDef(animationId);
   const [visible, setVisible] = useState(() => def.id !== 'none');
-  const [origin, setOrigin] = useState<{ x: string; y: string }>({ x: '50%', y: '44%' });
   const [crownTarget, setCrownTarget] = useState<{ dx: number; dy: number; scale: number }>({
     dx: 0,
     dy: 0,
@@ -53,16 +52,15 @@ export function ProfileAnimationOverlay({
       const avatarEl = document.querySelector('[data-ss-profile-avatar="true"]') as HTMLElement | null;
       if (avatarEl) {
         const rect = avatarEl.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          const ax = rect.left + rect.width / 2;
-          const ay = rect.top + rect.height / 2;
-          setOrigin({
-            x: `${Math.round(ax)}px`,
-            y: `${Math.round(ay)}px`,
-          });
-          // Compute delta from screen-center crack (50vw, 46vh) to slightly tilted crown perch on avatar
+        const isInView =
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.bottom > 0 &&
+          rect.top < window.innerHeight;
+        if (isInView) {
+          // Compute delta from exact screen center (50vw, 50vh) to slightly tilted crown perch on avatar
           const cx = window.innerWidth * 0.5;
-          const cy = window.innerHeight * 0.46;
+          const cy = window.innerHeight * 0.5;
           const perchX = rect.left + rect.width * 0.68;
           const perchY = rect.top - rect.height * 0.08;
           setCrownTarget({
@@ -71,11 +69,9 @@ export function ProfileAnimationOverlay({
             scale: Number(Math.max(0.24, Math.min(0.45, (rect.width * 0.56) / 140)).toFixed(3)),
           });
         } else {
-          setOrigin({ x: '50%', y: '44%' });
           setCrownTarget({ dx: 0, dy: -40, scale: 0.34 });
         }
       } else {
-        setOrigin({ x: '50%', y: '44%' });
         setCrownTarget({ dx: 0, dy: -40, scale: 0.34 });
       }
     }
@@ -393,16 +389,14 @@ export function ProfileAnimationOverlay({
             <div
               className="absolute inset-0"
               style={auraStyle(
-                `radial-gradient(circle at ${isCard ? '50% 50%' : `${origin.x} ${origin.y}`}, rgba(232,121,249,0.52) 0%, rgba(34,211,238,0.34) 36%, rgba(88,28,135,0.38) 72%, transparent 100%)`
+                'radial-gradient(circle at 50% 50%, rgba(232,121,249,0.52) 0%, rgba(34,211,238,0.34) 36%, rgba(88,28,135,0.38) 72%, transparent 100%)'
               )}
             />
             {[0, 1, 2, 3].map((ring) => (
               <div
                 key={ring}
-                className="absolute rounded-full"
+                className="absolute left-1/2 top-1/2 rounded-full"
                 style={{
-                  left: isCard ? '50%' : origin.x,
-                  top: isCard ? '50%' : origin.y,
                   width: isCard ? '96px' : '64vmin',
                   height: isCard ? '96px' : '64vmin',
                   border: `${isCard ? 4 : 7}px solid transparent`,
@@ -452,22 +446,20 @@ export function ProfileAnimationOverlay({
       case 'water_vortex':
         return (
           <>
-            {/* Deep ocean maelstrom backdrop anchored to avatar */}
+            {/* Deep ocean maelstrom backdrop */}
             <div
               className="absolute inset-0"
               style={auraStyle(
-                `radial-gradient(circle at ${isCard ? '50% 50%' : `${origin.x} ${origin.y}`}, rgba(2,12,24,0.22) 0%, rgba(7,89,133,0.58) 44%, rgba(2,22,38,0.78) 100%)`
+                'radial-gradient(circle at 50% 50%, rgba(2,12,24,0.22) 0%, rgba(7,89,133,0.58) 44%, rgba(2,22,38,0.78) 100%)'
               )}
             />
 
-            {/* Expanding shockwave water ripples radiating from avatar */}
+            {/* Expanding shockwave water ripples */}
             {[0, 1, 2].map((r) => (
               <div
                 key={`wr-${r}`}
-                className="absolute rounded-full"
+                className="absolute left-1/2 top-1/2 rounded-full"
                 style={{
-                  left: isCard ? '50%' : origin.x,
-                  top: isCard ? '50%' : origin.y,
                   width: isCard ? '68px' : '46vmin',
                   height: isCard ? '68px' : '46vmin',
                   border: `${isCard ? 3 : 5}px solid rgba(186,230,253,0.88)`,
@@ -479,13 +471,11 @@ export function ProfileAnimationOverlay({
               />
             ))}
 
-            {/* Primary spinning ocean spiral SVG swirling around avatar */}
+            {/* Primary spinning ocean spiral SVG */}
             <svg
               viewBox="0 0 400 400"
-              className="absolute"
+              className="absolute left-1/2 top-1/2"
               style={{
-                left: isCard ? '50%' : origin.x,
-                top: isCard ? '50%' : origin.y,
                 width: isCard ? '145px' : '118vmin',
                 height: isCard ? '145px' : '118vmin',
                 filter: isCard
@@ -521,10 +511,8 @@ export function ProfileAnimationOverlay({
             {/* Counter-rotating inner vortex ring */}
             <svg
               viewBox="0 0 400 400"
-              className="absolute"
+              className="absolute left-1/2 top-1/2"
               style={{
-                left: isCard ? '50%' : origin.x,
-                top: isCard ? '50%' : origin.y,
                 width: isCard ? '92px' : '74vmin',
                 height: isCard ? '92px' : '74vmin',
                 filter: 'drop-shadow(0 0 18px #7DD3FC)',
@@ -545,14 +533,12 @@ export function ProfileAnimationOverlay({
               </g>
             </svg>
 
-            {/* Outward-flinging water spray droplets from avatar */}
+            {/* Outward-flinging water spray droplets */}
             {particles.slice(0, isCard ? 12 : 28).map((p) => (
               <span
                 key={`drop-${p.id}`}
-                className="absolute rounded-full"
+                className="absolute left-1/2 top-1/2 rounded-full"
                 style={{
-                  left: isCard ? '50%' : origin.x,
-                  top: isCard ? '50%' : origin.y,
                   width: `${isCard ? 4 + (p.id % 3) * 2 : 7 + (p.id % 4) * 5}px`,
                   height: `${isCard ? 4 + (p.id % 3) * 2 : 7 + (p.id % 4) * 5}px`,
                   background: p.huePick === 0 ? '#FFFFFF' : p.huePick % 2 === 0 ? '#BAE6FD' : '#38BDF8',
@@ -613,16 +599,14 @@ export function ProfileAnimationOverlay({
             <div
               className="absolute inset-0"
               style={auraStyle(
-                `radial-gradient(circle at ${isCard ? '50% 44%' : `${origin.x} ${origin.y}`}, rgba(251,191,36,0.58) 0%, rgba(217,119,6,0.36) 28%, rgba(9,7,12,0.72) 66%, rgba(9,7,12,0.82) 100%)`
+                'radial-gradient(circle at 50% 50%, rgba(251,191,36,0.58) 0%, rgba(217,119,6,0.36) 28%, rgba(9,7,12,0.72) 66%, rgba(9,7,12,0.82) 100%)'
               )}
             />
             {[0, 1].map((f) => (
               <div
                 key={`fl-${f}`}
-                className="absolute rounded-full"
+                className="absolute left-1/2 top-1/2 rounded-full"
                 style={{
-                  left: isCard ? '50%' : origin.x,
-                  top: isCard ? '44%' : origin.y,
                   width: isCard ? '72px' : '54vmin',
                   height: isCard ? '72px' : '54vmin',
                   border: `${isCard ? 2 : 4}px solid rgba(254,243,199,0.75)`,
@@ -632,10 +616,8 @@ export function ProfileAnimationOverlay({
               />
             ))}
             <div
-              className="absolute rounded-full"
+              className="absolute left-1/2 top-1/2 rounded-full"
               style={{
-                left: isCard ? '50%' : origin.x,
-                top: isCard ? '44%' : origin.y,
                 width: isCard ? '68px' : '52vmin',
                 height: isCard ? '68px' : '52vmin',
                 background:
@@ -770,7 +752,7 @@ export function ProfileAnimationOverlay({
             {[0, 1].map((r) => (
               <div
                 key={`sr-ring-${r}`}
-                className="absolute left-1/2 top-[48%] rounded-full"
+                className="absolute left-1/2 top-1/2 rounded-full"
                 style={{
                   width: '44vmin',
                   height: '44vmin',
@@ -840,7 +822,7 @@ export function ProfileAnimationOverlay({
             <svg
               viewBox="0 0 120 1000"
               preserveAspectRatio="none"
-              className="pointer-events-none absolute inset-y-0 left-1/2 h-full w-24 -translate-x-1/2"
+              className="pointer-events-none absolute inset-y-0 left-1/2 h-full w-24"
               style={{
                 animation: 'ss-fx-rift-seam 5.6s cubic-bezier(0.22, 1, 0.36, 1) 1 forwards',
                 filter: 'drop-shadow(0 0 14px #FFFFFF) drop-shadow(0 0 28px #F59E0B)',
@@ -884,7 +866,7 @@ export function ProfileAnimationOverlay({
 
             {/* Subtle golden aura halo strictly around the emerging crown (leaves the rest of the crack pure black) */}
             <div
-              className="absolute left-1/2 top-[46%] rounded-full"
+              className="absolute left-1/2 top-1/2 rounded-full"
               style={{
                 width: '44vmin',
                 height: '44vmin',
@@ -898,7 +880,7 @@ export function ProfileAnimationOverlay({
 
             {/* Single royal crown emerges from the void crack and floats onto the avatar */}
             <div
-              className="absolute left-1/2 top-[46%]"
+              className="absolute left-1/2 top-1/2"
               style={{
                 ['--ss-crown-dx' as string]: `${crownTarget.dx}px`,
                 ['--ss-crown-dy' as string]: `${crownTarget.dy}px`,

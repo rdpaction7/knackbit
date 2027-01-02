@@ -24,6 +24,7 @@ import {
   SKILLCOIN_RULES,
 } from '@/src/lib/constants';
 import { ADMIN_COMMAND_REFERENCE, tokenizeAdminCommand } from '@/src/lib/adminCommands';
+import { PROFILE_ANIMATIONS } from '@/src/lib/profileAnimations';
 import { validateSmlSource } from '@/src/sml/validator';
 import {
   syncSuspendedUsersToSupabase,
@@ -2749,6 +2750,68 @@ export async function adminExecuteCommandViaFirestore(
         auditId,
         refreshScopes: ['users', 'audit'],
         message: `Set ${target.label} league standing to ${nextLeague}.`,
+      };
+    }
+
+    // 9b. /giveani <target> <0-13|id> (alias: /giveanimation)
+    if (cmd === 'giveani' || cmd === 'giveanimation') {
+      const formattedList = PROFILE_ANIMATIONS.slice(1)
+        .map((a, idx) => `${idx + 1}: ${a.name} (${a.id})`)
+        .join('\n');
+
+      if (args.length === 0 || args[0].toLowerCase() === 'list') {
+        return {
+          ok: true,
+          action: 'giveani_list',
+          refreshScopes: [],
+          message: `Usage: /giveani <email|uid|@username|#me> <0-${PROFILE_ANIMATIONS.length - 1}>\n0: None\n${formattedList}`,
+        };
+      }
+      if (args.length !== 2) {
+        throw new CommandValidationError(
+          `Usage: /giveani <email|uid|@username|#me> <0-${PROFILE_ANIMATIONS.length - 1}>\n0: None\n${formattedList}`
+        );
+      }
+      const target = await resolveUserTarget(args[0]);
+      const rawSpec = args[1].trim().toLowerCase();
+      let chosen = /^\d+$/.test(rawSpec)
+        ? PROFILE_ANIMATIONS[Number(rawSpec)]
+        : PROFILE_ANIMATIONS.find((a) => a.id === rawSpec);
+      if (!chosen) {
+        throw new CommandValidationError(
+          `Invalid animation "${args[1]}". Pick 0–${PROFILE_ANIMATIONS.length - 1} or an ID:\n0: None\n${formattedList}`
+        );
+      }
+      await updateDoc(doc(firestore, 'publicProfiles', target.uid), {
+        profileAnimation: chosen.id,
+        updatedAt: serverTimestamp(),
+      });
+      try {
+        const portfolioRef = doc(firestore, 'publicPortfolios', target.uid);
+        const pSnap = await getDoc(portfolioRef);
+        if (pSnap.exists()) {
+          await updateDoc(portfolioRef, {
+            profileAnimation: chosen.id,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Ignore optional portfolio sync failure
+      }
+      const auditId = await writeAuditLog({
+        targetUserId: target.uid,
+        targetLabel: target.label,
+        reason: `Granted profile animation: ${chosen.name} (${chosen.id})`,
+      });
+      return {
+        ok: true,
+        action: 'giveani',
+        auditId,
+        refreshScopes: ['users', 'audit'],
+        message:
+          chosen.id === 'none'
+            ? `Cleared profile animation for ${target.label}.`
+            : `Equipped "${chosen.name}" (${chosen.id}) on ${target.label}.`,
       };
     }
 

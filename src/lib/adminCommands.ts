@@ -73,6 +73,13 @@ export const ADMIN_COMMAND_REFERENCE: AdminCommandDoc[] = [
     description: 'Assigns league standing: Bronze, Silver, Gold, or Atelier.',
   },
   {
+    command: '/giveani',
+    usage: '/giveani <target> <0-13|id>',
+    example: '/giveani user@example.com 13',
+    category: 'Users & Profiles',
+    description: 'Grants and equips a profile entrance animation (1–13, or 0/none to clear). Run "/giveani list" to view numbers.',
+  },
+  {
     command: '/setrole',
     usage: '/setrole <target> <member|admin>',
     example: '/setrole #me admin',

@@ -1298,11 +1298,11 @@ html[data-low-motion="true"] .bg-\[\#FFFDF9\]\/90 {
 }
 
 @keyframes ss-fx-rift-seam {
-  0% { transform: scaleY(0) scaleX(0.3); opacity: 0; }
-  4% { transform: scaleY(1) scaleX(1.2); opacity: 1; }
-  9% { transform: scaleY(1) scaleX(1.8); opacity: 0.9; }
-  13% { transform: scaleY(1) scaleX(0.2); opacity: 0; }
-  100% { transform: scaleY(1) scaleX(0); opacity: 0; }
+  0% { transform: translateX(-50%) scaleY(0) scaleX(0.3); opacity: 0; }
+  4% { transform: translateX(-50%) scaleY(1) scaleX(1.2); opacity: 1; }
+  9% { transform: translateX(-50%) scaleY(1) scaleX(1.8); opacity: 0.9; }
+  13% { transform: translateX(-50%) scaleY(1) scaleX(0.2); opacity: 0; }
+  100% { transform: translateX(-50%) scaleY(1) scaleX(0); opacity: 0; }
 }
 
 @keyframes ss-fx-rift-void {
